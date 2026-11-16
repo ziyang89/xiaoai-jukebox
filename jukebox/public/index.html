@@ -13,7 +13,6 @@
     --pri:#8b5cf6; --pri2:#a78bfa; --acc:#22d3ee;
     --ok:#34d399; --warn:#fbbf24; --err:#f87171;
     --r:16px;
-    --dockh:calc(72px + env(safe-area-inset-bottom));
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;padding:0}
@@ -29,9 +28,10 @@
 
   /* ---------- 顶栏 ---------- */
   header{
-    flex:none;z-index:30;
-    backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
-    background:rgba(13,11,26,.78); border-bottom:1px solid var(--card-br);
+    flex:none;position:relative;z-index:30;   /* 必须有 position：窄屏 body 变 block 后 flex item 的 z-index 会失效，音量下拉就被卡片盖住 */
+    /* 不用 backdrop-filter：header 里有个每秒跳的定时秒表，模糊层每秒重算 = GPU 合成层整条重绘，
+       在真实显示器上就是「顶部一闪一闪」。背景本来就在纯色渐变上，模糊没有任何视觉效果。 */
+    background:rgba(13,11,26,.94); border-bottom:1px solid var(--card-br);
     padding:calc(10px + env(safe-area-inset-top)) 0 10px;
   }
   .hd{max-width:1440px;margin:0 auto;padding:0 14px;display:flex;align-items:center;gap:10px}
@@ -66,7 +66,7 @@
     flex:1;min-height:0;display:grid;
     grid-template-columns:minmax(0,4fr) minmax(0,4fr) minmax(260px,3fr);
     gap:14px;max-width:1440px;width:100%;margin:0 auto;
-    padding:14px 14px calc(var(--dockh) + 12px);
+    padding:14px 14px 12px;
     overflow:hidden;
   }
   /* 列内间距一律走 gap（卡片自带的 margin-top 在下方 .card 之后被清零，
@@ -82,10 +82,12 @@
   .col-r{overflow:hidden}
 
   /* ---------- 卡片 ---------- */
+  /* 卡片不再用 backdrop-filter：背后是 body 的纯色渐变，模糊看不出效果，
+     却让每张卡都变成独立合成层 —— 卡里任何内容重绘（秒表、进度条）都要重算背景模糊，
+     在真实显示器上就是卡片整体闪一下。 */
   .card{
     background:var(--card);border:1px solid var(--card-br);border-radius:var(--r);
     padding:14px;margin-top:14px;
-    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
     flex:none;
   }
   .card:first-child{margin-top:0}
@@ -96,6 +98,35 @@
   .col > *{margin-top:0}
   .card h2{font-size:13px;margin:0 0 11px;color:var(--tx2);font-weight:600;letter-spacing:.6px;display:flex;align-items:center;gap:7px}
   .card h2 .n{background:rgba(139,92,246,.2);color:var(--pri2);border-radius:6px;padding:1px 7px;font-size:11px}
+  /* 副标题兼「打榜说明」按钮：点开一个小浮层讲规则（⚠️ 不许加 backdrop-filter，会整卡闪） */
+  .card h2 .hsub{
+    font-family:inherit;font:inherit;font-size:11.5px;font-weight:500;letter-spacing:.2px;
+    color:var(--tx3);background:none;border:none;padding:0 0 1px;cursor:pointer;
+    white-space:nowrap;display:inline-flex;align-items:center;gap:3px;
+    border-bottom:1px dashed rgba(255,255,255,.2);transition:color .15s,border-color .15s;
+  }
+  .card h2 .hsub:hover{color:var(--pri2);border-bottom-color:rgba(139,92,246,.65)}
+  .card h2 .hsub:active{transform:none}
+  .card h2 .hsub .qi{font-style:normal;font-size:10.5px;opacity:.7}
+  #singerCard{position:relative}
+  .hintpop{
+    position:absolute;left:14px;top:40px;z-index:70;display:none;
+    width:min(322px,calc(100% - 28px));padding:12px 14px 13px;
+    background:#181322;border:1px solid rgba(255,255,255,.14);border-radius:13px;
+    box-shadow:0 20px 46px rgba(0,0,0,.62);
+    font-size:12.5px;line-height:1.72;color:var(--tx2);
+  }
+  .hintpop.show{display:block}
+  .hintpop .hp-h{display:flex;align-items:center;gap:6px;color:var(--tx);font-size:12.5px;
+    font-weight:600;letter-spacing:.3px;margin-bottom:7px}
+  .hintpop ul{margin:0;padding-left:15px}
+  .hintpop li{margin:3px 0}
+  .hintpop b{color:var(--pri2);font-weight:600}
+  .hintpop .hp-f{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    margin-top:9px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08);
+    font-size:11.5px;color:var(--tx3)}
+  .hintpop .hp-f button{font-size:11.5px;color:var(--pri2);background:none;border:none;padding:0}
+  .hintpop .hp-f button:hover{text-decoration:underline}
 
   /* ---------- 搜索 ---------- */
   .searchbar{display:flex;gap:8px;position:relative}
@@ -105,7 +136,11 @@
   }
   .searchbar input:focus{outline:none;border-color:var(--pri);background:rgba(0,0,0,.42)}
   .searchbar input::placeholder{color:var(--tx3)}
-  button{font-family:inherit;cursor:pointer;border:none;transition:.15s}
+  /* 只过渡颜色与 transform（合成层，不触发布局）。
+     原来写的是 `transition:.15s` = all，凡是按钮内容/宽度一变（顶栏秒表每秒变），
+     浏览器就会给宽度和位置做 0.15s 平滑动画 → 每秒抖一次 = 肉眼「闪」。 */
+  button{font-family:inherit;cursor:pointer;border:none;
+    transition:background-color .15s,border-color .15s,color .15s,opacity .15s,box-shadow .15s,transform .15s}
   button:active{transform:scale(.96)}
   .btn{
     background:linear-gradient(135deg,var(--pri),#7c3aed);color:#fff;border-radius:12px;
@@ -115,46 +150,33 @@
   .btn.ghost{background:var(--card);border:1px solid var(--card-br);color:var(--tx2);box-shadow:none;font-weight:500}
   .btn.sm{padding:8px 13px;font-size:13px;border-radius:10px}
 
-  /* 榜单选择：自定义下拉（不用原生 <select> —— 系统弹层的白底/蓝条在深色页面里根本看不清） */
-  .selwrap{position:relative;flex:1;min-width:0}
-  .sel{
-    width:100%;display:flex;align-items:center;gap:8px;justify-content:space-between;
-    background:rgba(255,255,255,.05);border:1px solid var(--card-br);color:var(--tx);
-    border-radius:12px;padding:11px 12px;font-size:14px;font-family:inherit;font-weight:500;
-    text-align:left;
-  }
-  .sel:focus-visible{outline:none;border-color:var(--pri)}
-  .sel[aria-expanded="true"]{border-color:var(--pri);background:rgba(139,92,246,.12)}
-  .sel .seltxt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .sel .caret{flex:none;font-size:10px;color:var(--tx3);transition:transform .15s}
-  .sel[aria-expanded="true"] .caret{transform:rotate(180deg);color:var(--pri2)}
-  /* 下拉面板挂在 .searchbar（整行）上而不是按钮容器上 —— 否则面板只有按钮那么宽，
-     下面列表的「＋」会从面板右侧露出来，看着像坏了 */
-  .selpop{
-    position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:70;display:none;
-    max-height:330px;overflow:auto;overscroll-behavior:contain;padding:6px;
+  /* 搜索建议面板 */
+  .sugpop{
+    position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:60;display:none;
+    max-height:300px;overflow:auto;overscroll-behavior:contain;padding:6px;
     background:#181322;border:1px solid rgba(255,255,255,.14);border-radius:13px;
     box-shadow:0 20px 46px rgba(0,0,0,.62);scrollbar-width:thin;
     scrollbar-color:rgba(255,255,255,.22) transparent;
   }
-  .selpop::-webkit-scrollbar{width:8px}
-  .selpop::-webkit-scrollbar-track{background:transparent}
-  .selpop::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:99px}
-  .selpop::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.32)}
-  .selpop.on{display:block}
-  .selpop .grp{
-    font-size:11px;color:var(--tx2);padding:9px 9px 5px;letter-spacing:.5px;font-weight:600;
+  .sugpop.on{display:block}
+  .sugpop .sg{
+    display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;
+    font-size:13.5px;color:var(--tx);cursor:pointer;
   }
-  .selpop .grp + .grp{
-    margin-top:5px;padding-top:11px;border-top:1px solid rgba(255,255,255,.1);
+  .sugpop .sg:hover,.sugpop .sg.on{background:rgba(124,58,237,.3)}
+  .sugpop .sg .ico{flex:none;width:16px;text-align:center;font-size:12px;opacity:.85}
+  .sugpop .sg .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sugpop .sg em{font-style:normal;color:var(--tx2);font-size:12px}
+  /* 歌手名可点：虚线下划线，别把整行弄成链接蓝 */
+  .arLink{
+    color:inherit;cursor:pointer;border-bottom:1px dashed rgba(255,255,255,.24);
+    transition:color .15s,border-color .15s;
   }
-  .selpop .opt{
-    padding:9px 10px;border-radius:9px;font-size:13.5px;color:var(--tx);
-    cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  .arLink:hover{color:var(--pri2);border-bottom-color:var(--pri2)}
+  .singerHead{
+    display:flex;align-items:center;gap:10px;justify-content:space-between;
+    font-size:12.5px;color:var(--tx2);margin:2px 2px 8px;
   }
-  .selpop .opt:hover{background:rgba(255,255,255,.09)}
-  .selpop .opt.on{background:rgba(124,58,237,.3);color:#fff;font-weight:650}
-  .selpop .opt.on::after{content:'✓';float:right;color:var(--pri2);font-weight:700;margin-left:8px}
   .rk{
     width:24px;flex:none;text-align:right;font-size:12px;color:var(--tx3);
     font-variant-numeric:tabular-nums;
@@ -174,11 +196,17 @@
     background:linear-gradient(135deg,rgba(139,92,246,.35),rgba(34,211,238,.22));
     display:grid;place-items:center;font-size:18px;
   }
+  /* 封面图填满 .cov 容器（本地内嵌封面、QQ CDN 都走这条） */
+  .cov>img{
+    width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;
+  }
   .meta{flex:1;min-width:0}
   .nm{font-size:14.5px;font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ar{font-size:12.5px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
-  .tags{display:flex;gap:5px;margin-top:4px;flex-wrap:wrap}
-  .tag{font-size:10.5px;padding:1.5px 7px;border-radius:6px;background:rgba(255,255,255,.07);color:var(--tx2)}
+  /* 标签固定单行：标签数量/文案变化（「缓存中 45%」→「本地缓存」）不再换行，
+     否则「正在播放」卡片高度每 2 秒被撑高又回落 → 下面的待播放列表整体上下跳 = 看起来在闪 */
+  .tags{display:flex;gap:5px;margin-top:4px;flex-wrap:nowrap;overflow:hidden;height:19px;align-items:center}
+  .tag{flex:none;white-space:nowrap;font-size:10.5px;padding:1.5px 7px;border-radius:6px;background:rgba(255,255,255,.07);color:var(--tx2)}
   .tag.p{background:rgba(139,92,246,.22);color:var(--pri2)}
   .tag.ok{background:rgba(52,211,153,.18);color:var(--ok)}
   .tag.w{background:rgba(251,191,36,.18);color:var(--warn)}
@@ -205,13 +233,74 @@
   }
   .mini.top:hover{background:rgba(255,255,255,.12);color:var(--tx)}
   .mini.top.voted{color:#fbbf24;border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.12)}
+  /* 曲库排序条：横向药丸，选中高亮（沿用 .mini 的底色，只把宽度放开） */
+  .libsort{display:flex;gap:6px;margin:9px 0 4px;flex-wrap:wrap}
+  .libsort .mini{
+    width:auto;flex:0 0 auto;height:28px;padding:0 11px;font-size:12px;white-space:nowrap;
+  }
+  .libsort .mini.on{color:#c4b5fd;border-color:rgba(167,139,250,.5);background:rgba(167,139,250,.16)}
+  /* 排序＝播放次数时，左侧头图标位置显示名次（高度对齐 .cov，避免行高跳动） */
+  .rank{
+    width:26px;height:44px;flex:0 0 26px;display:grid;place-items:center;
+    font-size:13px;font-weight:700;color:var(--tx3);font-variant-numeric:tabular-nums;
+  }
+  .rank.top1{color:#fbbf24}
+  .rank.top2{color:#cbd5e1}
+  .rank.top3{color:#d8a06a}
+
+  /* ---------- 歌手榜（横排头像，名次即顺序） ---------- */
+  .slist{margin-top:2px}
+  .shrow{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 8px;justify-items:center}
+  .schip{width:100%;display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer;
+    -webkit-tap-highlight-color:transparent}
+  .schip:focus{outline:none}
+  .schip:focus-visible .sav2{outline:2px solid var(--pri2);outline-offset:2px}
+  .sav2{
+    position:relative;width:62px;height:62px;border-radius:50%;
+    display:grid;place-items:center;font-size:22px;font-weight:700;color:#fff;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);
+    transition:transform .16s ease;
+  }
+  /* 抓到的歌手照：盖住底色色块（拿不到就保留姓氏色块当占位，不留白） */
+  .sav2 img{
+    position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+    border-radius:50%;display:block;background:#1b1830;
+  }
+  .schip:hover .sav2{transform:translateY(-2px)}
+  /* 名次角标：左上贴边，前三名给金银铜 */
+  .srk{
+    position:absolute;left:-3px;top:-2px;width:18px;height:18px;border-radius:50%;
+    display:grid;place-items:center;
+    background:#1b1830;border:1px solid rgba(255,255,255,.16);
+    font-size:10px;font-weight:700;color:var(--tx3);font-variant-numeric:tabular-nums;
+    line-height:1;
+  }
+  .srk.r1{background:#3b2c07;border-color:rgba(251,191,36,.65);color:#fbbf24}
+  .srk.r2{background:#2c303a;border-color:rgba(203,213,225,.55);color:#cbd5e1}
+  .srk.r3{background:#34251a;border-color:rgba(216,160,106,.6);color:#d8a06a}
+  .snm2{
+    width:100%;text-align:center;font-size:12px;color:var(--tx2);line-height:1.3;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  /* 正在播的那位：头像描紫光圈、名字变紫 */
+  .schip.live .sav2{box-shadow:0 0 0 2px var(--pri2),0 0 16px rgba(139,92,246,.45)}
+  .schip.live .snm2{color:var(--pri2)}
+  .sall{
+    display:block;width:100%;margin-top:10px;padding:7px 0;border-radius:10px;
+    background:rgba(255,255,255,.045);border:1px solid var(--card-br);
+    color:var(--tx2);font-size:12px;
+  }
+  .sall:hover{background:rgba(255,255,255,.09);color:var(--tx)}
+  .sempty{padding:14px 6px 10px;font-size:12.5px;color:var(--tx3);text-align:center;line-height:1.7}
 
   /* ---------- 当前播放 ---------- */
   .now{display:flex;gap:13px;align-items:center}
   .now .cov{width:58px;height:58px;flex:0 0 58px;border-radius:13px;font-size:23px}
   .now .nm{font-size:16px;font-weight:650}
   .bar{height:4px;background:rgba(255,255,255,.09);border-radius:3px;overflow:hidden;margin-top:12px}
-  .bar > div{height:100%;width:0;background:linear-gradient(90deg,var(--pri),var(--acc));border-radius:3px;transition:width .5s}
+  /* 用 2s 线性过渡：状态每 2 秒刷新一次，过渡时长与之对齐 → 进度条连续平滑推进。
+     原来是 .5s：走半秒、停一秒半，每秒重复一次「跳一下」，看着就是闪。 */
+  .bar > div{height:100%;width:0;background:linear-gradient(90deg,var(--pri),var(--acc));border-radius:3px;transition:width 2s linear}
   .barinfo{display:flex;justify-content:space-between;font-size:11px;color:var(--tx3);margin-top:6px}
 
   /* ---------- 中列：正在播放 + 待播放列表（两者常驻，空的时候也有占位） ---------- */
@@ -228,9 +317,13 @@
     margin-top:12px;border-top:1px solid rgba(255,255,255,.07);padding-top:11px;
     display:flex;align-items:center;gap:9px;flex-wrap:wrap;
   }
-  .votebar .vtxt{font-size:12.5px;color:var(--tx2);flex:1;min-width:120px}
+  /* 文字区吃掉剩余宽度：文案长短（切歌还差 1 票 / 2 票 / 已投名单）都不再推着右边按钮左右横跳 */
+  .votebar > div:first-child{flex:1 1 auto;min-width:0;overflow:hidden}
+  .votebar .vtxt{font-size:12.5px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .votebar .vtxt b{color:var(--pri2)}
-  .votebar .vwho{font-size:11.5px;color:var(--tx3);margin-top:3px}
+  .votebar .vwho{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:15px;line-height:15px}
+  /* 预留一行：没人投票时也占位，投票人出现/消失不会把卡片撑高（同样是「待播放上下跳」的帮凶） */
+  .votebar .vwho{font-size:11.5px;color:var(--tx3);margin-top:3px;min-height:15px}
   .vbtn{
     background:linear-gradient(135deg,#f43f5e,#e11d48);color:#fff;border-radius:11px;
     padding:9px 15px;font-size:13.5px;font-weight:600;white-space:nowrap;flex:none;
@@ -250,11 +343,41 @@
   .empty{text-align:center;padding:24px 10px;color:var(--tx3);font-size:13.5px}
   .empty .ico{font-size:32px;opacity:.34;display:block;margin-bottom:9px}
 
+  /* ---------- 下班倒计时（纯前端，服务端零参与） ---------- */
+  .offcard{
+    flex:none;background:var(--card);border:1px solid var(--card-br);border-radius:var(--r);
+    padding:13px 16px 11px;transition:border-color .3s;
+  }
+  .offhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+  .offhead .lbl{font-size:13px;color:var(--tx2);letter-spacing:.6px}
+  .offhead .day{font-size:12px;color:var(--tx3);white-space:nowrap}
+  .offmain{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:1px;min-height:46px}
+  .offnum{
+    font-size:38px;line-height:1.18;font-weight:600;letter-spacing:1px;color:var(--tx);
+    font-variant-numeric:tabular-nums;font-feature-settings:"tnum";white-space:nowrap;
+  }
+  /* 文本态（周末 / 不上班）：不用等宽数字，字号降一档 */
+  .offnum.txt{font-size:25px;letter-spacing:0;line-height:1.35}
+  /* 秒表右缘钉死：tnum 没完全生效时 `1` 比 `0` 窄 1.45px，38px 字号下每秒抖一次非常扎眼 */
+  .offcard:not(.rest) .offnum:not(.txt){min-width:132px;text-align:right}
+  .offside{font-size:12px;color:var(--tx2);text-align:right;padding-bottom:9px;white-space:nowrap;flex:none}
+  .offtrack{position:relative;height:6px;border-radius:99px;background:rgba(255,255,255,.08);margin:9px 0 7px}
+  /* 同上：每秒刷新一次，过渡 1s 线性刚好接上下一次，不再「走一下停一下」 */
+  .offfill{height:6px;border-radius:99px;width:0;background:linear-gradient(90deg,var(--pri),var(--acc));transition:width 1s linear}
+  .offdot{position:absolute;top:-2px;left:0;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--tx);transition:left 1s linear}
+  .offfoot{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--tx3)}
+  /* 最后 1 小时 + 已下班：整卡转金 */
+  .offcard.gold,.offcard.done{border-color:rgba(251,191,36,.3)}
+  .offcard.gold .offnum,.offcard.done .offnum{color:var(--warn)}
+  .offcard.gold .offfill,.offcard.done .offfill{background:linear-gradient(90deg,#f59e0b,var(--warn))}
+  .offcard.gold .offside{color:var(--warn)}
+  .offcard.rest .offnum{font-size:25px;letter-spacing:0;color:var(--tx)}
+
   /* ---------- 聊天室 ---------- */
   .chatcard{
     flex:1;min-height:0;display:flex;flex-direction:column;margin-top:0;
     background:var(--card);border:1px solid var(--card-br);border-radius:var(--r);
-    overflow:hidden;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    overflow:hidden;
   }
   .chathead{
     flex:none;display:flex;align-items:center;gap:8px;padding:12px 14px 10px;
@@ -298,39 +421,35 @@
   .chatbar input:focus{outline:none;border-color:var(--pri)}
   .chatbar input::placeholder{color:var(--tx3)}
 
-  /* ---------- 底栏 ---------- */
-  .dock{
-    position:fixed;left:0;right:0;bottom:0;z-index:40;
-    background:rgba(13,11,26,.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
-    border-top:1px solid var(--card-br);
-    padding:9px 14px calc(9px + env(safe-area-inset-bottom));
+  /* ---------- 顶栏音量：点一下从右上角下拉出滑块（原来的底栏已移除） ---------- */
+  .volwrap{position:relative;flex:0 0 auto}
+  .volbtn{display:flex;align-items:center;gap:5px}
+  .volbtn .vp{font-size:12px;color:var(--tx2);font-variant-numeric:tabular-nums;min-width:13px;text-align:right}
+  .volbtn.open{background:var(--pri);color:#fff;border-color:transparent}
+  .volpop{
+    position:absolute;right:0;top:calc(100% + 9px);z-index:75;display:none;
+    width:236px;padding:14px 15px 12px;
+    background:#181322;border:1px solid rgba(255,255,255,.14);border-radius:13px;
+    box-shadow:0 20px 46px rgba(0,0,0,.62);
   }
-  .dock .in{max-width:1440px;margin:0 auto;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
-  .vol{display:flex;align-items:center;gap:8px;flex:1 1 130px;min-width:110px}
-  .vol input[type=range]{
-    flex:1;-webkit-appearance:none;height:4px;border-radius:3px;min-width:50px;
+  .volpop.show{display:block}
+  .volpop .volph{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:var(--tx2);margin-bottom:10px}
+  .volpop .volph b{font-size:14px;color:var(--tx);font-variant-numeric:tabular-nums}
+  .volpop .vrow{display:flex;align-items:center}
+  .volpop input[type=range]{
+    flex:1;-webkit-appearance:none;height:4px;border-radius:3px;min-width:0;
     background:linear-gradient(90deg,var(--pri) 0%,var(--pri) var(--vp,15%),rgba(255,255,255,.13) var(--vp,15%));
   }
-  .vol input[type=range]::-webkit-slider-thumb{
-    -webkit-appearance:none;width:17px;height:17px;border-radius:50%;background:#fff;
+  .volpop input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;width:15px;height:15px;border-radius:50%;background:#fff;
     box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer;
   }
-  .vol span{font-size:12px;color:var(--tx2);width:22px;text-align:right;font-variant-numeric:tabular-nums}
-  .skipbtn,.lockbtn{padding:11px 14px;font-size:14px;font-weight:600;border-radius:12px;white-space:nowrap;flex:none}
-  .skipbtn{
-    background:linear-gradient(135deg,#f43f5e,#e11d48);color:#fff;
-    box-shadow:0 5px 18px rgba(244,63,94,.35);
-  }
-  .skipbtn .cnt{
-    display:inline-block;margin-left:5px;font-size:12px;background:rgba(0,0,0,.28);
-    border-radius:20px;padding:1px 7px;font-variant-numeric:tabular-nums;
-  }
-  .skipbtn.voted{background:linear-gradient(135deg,#7c3aed,#6d28d9);box-shadow:0 5px 18px rgba(124,58,237,.35)}
-  .lockbtn{
-    width:42px;height:42px;border-radius:12px;font-size:17px;line-height:1;padding:0;
-    background:rgba(255,255,255,.07);border:1px solid var(--card-br);color:var(--tx2);
-  }
-  .lockbtn.on{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.5);color:#fde68a}
+  .volpop .vtip{font-size:11px;color:var(--tx3);margin-top:10px;letter-spacing:.2px}
+
+  /* 管理员解锁态（入口挪进了右上角设置卡里） */
+  .btn.adm.on{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.5);color:#fde68a}
+  #setupCard .secttl{font-size:12.5px;font-weight:650;color:var(--tx);letter-spacing:.2px;margin:0 0 6px}
+  #setupCard .secthr{height:1px;background:var(--card-br);margin:16px 0 13px}
 
   /* ---------- 昵称门（新进来必须先起名，不能跳过） ---------- */
   .gate{
@@ -376,6 +495,9 @@
   }
   .modal input+input{margin-top:9px}
   .modal .row{display:flex;gap:9px;margin-top:14px}
+  /* 多时段定时：一行放两个时间（两个都留空就是不用到点模式） */
+  .modal .row.timerow input{flex:1;min-width:0;width:auto}
+  .modal .row.timerow input+input{margin-top:0}
   .modal .row button{flex:1;border-radius:11px;padding:11px;font-size:14px;font-weight:600;border:0}
   .modal .row .ghost{background:rgba(255,255,255,.08);color:var(--tx)}
   .modal .row .pri{background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff}
@@ -390,12 +512,24 @@
   /* QQ 会员音源：状态 + 三个字段 + 三个按钮，塞在同一个弹层里不另开一个 */
   .modal .qqstate{font-size:12px;line-height:1.6;color:var(--tx2);background:rgba(255,255,255,.05);
     border-radius:10px;padding:9px 11px;margin-top:10px;word-break:break-all}
+  /* 「12:00」这种时间不许在冒号后面断开（否则会显示成 18:\n00） */
+  .modal .qqstate b{white-space:nowrap}
   .modal select{width:100%;margin-top:9px;padding:11px 12px;border-radius:11px;
     background:rgba(255,255,255,.06);border:1px solid var(--card-br);color:var(--tx);font-size:13.5px;
     font-family:inherit;-webkit-appearance:none;appearance:none}
   /* qm_keyst 有 90 来个字符，字距放宽会挤成一团，这个框单独收紧 */
   .modal #amQQKey{letter-spacing:0;font-size:13px}
   .modal #amQQUin{letter-spacing:1px}
+  /* 扫码区：二维码做成白底（深色页里二维码得留白才扫得动） */
+  .qrsect{margin:2px 0 11px}
+  .qrbox{
+    display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:10px;
+    padding:12px;border-radius:12px;background:rgba(255,255,255,.04);
+    border:1px solid rgba(255,255,255,.1);
+  }
+  .qrbox img{width:150px;height:150px;border-radius:8px;background:#fff;padding:6px;display:block}
+  .qrstat{font-size:12.5px;color:var(--tx2);text-align:center}
+  .qrstat.err{color:var(--warn)}
   .modal .row.three button{font-size:13px;padding:10px 6px}
   .modal .nrow{display:flex;align-items:center;gap:9px;padding:9px 2px;border-bottom:1px solid rgba(255,255,255,.06)}
   .modal .nrow:last-child{border-bottom:0}
@@ -414,7 +548,7 @@
   .slbtn.on{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.45);color:var(--warn)}
   .slbtn.hold{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.42);color:var(--err)}
   .slbtn #slTop:empty{display:none}
-  .slbtn #slTop{margin-left:1px}
+  .slbtn #slTop{margin-left:1px;display:inline-block;min-width:44px;text-align:center}
   .modal .slpreset{display:flex;gap:8px;margin-top:10px}
   .modal .slpreset button{flex:1;padding:10px 0;font-size:13px;font-weight:600;border-radius:11px;
     background:rgba(255,255,255,.08);color:var(--tx)}
@@ -426,7 +560,7 @@
 
   /* ---------- 提示 ---------- */
   #toast{
-    position:fixed;left:50%;bottom:calc(var(--dockh) + 14px);transform:translateX(-50%) translateY(18px);
+    position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(18px);
     background:rgba(24,20,45,.97);border:1px solid var(--card-br);color:var(--tx);
     padding:11px 18px;border-radius:12px;font-size:13.5px;opacity:0;pointer-events:none;
     transition:.25s;z-index:60;max-width:88vw;text-align:center;
@@ -455,7 +589,7 @@
 
   /* ---------- 窄屏：堆叠成单列，随便滚 ---------- */
   @media (max-width:900px){
-    body{height:auto;min-height:100vh;overflow-x:hidden;overflow-y:auto;display:block;padding-bottom:var(--dockh)}
+    body{height:auto;min-height:100vh;overflow-x:hidden;overflow-y:auto;display:block;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
     .cols{display:block;overflow:visible;padding:12px 14px 0}
     .col,.col-m,.col-r{display:block;overflow:visible}
     .col-l{padding-right:0}
@@ -477,10 +611,14 @@
     .btn{padding:12px 16px}
   }
   @media (max-width:430px){
-    .skipbtn .btxt{display:none}
-    .skipbtn{padding:11px 12px}
+    .volbtn .vp{display:none}
+    .volpop{width:196px;padding:12px 12px 10px}
+    h1{white-space:nowrap}
+    .me .nick{display:none}   /* 顶栏塞不下：昵称让位给音量下拉，点 ✏️ 仍可改名 */
     .online .lbl{display:none}
     .sub{max-width:26vw}
+    .shrow{gap:10px 4px}          /* 手机宽度：4 列不变，只收一点间距 */
+    .sav2{width:54px;height:54px;font-size:19px}
   }
 </style>
 </head>
@@ -500,18 +638,33 @@
       <span class="nick" id="meNick">—</span>
       <button id="btnRename" title="改昵称">✏️</button>
     </div>
-    <button class="btn ghost sm" id="btnSetup" title="连接设置" style="flex:0 0 auto">⚙</button>
+    <div class="volwrap">
+      <button class="btn ghost sm volbtn" id="btnVol" title="音量（点一下下拉调整）" aria-haspopup="true" aria-expanded="false">
+        <span id="volIco">🔈</span><span class="vp" id="volTxt">15</span>
+      </button>
+      <!-- 下拉音量面板：原来在底栏那条滑块，现在挂在这里 -->
+      <div class="volpop" id="volPop">
+        <div class="volph"><span>🔈 音量</span><b id="volPct">15</b></div>
+        <div class="vrow">
+          <input type="range" id="vol" min="0" max="100" value="15" aria-label="音量">
+        </div>
+        <div class="vtip" id="volTip">拖动即时生效</div>
+      </div>
+    </div>
+    <button class="btn ghost sm" id="btnSetup" title="连接设置 / 管理员" style="flex:0 0 auto">⚙</button>
   </div>
 </header>
+
 
 <div class="cols">
   <!-- ============ 左列：搜索 + 播放列表 ============ -->
   <div class="col col-l">
     <div id="banner"></div>
 
-    <!-- 首次配置 -->
+    <!-- 首次配置 / 设置：连接播放引擎 + 管理员（右上角 ⚙ 打开） -->
     <div class="card" id="setupCard" style="display:none">
-      <h2>⚙️ 连接播放引擎</h2>
+      <h2>⚙️ 设置</h2>
+      <div class="secttl">🔌 连接播放引擎</div>
       <div style="font-size:12.5px;color:var(--tx2);margin:-4px 0 11px">
         点歌台要连上 songloft 才能把歌推给小爱音箱。填一次即可，配置存到 NAS 上；<b>密码只写给服务端，不会回传到本页面</b>。
       </div>
@@ -523,6 +676,17 @@
         <button class="btn" id="suGo" style="flex:0 0 auto">保存并连接</button>
       </div>
       <div id="suMsg" style="margin-top:9px;font-size:12.5px;color:var(--tx2)"></div>
+
+      <div class="secthr"></div>
+      <div class="secttl">🔒 管理员</div>
+      <div style="font-size:12.5px;color:var(--tx2);margin:-4px 0 10px;line-height:1.6">
+        解锁后可以：直接切歌（不用投票）、清空待播列表、管理昵称占用、换 QQ 音源凭据。<br>
+        「停止播放」所有人都能按，不需要口令；口令只存这台设备的浏览器里。
+      </div>
+      <div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap">
+        <button class="btn ghost sm adm" id="btnAdmin" title="管理员">🔒 解锁管理员</button>
+        <span style="font-size:11.5px;color:var(--tx3)" id="amStat">未解锁</span>
+      </div>
     </div>
 
     <!-- 搜索 -->
@@ -531,29 +695,28 @@
       <div class="searchbar">
         <input id="q" placeholder="歌名 / 歌手，回车搜索" autocomplete="off">
         <button class="btn" id="btnSearch">搜索</button>
+        <!-- 搜索建议面板：挂在整行 .searchbar 上（否则只有按钮那么宽） -->
+        <div class="sugpop" id="qPop" role="listbox"></div>
       </div>
       <div class="list" id="results"></div>
     </div>
 
-    <!-- 排行榜（可折叠；数据来自 QQ 音乐榜单，默认缓存 30 分钟，断网时用缓存） -->
-    <div class="card" id="topCard">
-      <h2>🏆 排行榜 <span class="n" id="topMeta" style="display:none">—</span>
-        <span class="grow"></span>
-        <button class="btn ghost sm" id="btnTopToggle" style="margin-left:auto">展开</button>
-      </h2>
-      <div id="topBody" style="display:none">
-        <div class="searchbar">
-          <div class="selwrap" id="topSelWrap">
-            <button class="sel" id="topPickBtn" aria-haspopup="listbox" aria-expanded="false" title="选一个榜单">
-              <span class="seltxt" id="topPickTxt">选择榜单</span><span class="caret">▼</span>
-            </button>
-          </div>
-          <button class="btn ghost sm" id="btnTopRefresh" title="重新拉一次（绕过 30 分钟缓存）">刷新</button>
-          <div class="selpop" id="topPickPop" role="listbox"></div>
+    <!-- 点歌打榜（按曲库 plays 聚合的歌手排行） -->
+    <div class="card" id="singerCard">
+      <h2>🎤 点歌打榜 <button class="hsub" id="singerInfo" type="button" title="点一下看打榜规则">为偶像打 call <i class="qi">ⓘ</i></button> <span class="n" id="singerN">0</span></h2>
+      <div class="hintpop" id="singerPop" role="tooltip">
+        <div class="hp-h">🎤 怎么打榜</div>
+        <ul>
+          <li>每首歌<b>播一次，它的歌手就 +1 分</b>；同一首反复播，分也一直涨。</li>
+          <li>歌手名下所有歌的分数相加，<b>分高的排前面</b>。</li>
+          <li>只有播放过的歌手才上榜（共 <b id="spTotal">0</b> 位）；紫光圈＝正在播的那位。</li>
+        </ul>
+        <div class="hp-f">
+          <span>想送谁上去？点 TA 的头像就能点歌 👇</span>
+          <button type="button" id="singerPopOk">知道啦</button>
         </div>
-        <div id="topTip" style="font-size:12px;color:var(--tx3);margin:8px 2px 0"></div>
-        <div class="list" id="topList"></div>
       </div>
+      <div class="slist" id="singerList"></div>
     </div>
 
     <!-- NAS 曲库 -->
@@ -570,11 +733,19 @@
           <input id="lq" placeholder="在曲库里搜（不联网）" autocomplete="off">
           <button class="btn" id="btnLibSearch">搜本地</button>
         </div>
+        <div class="libsort" id="libSort">
+          <button class="mini" data-sort="recent" title="最近播放 / 最新加入的排前面">最近播放</button>
+          <button class="mini" data-sort="plays" title="按播放次数从多到少排">播放最多</button>
+          <button class="mini" data-sort="added" title="按加入 NAS 的时间排">最新加入</button>
+          <button class="mini" data-sort="name" title="按歌名排">歌名</button>
+        </div>
         <div class="list" id="libList"></div>
         <div style="display:flex;gap:8px;margin-top:11px;flex-wrap:wrap">
           <button class="btn ghost sm" id="btnLibRescan">🔄 重扫曲库目录</button>
+          <button class="btn ghost sm" id="btnLibCovers" title="把每首歌的专辑封面都下载到 NAS（之后断网也能显示）">🖼 补封面</button>
           <span style="font-size:11.5px;color:var(--tx3);align-self:center" id="libPath"></span>
         </div>
+        <div id="libCoverNote" style="font-size:11.5px;color:var(--tx3);margin-top:6px"></div>
       </div>
     </div>
   </div>
@@ -618,7 +789,8 @@
     <div class="card" id="queueCard">
       <h2>📋 待播放 <span class="n" id="qn">0</span>
         <span class="grow"></span>
-        <button class="btn ghost sm" id="btnClear" style="margin-left:auto">清空</button>
+        <!-- 清空：仅管理员可见（解锁后出现）—— 见 paintAdmin() -->
+        <button class="btn ghost sm" id="btnClear" style="margin-left:auto;display:none" title="仅管理员：清空待播列表">清空</button>
       </h2>
       <div class="list" id="queue"></div>
     </div>
@@ -626,6 +798,13 @@
 
   <!-- ============ 右列：聊天室（较窄） ============ -->
   <div class="col col-r">
+    <!-- 下班倒计时：周一到周五 09:00–18:00（午休照常计时，不冻不跳），周六日不上班 -->
+    <div class="offcard" id="offCard">
+      <div class="offhead"><span class="lbl" id="offLbl">离下班</span><span class="day" id="offDay">—</span></div>
+      <div class="offmain"><span class="offnum" id="offNum">--:--:--</span><span class="offside" id="offSide"></span></div>
+      <div class="offtrack"><div class="offfill" id="offFill"></div><i class="offdot" id="offDot"></i></div>
+      <div class="offfoot"><span id="offA">09:00 上班</span><span id="offB">18:00 下班</span></div>
+    </div>
     <!-- 聊天室 -->
     <div class="chatcard">
       <div class="chathead">
@@ -643,18 +822,8 @@
   </div>
 </div>
 
-<!-- 底栏 -->
-<div class="dock">
-  <div class="in">
-    <div class="vol">
-      <span style="font-size:16px">🔈</span>
-      <input type="range" id="vol" min="0" max="100" value="15">
-      <span id="volTxt">15</span>
-    </div>
-    <button class="skipbtn" id="btnSkip">⏭ <span class="btxt">投票切歌</span><span class="cnt" id="skipCnt">0/1</span></button>
-    <button class="lockbtn" id="btnAdmin" title="管理员">🔒</button>
-  </div>
-</div>
+<!-- 底栏已移除（2026-11-04）：音量 → 右上角下拉；投票切歌 → 「正在播放」卡片里已有；
+     管理员 → 右上角 ⚙ 设置里。 -->
 
 <!-- 昵称门：新进来必须先起个唯一昵称 -->
 <div class="gate" id="nickGate">
@@ -688,6 +857,15 @@
         <option value="128k">128k（省空间）</option>
         <option value="flac">FLAC 无损（约 5 倍体积）</option>
       </select>
+      <!-- 扫码：qm_keyst 约 24 小时失效，扫码是唯一的无痛续期方式 -->
+      <div class="qrsect">
+        <button class="ghost" id="amQQQrBtn">📱 扫码登录（会员歌播不了就点这里）</button>
+        <div class="qrbox" id="amQQQrBox" style="display:none">
+          <img id="amQQQrImg" alt="QQ 登录二维码">
+          <div class="qrstat" id="amQQQrStat">正在生成二维码…</div>
+          <button class="linkbtn" id="amQQQrRetry">重新生成</button>
+        </div>
+      </div>
       <div class="row three">
         <button class="ghost" id="amQQClear">清除</button>
         <button class="ghost" id="amQQTest">自测</button>
@@ -727,11 +905,14 @@
       <input id="slMin" type="number" min="1" step="1" inputmode="numeric" placeholder="自定义分钟（1~720）">
       <button class="pri" id="slMinGo" style="flex:0 0 74px">设定</button>
     </div>
-    <div class="row">
-      <input id="slAt" type="time">
-      <button class="pri" id="slAtGo" style="flex:0 0 74px">到点关</button>
+    <div class="row timerow">
+      <input id="slAt" type="time" aria-label="第一个时间">
+      <input id="slAt2" type="time" aria-label="第二个时间（可不填）">
     </div>
-    <label class="slchk"><input type="checkbox" id="slRepeat">每天重复（每天到这个点自动关）</label>
+    <div class="row">
+      <button class="pri" id="slAtGo">到点关（填两个就每天关两次）</button>
+    </div>
+    <label class="slchk"><input type="checkbox" id="slRepeat">每天重复（填几个时间，就每天关几次）</label>
     <div class="msg" id="slMsg"></div>
     <div class="row three">
       <button class="ghost" id="slResume">继续播放</button>
@@ -746,6 +927,11 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+// 每秒重画一次的节点一律走这两个：内容没变就不碰 DOM。
+// 无条件 textContent/innerHTML 赋值会把文本节点（或 <b> 子节点）整个销毁重建，浏览器必须重新排版，
+// 大字号/缩放场景下肉眼看得出「抖」甚至「闪」。
+const setText = (el, v) => { const s = v == null ? '' : String(v); if (el && el.textContent !== s) el.textContent = s; };
+const setHtml = (el, v) => { const s = v == null ? '' : String(v); if (el && el.innerHTML !== s) el.innerHTML = s; };
 
 // ---------- 身份：clientId（本机唯一） + 昵称 ----------
 const CID_KEY = 'jb_client_id';
@@ -899,7 +1085,7 @@ $('gateGo').onclick = async () => {
 };
 
 function paintMe(){
-  $('meNick').textContent = nickOk ? myNick : (myNick ? myNick + '（未确认）' : '—');
+  setText($('meNick'), nickOk ? myNick : (myNick ? myNick + '（未确认）' : '—'));
 }
 
 // ---------- 聊天室 ----------
@@ -912,6 +1098,7 @@ let chatAtBottom = true;
 // 同一首歌内接口偶发报 0 时，不要真的把进度条和秒数抹掉。
 let nowKey = '';       // 当前曲目的标识（换了就重置）
 let nowPosCache = 0;   // 这首歌见过的最大进度（秒）
+let nowTagsCache = ''; // 标签区的 HTML 缓存（内容没变就不重写 DOM）
 
 $('chatScroll').addEventListener('scroll', () => {
   const el = $('chatScroll');
@@ -947,10 +1134,10 @@ function renderChat(){
 
 function renderChatUsers(){
   const el = $('chatUsers');
-  if (!chatUsers.length) { el.textContent = '等待有人进来…'; return; }
+  if (!chatUsers.length) { setText(el, '等待有人进来…'); return; }
   const names = chatUsers.map((u) => u.isMe ? '我(' + u.nick + ')' : u.nick).join('、');
-  el.textContent = `在线 ${chatUsers.length} 人：${names}`;
-  el.title = names;
+  setText(el, `在线 ${chatUsers.length} 人：${names}`);
+  if (el.title !== names) el.title = names;
 }
 
 async function live(){
@@ -988,7 +1175,7 @@ async function live(){
 
     chatUsers = r.users || [];
     renderChatUsers();
-    $('onlineN').textContent = r.online || 0;
+    setText($('onlineN'), r.online || 0);
     paintVote(r.vote, r.online);
   } catch (e) { /* 轮询失败静默，下一轮再试 */ }
 }
@@ -1021,33 +1208,31 @@ function paintVote(vote, online){
   const total = v.votes || 0;
   const need = v.need || 1;
 
-  // 底栏按钮
-  const btn = $('btnSkip');
-  btn.classList.toggle('voted', votedByMe);
-  $('skipCnt').textContent = `${total}/${need}`;
-  btn.title = votedByMe ? '你已投票，再点一次撤票' : `投一票切歌（超过聊天室半数即切）`;
+  // 底栏已移除（2026-11-04）：票数只在「正在播放」卡片的投票条上显示
 
   // 正在播放卡片里的投票条
   const txt = $('voteTxt');
   const who = $('voteWho');
+  const names = (v.voters || []).map((x) => x.nick).join('、');
   if (!v.qid) {
-    txt.textContent = '当前没有在播的歌';
-    who.textContent = '';
+    setText(txt, '当前没有在播的歌');
+    setText(who, '');
   } else if (v.enabled === false) {
-    txt.textContent = '投票切歌已关闭，点一下直接切';
-    who.textContent = '';
-  } else if (voteNeedIsOne(need)) {
-    txt.innerHTML = `切歌需要 <b>${need}</b> 票（现在 ${total} 票）`;
-    who.textContent = (v.voters || []).map((x) => x.nick).join('、');
+    setText(txt, '投票切歌已关闭，点一下直接切');
+    setText(who, '');
   } else {
     const left = Math.max(0, need - total);
-    txt.innerHTML = left
+    // 两套措辞宽度差 33px：以前 need<=1 单独一套，在线人数一抖 need 1↔2 → 红色按钮左右横跳 32px
+    setHtml(txt, left
       ? `切歌还差 <b>${left}</b> 票（${total}/${need}）`
-      : `票数已够（${total}/${need}）`;
-    who.textContent = (v.voters || []).length ? '已投：' + (v.voters || []).map((x) => x.nick).join('、') : '';
+      : `票数已够（${total}/${need}）`);
+    setText(who, voteNeedIsOne(need) ? names : (names ? '已投：' + names : ''));
   }
-  $('btnVoteSkip').textContent = votedByMe ? '🗳 撤票' : '⏭ 投票切歌';
-  $('btnVoteSkip').classList.toggle('voted', votedByMe);
+  const bv = $('btnVoteSkip');
+  setText(bv, votedByMe ? '🗳 撤票' : '⏭ 投票切歌');
+  const bvt = votedByMe ? '你已投票，再点一次撤票' : '投一票切歌（超过聊天室半数即切）';
+  if (bv.title !== bvt) bv.title = bvt;
+  bv.classList.toggle('voted', votedByMe);
 }
 function voteNeedIsOne(n){ return n <= 1; }
 
@@ -1073,11 +1258,111 @@ async function doSkip(){
   }
 }
 $('btnVoteSkip').onclick = doSkip;
-$('btnSkip').onclick = doSkip;
 
 // ---------- 搜索 ----------
-$('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+// 回车：建议面板开着且已用方向键选中某项 → 用那一项；否则直接搜关键词
+$('q').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (sugIdx >= 0 && $('qPop').classList.contains('on')) {
+    e.preventDefault();
+    pickSug(sugIdx);
+    return;
+  }
+  doSearch();
+});
 $('btnSearch').onclick = doSearch;
+
+// ---------- 搜索建议（边打字边给候选）----------
+// 规则：建议只是锦上添花 —— 接口失败/超时一律静默，绝不弹错误打断点歌。
+let sugTimer = null;
+let sugSeq = 0;
+let sugItems = [];
+let sugIdx = -1;
+
+function closeSug() {
+  const pop = $('qPop');
+  if (!pop) return;
+  pop.classList.remove('on');
+  pop.innerHTML = '';
+  sugItems = [];
+  sugIdx = -1;
+}
+
+function paintSug() {
+  const pop = $('qPop');
+  if (!pop) return;
+  if (!sugItems.length) return closeSug();
+  pop.innerHTML = sugItems.map((it, i) => {
+    const isSinger = it.type === 'singer';
+    const label = isSinger
+      ? `${esc(it.name)}`
+      : `${esc(it.name)}${it.artist ? `<em> · ${esc(it.artist)}</em>` : ''}`;
+    return `<div class="sg${i === sugIdx ? ' on' : ''}" data-i="${i}" role="option">
+      <span class="ico">${isSinger ? '🎤' : '🎵'}</span>
+      <span class="txt">${label}</span>
+    </div>`;
+  }).join('');
+  pop.classList.add('on');
+  pop.querySelectorAll('.sg').forEach((el) => {
+    // 用 mousedown 抢在 input 的 blur 之前，否则点击还没生效面板就被关掉了
+    el.onmousedown = (e) => {
+      e.preventDefault();
+      pickSug(+el.dataset.i);
+    };
+  });
+}
+
+function pickSug(i) {
+  const it = sugItems[i];
+  if (!it) return;
+  closeSug();
+  if (it.type === 'singer') {
+    $('q').value = it.name;
+    loadSinger(it.mid, it.name);
+    return;
+  }
+  $('q').value = it.artist ? `${it.name} ${it.artist}` : it.name;
+  doSearch();
+}
+
+async function fetchSug(kw) {
+  const seq = ++sugSeq;
+  try {
+    const d = await api('/api/suggest?q=' + encodeURIComponent(kw));
+    if (seq !== sugSeq) return; // 用户已经改了输入，丢掉过期响应
+    sugItems = (d.items || []).slice(0, 8);
+    sugIdx = -1;
+    paintSug();
+  } catch {
+    /* 静默：建议挂了不影响搜索 */
+  }
+}
+
+$('q').addEventListener('input', () => {
+  const kw = $('q').value.trim();
+  clearTimeout(sugTimer);
+  if (!kw) return closeSug();
+  sugTimer = setTimeout(() => fetchSug(kw), 250);
+});
+$('q').addEventListener('keydown', (e) => {
+  const pop = $('qPop');
+  if (!pop || !pop.classList.contains('on')) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    sugIdx = e.key === 'ArrowDown'
+      ? Math.min(sugItems.length - 1, sugIdx + 1)
+      : Math.max(0, sugIdx - 1);
+    paintSug();
+  } else if (e.key === 'Escape') {
+    closeSug();
+  }
+});
+$('q').addEventListener('blur', () => setTimeout(closeSug, 130));
+document.addEventListener('click', (e) => {
+  const pop = $('qPop');
+  if (!pop || !pop.classList.contains('on')) return;
+  if (!$('q').contains(e.target) && !pop.contains(e.target)) closeSug();
+});
 
 let searching = false;
 async function doSearch(){
@@ -1104,9 +1389,89 @@ async function doSearch(){
   }
 }
 
+/** 歌手名做成可点的：点了就列出 TA 的热歌（没有 singerMid 就只显示文字） */
+function artistHtmlOf(s){
+  const txt = esc(s.artist || '未知歌手');
+  if (!s.singerMid) return txt;
+  const first = (s.artist || '').split(' / ')[0];
+  return `<a class="arLink" data-mid="${esc(s.singerMid)}" data-name="${esc(first)}" title="看 ${esc(first)} 的热歌">${txt}</a>`;
+}
+
+/**
+ * 封面地址
+ * ------------------------------------------------------------
+ * 在线结果有 QQ 的 album.mid（picId）→ 走 CDN；
+ * 本地缓存 / 曲库条目没有 picId → 走 /api/cover?local=<key>，后端从音频文件里读内嵌封面
+ * （FLAC 的 PICTURE / MP3 的 ID3 APIC），断网也能显示。
+ * backfill=1 才允许后端回查 QQ 找专辑图 —— 只给「正在播放」用，列表上百行不去打搜索接口。
+ * 两者都没有才回落占位图标。
+ */
+function coverSrcOf(s, backfill){
+  if (!s) return '';
+  if (s.picId) return `/api/cover?id=${encodeURIComponent(s.picId)}`;
+  const k = s.localKey || s.key || '';
+  if (!k) return '';
+  return `/api/cover?local=${encodeURIComponent(k)}` + (backfill ? '&backfill=1' : '');
+}
+
+/**
+ * 正在播放卡片的封面：只在"换歌"或"封面地址变了"时重建 <img>，
+ * 否则每 2 秒的 refresh 都会把图片节点换掉，视觉上会闪。
+ */
+let nowCovSig = '';
+function paintNowCover(c){
+  const el = $('nowCov');
+  const src = c ? coverSrcOf(c, true) : '';
+  const sig = c ? `${c.qid || c.name || ''}|${src}` : '';
+  if (sig === nowCovSig) return;
+  nowCovSig = sig;
+  el.innerHTML = src
+    ? `<img src="${src}" alt="" onerror="this.parentNode.innerHTML='🎵'">`
+    : '🎵';
+}
+
+function rowHtml(s, i){
+  const covSrc = coverSrcOf(s);
+  const cov = covSrc
+    ? `<img class="cov" loading="lazy" src="${covSrc}" onerror="this.outerHTML='<div class=&quot;cov&quot;>🎵</div>'">`
+    : `<div class="cov">🎵</div>`;
+  const tags = [];
+  if (s.local) tags.push('<span class="tag ok">NAS 曲库</span>');
+  else if (s.cached) tags.push('<span class="tag ok">已在 NAS · 秒播</span>');
+  tags.push(`<span class="tag${s.local ? '' : ' p'}">${esc(sourceName(s.source))}</span>`);
+  if (s.duration) tags.push(`<span class="tag">${fmtTime(s.duration)}</span>`);
+  if (s.album) tags.push(`<span class="tag">${esc(s.album)}</span>`);
+  return `<div class="row">
+      ${cov}
+      ${metaBlock(s.name, artistHtmlOf(s), tags.join(''))}
+      <button class="add" data-i="${i}" title="点这首歌">＋</button>
+    </div>`;
+}
+
+function bindResultRows(list){
+  $('results').querySelectorAll('.add').forEach(b => {
+    b.onclick = () => enqueue(list[+b.dataset.i], b);
+  });
+  $('results').querySelectorAll('.arLink').forEach(a => {
+    a.onclick = (e) => { e.preventDefault(); loadSinger(a.dataset.mid, a.dataset.name); };
+  });
+}
+
 function renderResults(list, meta){
   if (!list.length) {
-    $('results').innerHTML = '<div class="empty"><span class="ico">🔎</span>没搜到，换个关键词试试</div>';
+    const w = meta && meta.warning, kw = $('q').value.trim();
+    const retry = '<br><button id="btnRetry" style="margin-top:10px;padding:7px 16px;border:1px solid #57448e;'
+      + 'border-radius:10px;background:#271c46;color:#cbb8ff;font-size:13px;cursor:pointer">再试一次</button>';
+    $('results').innerHTML = '<div class="empty"><span class="ico">' + (w ? '⏳' : '🔎') + '</span>'
+      + (w ? esc(w) : '没搜到，换个关键词试试') + (w ? retry : '') + '</div>';
+    if (w) {
+      const b = $('btnRetry');
+      if (b) b.addEventListener('click', doSearch);
+      // 限流窗口几秒到几十秒，只自动补一次，不猛撞音源
+      if (meta && meta.retryable) setTimeout(() => {
+        if ($('q').value.trim() === kw && $('btnRetry')) doSearch();
+      }, 8000);
+    }
     return;
   }
   const head = (meta && meta.warning
@@ -1114,30 +1479,47 @@ function renderResults(list, meta){
     + ((meta && meta.localCount)
       ? `<div style="font-size:12px;color:var(--ok);margin:2px 2px 4px">💾 ${meta.localCount} 首 NAS 里已经有，点歌秒播（不占音源额度）</div>`
       : '');
-  $('results').innerHTML = head + list.map((s, i) => {
-    const cov = s.picId
-      ? `<img class="cov" loading="lazy" src="/api/cover?id=${encodeURIComponent(s.picId)}&source=${encodeURIComponent(s.source)}" onerror="this.outerHTML='<div class=&quot;cov&quot;>🎵</div>'">`
-      : `<div class="cov">🎵</div>`;
-    const tags = [];
-    if (s.local) tags.push('<span class="tag ok">NAS 曲库</span>');
-    else if (s.cached) tags.push('<span class="tag ok">已在 NAS · 秒播</span>');
-    tags.push(`<span class="tag${s.local ? '' : ' p'}">${esc(sourceName(s.source))}</span>`);
-    if (s.duration) tags.push(`<span class="tag">${fmtTime(s.duration)}</span>`);
-    if (s.album) tags.push(`<span class="tag">${esc(s.album)}</span>`);
-    return `<div class="row">
-      ${cov}
-      ${metaBlock(s.name, esc(s.artist || '未知歌手'), tags.join(''))}
-      <button class="add" data-i="${i}" title="点这首歌">＋</button>
-    </div>`;
-  }).join('');
-  $('results').querySelectorAll('.add').forEach(b => {
-    b.onclick = () => enqueue(list[+b.dataset.i], b);
-  });
+  $('results').innerHTML = head + list.map(rowHtml).join('');
+  bindResultRows(list);
 }
 
-// GD Studio 接口当前支持的源全集（2026-10 实测：netease 完整可用，joox/bilibili 只有搜索无直链）
+/** 通用列表渲染（歌手热歌等非搜索场景复用同一套行样式） */
+function renderSongList(list, headHtml){
+  if (!list.length) {
+    $('results').innerHTML = (headHtml || '') + '<div class="empty"><span class="ico">🔎</span>没有可播的曲目</div>';
+    return;
+  }
+  $('results').innerHTML = (headHtml || '') + list.map(rowHtml).join('');
+  bindResultRows(list);
+}
+
+/** 按歌手听：点歌手名 / 点建议里的歌手 → 在结果区列出 TA 的热歌 */
+async function loadSinger(mid, name){
+  if (!mid && !name) return;
+  $('results').innerHTML = Array.from({length:4}).map(() => `
+    <div class="row"><div class="cov"></div><div class="meta">
+      <div class="sk" style="width:58%"></div><div class="sk" style="width:34%;margin-top:7px;height:11px"></div>
+    </div><div style="width:36px"></div></div>`).join('');
+  try {
+    // 没 mid 就只传名字，服务端自己反查（点头像那条路拿不到 mid 也能用）
+    const qs = `n=20&name=${encodeURIComponent(name || '')}` + (mid ? `&mid=${encodeURIComponent(mid)}` : '');
+    const d = await api('/api/singer/songs?' + qs);
+    const list = d.songs || [];
+    const head = `<div class="singerHead">
+        <span>🎤 ${esc(name || '该歌手')} · 热歌 ${list.length} 首</span>
+        <button class="btn ghost sm" id="btnBackSearch">← 返回搜索</button>
+      </div>`;
+    renderSongList(list, head);
+    const back = $('btnBackSearch');
+    if (back) back.onclick = () => { $('q').value = name || ''; doSearch(); };
+  } catch (e) {
+    $('results').innerHTML = `<div class="empty"><span class="ico">😵</span>热歌拉取失败：${esc(e.message)}</div>`;
+  }
+}
+
+// 音源只剩自建 QQ 与本地曲库；不在表里的源原样显示 id
 // 不在表里的源原样显示 id，避免维护一张永远对不上的映射
-const SOURCE_NAMES = { netease:'网易云', joox:'JOOX', bilibili:'B站', local:'本地曲库' };
+const SOURCE_NAMES = { local: '本地曲库' };
 function sourceName(s){ return SOURCE_NAMES[s] || s; }
 
 /**
@@ -1177,166 +1559,21 @@ async function enqueue(song, btn){
   }
 }
 
-// ---------- 排行榜（可折叠；数据来自 QQ 音乐榜单） ----------
-// 只加载"点歌"需要的东西：榜单名 + 曲目 + ＋按钮。
-// 数据是服务端缓存的（默认 30 分钟），展开才拉 —— 别拖慢首屏，也别白烧 QQ 请求。
-const TOP_OPEN_KEY = 'jb_top_open';
-const TOP_ID_KEY = 'jb_top_id';
-let topLists = null;      // 榜单列表（懒加载，拿到就一直用）
-let topLoading = false;
-
-function topOpenState(on){
-  $('topBody').style.display = on ? '' : 'none';
-  $('btnTopToggle').textContent = on ? '收起' : '展开';
-  localStorage.setItem(TOP_OPEN_KEY, on ? '1' : '0');
-}
-function topTip(html){ $('topTip').innerHTML = html || ''; }
-
-let topCurId = 0;
-let topCurTitle = '';
-
-/** 当前选中的榜（按钮文字 + 面板高亮 + 后续请求都用它） */
-function pickTop(id, title){
-  topCurId = Number(id) || 0;
-  topCurTitle = title || '';
-  $('topPickTxt').textContent = topCurTitle || '选择榜单';
-  $('topPickPop').querySelectorAll('.opt').forEach((o) => {
-    o.classList.toggle('on', Number(o.dataset.id) === topCurId);
-  });
-}
-function openTopPop(){
-  $('topPickPop').classList.add('on');
-  $('topPickBtn').setAttribute('aria-expanded', 'true');
-  const cur = $('topPickPop').querySelector('.opt.on');
-  if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
-}
-function closeTopPop(){
-  $('topPickPop').classList.remove('on');
-  $('topPickBtn').setAttribute('aria-expanded', 'false');
-}
-
-function fillTopPick(lists){
-  const groups = new Map();
-  lists.forEach((x) => {
-    const g = x.group || '其他';
-    if (!groups.has(g)) groups.set(g, []);
-    groups.get(g).push(x);
-  });
-  $('topPickPop').innerHTML = [...groups.entries()].map(([g, arr]) =>
-    `<div class="grp">${esc(g)}</div>`
-    + arr.map((x) => `<div class="opt" role="option" data-id="${x.topId}" data-title="${esc(x.title)}">${esc(x.title)}</div>`).join('')
-  ).join('');
-  $('topPickPop').querySelectorAll('.opt').forEach((o) => {
-    o.onclick = () => {
-      pickTop(o.dataset.id, o.dataset.title);
-      closeTopPop();
-      loadTopSongs(false);
-    };
-  });
-}
-
-async function loadTop(force){
-  if (topLoading) return;
-  if (localStorage.getItem(TOP_OPEN_KEY) !== '1') return;
-  topLoading = true;
-  const btn = $('btnTopRefresh');
-  if (force) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
-  try {
-    if (!topLists || force) {
-      topTip('正在拉取榜单列表…');
-      const r = await api('/api/toplist' + (force ? '?force=1' : ''));
-      topLists = r.lists || [];
-      if (!topLists.length) throw new Error('没拿到榜单列表');
-      fillTopPick(topLists);
-      const want = Number(localStorage.getItem(TOP_ID_KEY)) || 26; // 默认热歌榜
-      const hit = topLists.find((x) => x.topId === want) || topLists[0];
-      pickTop(hit.topId, hit.title);
-    }
-    await loadTopSongs(force);
-  } catch (e) {
-    $('topList').innerHTML = '';
-    $('topMeta').style.display = 'none';
-    if (/QQ 音乐账号|qm_keyst/.test(e.message)) {
-      topTip('还没配 QQ 音乐账号 —— 点右下角 🔒 → 🎵 QQ 会员音源，填 qm_keyst 和 QQ 号后就能看榜。');
-    } else {
-      topTip('<span style="color:var(--err)">榜单加载失败：' + esc(e.message) + '</span>');
-    }
-  } finally {
-    topLoading = false;
-    btn.disabled = false;
-    btn.textContent = '刷新';
-  }
-}
-
-async function loadTopSongs(force){
-  const topId = topCurId;
-  if (!topId) return;
-  topTip('正在拉取曲目…');
-  try {
-    const r = await api('/api/toplist?topId=' + encodeURIComponent(topId) + (force ? '&force=1' : ''));
-    localStorage.setItem(TOP_ID_KEY, String(r.topId || topId));
-    renderTop(r);
-  } catch (e) {
-    $('topList').innerHTML = '';
-    topTip('<span style="color:var(--err)">' + esc(e.message) + '</span>');
-  }
-}
-
-function renderTop(d){
-  const songs = d.songs || [];
-  $('topMeta').style.display = '';
-  $('topMeta').textContent = (d.title || topCurTitle || '') + (d.updateTime ? ' · ' + d.updateTime : '');
-  const notes = [];
-  if (d.stale) notes.push('⚠️ QQ 暂时拉不到，先用上次缓存');
-  else if (d.cached) notes.push('缓存 ' + (d.ttlMin || 30) + ' 分钟内不重复请求');
-  if (notes.length) topTip(esc(notes.join(' · ')));
-  else topTip('');
-  if (!songs.length) {
-    $('topList').innerHTML = '<div class="empty"><span class="ico">🏆</span>这个榜单没有返回曲目</div>';
-    return;
-  }
-  $('topList').innerHTML = songs.map((s, i) => {
-    const tags = [];
-    if (s.cached) tags.push('<span class="tag ok">已在 NAS · 秒播</span>');
-    if (s.album) tags.push(`<span class="tag">${esc(s.album)}</span>`);
-    if (s.duration) tags.push(`<span class="tag">${fmtTime(s.duration)}</span>`);
-    return `<div class="row">
-      <div class="rk${i < 3 ? ' hot' : ''}">${s.rank || i + 1}</div>
-      ${metaBlock(s.name, esc(s.artist || '未知歌手'), tags.join(''))}
-      <button class="add" data-i="${i}" title="点这首歌">＋</button>
-    </div>`;
-  }).join('');
-  $('topList').querySelectorAll('.add').forEach((b) => {
-    b.onclick = () => enqueue(songs[+b.dataset.i], b);
-  });
-}
-
-$('btnTopToggle').onclick = () => {
-  const willOpen = $('topBody').style.display === 'none';
-  topOpenState(willOpen);
-  if (willOpen) loadTop();
-};
-$('topPickBtn').onclick = (e) => {
-  e.stopPropagation();
-  if ($('topPickPop').classList.contains('on')) closeTopPop();
-  else openTopPop();
-};
-// 点面板外面 / 按 Esc 关掉（面板现在挂在整个 .searchbar 上，不在 topSelWrap 里，两个都要判）
-document.addEventListener('click', (e) => {
-  const inBtn = $('topSelWrap').contains(e.target);
-  const inPop = $('topPickPop').contains(e.target);
-  if (!inBtn && !inPop) closeTopPop();
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeTopPop();
-});
-$('btnTopRefresh').onclick = () => loadTop(true);
-// 恢复上次的展开状态（默认收起：首屏别被网络请求拖住）
-topOpenState(localStorage.getItem(TOP_OPEN_KEY) === '1');
-if (localStorage.getItem(TOP_OPEN_KEY) === '1') loadTop();
-
 // ---------- 状态渲染 ----------
 let LAST = null;
+
+/**
+ * 待播放列表只在「内容真的变了」时才重建 DOM。
+ * 原因：refresh() 每 2 秒跑一次，原来不管有没有变化都 innerHTML 整块重写 ——
+ * 每次重写都会把鼠标悬停的高亮、页面上选中的文字一起抹掉，
+ * 于是光标停在哪一行、那一行就每 2 秒闪一下（11-04 用户反馈"会闪动"）。
+ */
+let queueHtmlCache = '';
+function paintQueueHtml(html){
+  if (html === queueHtmlCache) return;
+  queueHtmlCache = html;
+  $('queue').innerHTML = html;
+}
 
 async function refresh(){
   let d;
@@ -1345,21 +1582,24 @@ async function refresh(){
     LAST = d;
     // 定时关闭：用服务端 leftSec 校准本地倒计时（每秒递减由 paintSleep 自己走）
     syncSleep(d.sleep);
+    // 音量：多设备/多标签页改了音量，这里的下拉跟着走（正在拖的时候不动）
+    if (typeof d.volume === 'number' && !volDirty) paintVol(d.volume);
     // 管理员弹层里的音源面板开着就跟着刷新状态
     if ($('amQQ').style.display !== 'none') paintQQ();
     if ($('amRadio').style.display !== 'none') paintRadio();
   } catch {
-    $('dot').className = 'dot off';
-    $('engTxt').textContent = '服务未响应';
+    if ($('dot').className !== 'dot off') $('dot').className = 'dot off';
+    setText($('engTxt'), '服务未响应');
     return;
   }
 
   // 引擎状态
   const ok = d.engineOk;
-  $('dot').className = 'dot ' + (ok ? 'on' : 'off');
-  $('engTxt').textContent = ok
+  const dotCls = 'dot ' + (ok ? 'on' : 'off');
+  if ($('dot').className !== dotCls) $('dot').className = dotCls;
+  setText($('engTxt'), ok
     ? `已连接 · ${d.device ? d.device.name : '音箱'}${d.device && d.device.hardware ? ' [' + d.device.hardware + ']' : ''}`
-    : (d.engineErr || '播放引擎未就绪');
+    : (d.engineErr || '播放引擎未就绪'));
 
   // 警告条
   let banner = '';
@@ -1388,21 +1628,24 @@ async function refresh(){
   if (d.needSetup) showSetup(true);
 
   // 在线人数 / 投票（state 里也有，live 拿不到时兜底）
-  if (typeof d.online === 'number') $('onlineN').textContent = d.online;
+  if (typeof d.online === 'number') setText($('onlineN'), d.online);
   if (d.vote) paintVote(d.vote, d.online);
+
+  // 歌手榜（后端按曲库 plays 聚合，内部有 3 秒缓存）
+  if (d.singers) paintSingers(d.singers);
 
   // NAS 曲库概况
   const lib = d.library || { count: 0, bytes: 0, durationSec: 0, dir: '' };
-  $('libN').textContent = lib.count;
+  setText($('libN'), lib.count);
   const badge = $('libBadge');
   badge.style.display = lib.count ? '' : 'none';
-  badge.textContent = `NAS ${lib.count} 首`;
-  $('libStat').innerHTML = lib.count
+  setText(badge, `NAS ${lib.count} 首`);
+  setHtml($('libStat'), lib.count
     ? `已缓存 <b style="color:var(--tx)">${lib.count}</b> 首 · 占 ${fmtSize(lib.bytes)}`
       + (lib.durationSec ? ` · 约 ${fmtDur(lib.durationSec)}` : '')
       + (d.preferCache === false ? ' <span style="color:var(--warn)">（缓存优先已关）</span>' : '')
-    : '播放过的歌会自动存到 NAS，再点同一首歌就不用联网了。';
-  $('libPath').textContent = lib.dir || '';
+    : '播放过的歌会自动存到 NAS，再点同一首歌就不用联网了。');
+  setText($('libPath'), lib.dir || '');
   if (libOpen && lib.count !== libShown) loadLibrary($('lq').value.trim(), { silent: true });
 
   // 正在播放（卡片常驻：没歌时切到占位，不隐藏整张卡）
@@ -1410,8 +1653,10 @@ async function refresh(){
   if (c) {
     $('nowIdle').style.display = 'none';
     $('nowLive').style.display = '';
-    $('nowName').textContent = c.name;
-    $('nowArtist').textContent = c.artist || '未知歌手';
+    // 封面（QQ 结果走 CDN，本地文件走内嵌封面；同一首不重复重建 img，免得每 2 秒闪）
+    paintNowCover(c);
+    setText($('nowName'), c.name);
+    setText($('nowArtist'), c.artist || '未知歌手');
     const tags = [];
     tags.push(`<span class="tag">${esc(sourceName(c.source))}</span>`);
     // 随机电台是系统自己挑的，别写成"随机电台 点的"
@@ -1437,12 +1682,14 @@ async function refresh(){
       : (c.status === 'playing' ? 6 : (c.progress | 0) * .6);
     $('nowBar').style.width = Math.max(2, pct) + '%';
     // 知道总时长之后就显示具体秒数（起播时是 0:00），不再闪 --:--
-    $('nowPos').textContent = (totalSec > 0 || posSec > 0) ? fmtTime(posSec) : '--:--';
-    $('nowDur').textContent = totalSec ? fmtTime(totalSec) : '--:--';
-    if (c.duration > 0) tags.push(`<span class="tag">时长 ${fmtTime(c.duration)}</span>`);
-    $('nowTags').innerHTML = tags.join('');
+    setText($('nowPos'), (totalSec > 0 || posSec > 0) ? fmtTime(posSec) : '--:--');
+    setText($('nowDur'), totalSec ? fmtTime(totalSec) : '--:--');
+    // 时长不再塞进标签（进度条右侧已经有 5:49，重复），少一个标签才不会挤到换行
+    const tagsHtml = tags.join('');
+    if (tagsHtml !== nowTagsCache) { nowTagsCache = tagsHtml; $('nowTags').innerHTML = tagsHtml; }
   } else {
     const r = d.radio || {};
+    paintNowCover(null);
     $('nowIdle').style.display = '';
     $('nowLive').style.display = 'none';
     // 有电台兜底时"现在没有在播放"只是一瞬间的事，别让用户以为坏了
@@ -1456,7 +1703,7 @@ async function refresh(){
   }
 
   // 播放列表
-  $('qn').textContent = d.queue.length;
+  setText($('qn'), d.queue.length);
   if (!d.queue.length) {
     const r = d.radio || {};
     const cooling = d.cooldownLeftSec > 0;
@@ -1471,13 +1718,13 @@ async function refresh(){
               : (r.libCount ? '' : 'NAS 曲库还是空的，点几首歌攒起来就会自动循环了')))));
     const ico = cooling ? '⏳' : (r.available ? '🎲' : '🎧');
     const head = r.available && !cooling ? '队列空了，随机电台接手' : '播放列表暂时是空的';
-    $('queue').innerHTML = why
+    paintQueueHtml(why
       ? `<div class="empty"><span class="ico">${ico}</span>${head}
            <div style="margin-top:7px;font-size:12.5px;color:var(--tx3);line-height:1.55">${why}</div>
          </div>`
-      : `<div class="empty"><span class="ico">${ico}</span>还没人点歌，搜一首吧</div>`;
+      : `<div class="empty"><span class="ico">${ico}</span>还没人点歌，搜一首吧</div>`);
   } else {
-    $('queue').innerHTML = d.queue.map((q, i) => {
+    paintQueueHtml(d.queue.map((q, i) => {
       const retrying = q.status === 'pending' && q.tries > 0;
       const waiting = retrying && d.retryInSec > 0;
       let tagCls, tagTxt;
@@ -1502,7 +1749,8 @@ async function refresh(){
         <button class="mini top${(q.tops && q.tops.voters || []).includes(CID) ? ' voted' : ''}" data-top="${esc(q.qid)}"
           title="点赞：凑够 ${d.queueTopNeed || 3} 个人就往前挪一位（再点一次撤赞）">👍 ${(q.tops && q.tops.votes) || 0}/${d.queueTopNeed || 3}</button>
       </div>`;
-    }).join('');
+    }).join(''));
+    // 内容没变时 paintQueueHtml 不会重建 DOM，这里的重复绑定是幂等的（同一个节点重新赋 onclick）
     $('queue').querySelectorAll('[data-top]').forEach(b => {
       b.onclick = async () => {
         if (!nickOk) { openGate('first'); return; }
@@ -1527,12 +1775,40 @@ let libOpen = false;
 let libShown = -1;
 let libItems = [];
 
+/**
+ * 曲库排序：recent 最近播放 / plays 播放最多 / added 最新加入 / name 歌名
+ * 选择存在 localStorage 里 —— 用户挑的是"常听的歌"，不该每次重开面板都回到默认。
+ */
+const LIB_SORTS = ['recent', 'plays', 'added', 'name'];
+let libSort = localStorage.getItem('libSort') || 'recent';
+if (!LIB_SORTS.includes(libSort)) libSort = 'recent';
+
+function syncLibSort(){
+  $('libSort').querySelectorAll('[data-sort]').forEach(b => {
+    b.classList.toggle('on', b.dataset.sort === libSort);
+  });
+}
+$('libSort').onclick = (e) => {
+  const b = e.target.closest('[data-sort]');
+  if (!b || b.dataset.sort === libSort) return;
+  libSort = b.dataset.sort;
+  try { localStorage.setItem('libSort', libSort); } catch (_) {}
+  syncLibSort();
+  loadLibrary($('lq').value.trim());
+};
+syncLibSort();
+
 $('btnLibToggle').onclick = () => {
   libOpen = !libOpen;
   $('libBody').style.display = libOpen ? '' : 'none';
   $('btnLibToggle').textContent = libOpen ? '收起' : '展开';
-  if (libOpen) loadLibrary('');
+  if (libOpen) { loadLibrary(''); refreshCoverStatus(); }
 };
+// 带 #lib 打开页面 → 直接展开曲库（方便收藏一个直达链接，也便于截图自检）
+if (location.hash === '#lib') {
+  libOpen = false;
+  $('btnLibToggle').onclick();
+}
 
 $('btnLibSearch').onclick = () => loadLibrary($('lq').value.trim());
 $('lq').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadLibrary($('lq').value.trim()); });
@@ -1549,11 +1825,78 @@ $('btnLibRescan').onclick = async () => {
   finally { b.disabled = false; b.textContent = '🔄 重扫曲库目录'; }
 };
 
+/**
+ * 补封面（批量缓存专辑图）
+ * ------------------------------------------------------------
+ * QQ 下载下来的 mp3 是纯音频、没有内嵌封面，只能按「歌手 歌名」回查 QQ 拿 album.mid。
+ * 800 多首歌逐首搜索必然撞限流，所以后端做成了后台任务：串行、固定间隔、
+ * 连续失败自动停。前端只负责开、停、显示进度。
+ */
+let coverPollTimer = null;
+function stopCoverPoll(){ if (coverPollTimer){ clearInterval(coverPollTimer); coverPollTimer = null; } }
+
+function paintCoverStatus(s){
+  const btn = $('btnLibCovers');
+  const note = $('libCoverNote');
+  if (!btn || !note) return;
+  if (s.running){
+    btn.textContent = '⏸ 停止补封面';
+    note.textContent = `正在补封面 ${s.done}/${s.total}（${s.percent}%）· 已缓存 ${s.cachedImages} 张`
+      + (s.etaSec ? ` · 约 ${Math.ceil(s.etaSec / 60)} 分钟` : '');
+  } else {
+    btn.textContent = '🖼 补封面';
+    if (s.needFill > 0) note.textContent = `还有 ${s.needFill} 首没有封面（点「补封面」后台慢慢下，可随时停）`;
+    else if (s.libCount) note.textContent = `封面已全部缓存 · ${s.cachedImages} 张图存在 NAS 上`;
+    else note.textContent = '';
+    if (s.abortReason) note.textContent += ` · 上次：${s.abortReason}`;
+  }
+}
+
+async function refreshCoverStatus(){
+  try {
+    const s = await api('/api/library/covers/status');
+    paintCoverStatus(s);
+    if (!s.running){
+      stopCoverPoll();
+      if (coverWasRunning){ coverWasRunning = false; loadLibrary($('lq').value.trim()); }
+    } else {
+      coverWasRunning = true;
+    }
+    return s;
+  } catch { return null; }
+}
+
+let coverWasRunning = false;
+
+$('btnLibCovers').onclick = async () => {
+  const btn = $('btnLibCovers');
+  btn.disabled = true;
+  try {
+    const st = await api('/api/library/covers/status');
+    if (st.running){
+      await post('/api/library/covers/stop', {});
+      toast('已停止补封面，剩下的下次再补', 'ok');
+    } else {
+      const r = await post('/api/library/covers/backfill', {});
+      if (!r.total){ toast('封面已经全了，没有要补的', 'ok'); }
+      else {
+        toast(`开始补 ${r.total} 首的封面，可以关掉页面，后台会继续`, 'ok');
+        coverWasRunning = true;
+        stopCoverPoll();
+        coverPollTimer = setInterval(refreshCoverStatus, 2000);
+      }
+    }
+    await refreshCoverStatus();
+  } catch (e) { toast('操作失败：' + e.message, 'err'); }
+  finally { btn.disabled = false; }
+};
+
 async function loadLibrary(q, opt){
   const box = $('libList');
   if (!(opt && opt.silent)) box.innerHTML = '<div class="empty"><span class="spin"></span> 读取曲库…</div>';
   try {
-    const d = await api('/api/library?limit=300' + (q ? '&q=' + encodeURIComponent(q) : ''));
+    const d = await api('/api/library?limit=300&sort=' + encodeURIComponent(libSort)
+      + (q ? '&q=' + encodeURIComponent(q) : ''));
     libItems = d.items || [];
     libShown = (d.stats && d.stats.count) || libItems.length;
     renderLibrary(d, q);
@@ -1573,13 +1916,24 @@ function renderLibrary(d, q){
   }
   box.innerHTML = list.map((s, i) => {
     const tags = [];
-    tags.push(`<span class="tag ${s.origin === 'download' ? 'ok' : ''}">${s.origin === 'download' ? '播放时缓存' : '手动放入'}</span>`);
+    // 「播放时缓存 / 手动放入」这个来源标签去掉了：用户只关心格式、时长、大小、播放次数
     tags.push(`<span class="tag">${esc((s.ext || '').toUpperCase())}</span>`);
     if (s.duration) tags.push(`<span class="tag">${fmtTime(s.duration)}</span>`);
     tags.push(`<span class="tag">${fmtSize(s.size)}</span>`);
     if (s.plays) tags.push(`<span class="tag">播过 ${s.plays} 次</span>`);
+    // 封面：优先用回填好的 album.mid（走 /api/cover?id=，图片已缓存在 NAS 上）；
+    // 没有就用本地文件的内嵌专辑图；两者都拿不到才回落 💾 占位。
+    const covSrc = coverSrcOf(s);
+    const covHtml = covSrc
+      ? `<img class="cov" loading="lazy" src="${covSrc}" alt=""
+      onerror="this.outerHTML='<div class=&quot;cov&quot;>💾</div>'">`
+      : '<div class="cov">💾</div>';
+    // 按播放次数排的时候，封面左边再加一列名次（前三名给颜色），一眼看出热歌
+    const head = (libSort === 'plays'
+      ? `<div class="rank${i < 3 ? ' top' + (i + 1) : ''}">${i + 1}</div>`
+      : '') + covHtml;
     return `<div class="row">
-      <div class="cov">💾</div>
+      ${head}
       ${metaBlock(s.name, esc(s.artist || '未知歌手'), tags.join(''))}
       <button class="add" data-p="${i}" title="立即播放（不联网）">＋</button>
       <button class="mini danger" data-d="${i}" title="从 NAS 删除这个文件">✕</button>
@@ -1654,10 +2008,24 @@ $('suGo').onclick = async () => {
 };
 
 // ---------- 队列控制 ----------
+// 「清空」仅限管理员（2026-11-04 收回）：按钮平时不显示，解锁后才出现，服务端还要再验一次口令。
 $('btnClear').onclick = async () => {
-  if (!confirm('确定清空播放列表？')) return;
-  try { await api('/api/clear', {method:'POST'}); refresh(); toast('播放列表已清空'); }
-  catch(e){ toast(e.message,'err'); }
+  if (!adminPin) { openAdminModal().catch(() => {}); return; }
+  if (!confirm('确定清空待播列表？（管理员操作）')) return;
+  try {
+    await post('/api/clear', { pin: adminPin });
+    refresh();
+    toast('待播列表已清空');
+  } catch (e) {
+    // 口令被改过 / 服务端换了口令 → 丢掉本地那份，让他重新解锁
+    if (/口令|管理员/.test(e.message)) {
+      adminPin = '';
+      localStorage.removeItem(ADMIN_KEY);
+      paintAdmin();
+      openAdminModal().catch(() => {});
+    }
+    toast(e.message, 'err');
+  }
 };
 
 // ---------- 管理员（口令只负责"直接切歌 / 昵称管理 / 音源设置"） ----------
@@ -1668,9 +2036,17 @@ let amMode = 'unlock';
 
 function paintAdmin(){
   const on = !!adminPin;
-  $('btnAdmin').classList.toggle('on', on);
-  $('btnAdmin').textContent = on ? '🔓' : '🔒';
-  $('btnAdmin').title = on ? '管理员已解锁（切歌也可直接切）—— 点一下锁定' : '管理员';
+  const b = $('btnAdmin');
+  if (b) {
+    b.classList.toggle('on', on);
+    b.textContent = on ? '🔓 已解锁 · 点一下锁定' : '🔒 解锁管理员';
+    b.title = on ? '管理员已解锁（切歌可直切、可清空待播）—— 点一下锁定' : '输入管理员口令，解锁管理权限';
+  }
+  const st = $('amStat');
+  if (st) st.textContent = on ? '已解锁：可直接切歌、清空待播、管昵称 / 换音源' : '未解锁';
+  // 「清空待播」只有解锁后才显示（服务端同样要求口令）
+  const bc = $('btnClear');
+  if (bc) bc.style.display = on ? '' : 'none';
   // 管理员解锁后：切歌按钮说明也变一下
   if (lastVote) paintVote(lastVote);
 }
@@ -1683,8 +2059,8 @@ async function openAdminModal(){
   amMode = configured ? 'unlock' : 'setup';
   $('amTitle').textContent = amMode === 'setup' ? '设置管理员口令' : '管理员验证';
   $('amDesc').textContent = amMode === 'setup'
-    ? '口令只用来做「直接切歌（不投票）、管理昵称占用、换音源凭据」—— 「停止播放」所有人都能按，不需要口令。'
-    : '这里解的是管理权限：直接切歌、管理昵称占用、换音源凭据。（「停止全场」所有人都能按，不用口令。）';
+    ? '口令只用来做「直接切歌（不投票）、清空待播列表、管理昵称占用、换音源凭据」—— 「停止播放」所有人都能按，不需要口令。'
+    : '这里解的是管理权限：直接切歌、清空待播列表、管理昵称占用、换音源凭据。（「停止全场」所有人都能按，不用口令。）';
   $('amPin2').style.display = amMode === 'setup' ? '' : 'none';
   $('amOk').textContent = amMode === 'setup' ? '设置并解锁' : '解锁';
   $('amPin').value = ''; $('amPin2').value = ''; $('amMsg').textContent = '';
@@ -1696,6 +2072,7 @@ async function openAdminModal(){
   $('amQQBtn').style.display = configured ? '' : 'none';
   $('amQQ').style.display = 'none';
   $('amQQMsg').textContent = '';
+  qrHide();
   // 随机电台也是"要不要让它在没人点歌时自己响"的场控开关
   $('amRadioBtn').style.display = configured ? '' : 'none';
   $('amRadio').style.display = 'none';
@@ -1703,7 +2080,7 @@ async function openAdminModal(){
   $('adminModal').classList.add('show');
   setTimeout(() => { try { $('amPin').focus(); } catch {} }, 60);
 }
-function closeAdminModal(){ $('adminModal').classList.remove('show'); }
+function closeAdminModal(){ $('adminModal').classList.remove('show'); qrHide(); }
 
 $('btnAdmin').onclick = () => {
   if (adminPin) {
@@ -1737,17 +2114,108 @@ $('amNickBtn').onclick = async () => {
 // 用自己的 QQ 会员 cookie 直连官方接口就没有这个量的问题。key 会过期，所以留个能自己换的入口。
 function qqStateText(q){
   if (!q) return '音源状态读取中…';
-  if (!q.configured) return '未配置 —— 现在走网易云公共源，多人同时点歌可能会被限流。';
+  if (!q.configured) return '还没配 QQ 音乐账号 —— 点下面的「📱 扫码登录」扫一下就行。';
   const when = q.lastOkAt ? new Date(q.lastOkAt).toLocaleString('zh-CN', { hour12: false }) : '还没有成功记录';
   const broken = q.broken ? ' ｜ ⚠️ 已熔断（key 可能过期，或会员掉了）' : '';
   const err = q.lastErr ? ` ｜ 最近错误：${q.lastErr}` : '';
-  return `已配置 ${q.uin} · ${q.quality} ｜ 最近成功 ${when}${broken}${err}`;
+  // qm_keyst 约 24 小时失效。它失效时**免费歌照常、会员歌全挂**，
+  // 所以这里直接把"凭据多大了"写出来，超 20 小时就提示重新扫码。
+  const age = q.keyAgeHours != null
+    ? ` ｜ 凭据已 ${q.keyAgeHours < 1 ? '不到 1' : Math.round(q.keyAgeHours)} 小时` +
+      (q.keyStale ? '（⚠️ 可能已过期，点下面扫码续期）' : '')
+    : '';
+  return `已配置 ${q.uin} · ${q.quality} ｜ 最近成功 ${when}${age}${broken}${err}`;
 }
 function paintQQ(){
   const d = LAST || {};
   $('amQQState').textContent = qqStateText(d.qq);
   if (d.qq && d.qq.quality) $('amQQQ').value = d.qq.quality;
 }
+
+// ---------- QQ 扫码登录（qm_keyst 续期）----------
+// 「我有会员，为什么会员歌还是下不了」的答案通常是：key 过期了。
+// 免费歌不需要鉴权所以照常能播，会员歌一律 104003 —— 扫码换一把新的就恢复。
+let qrTimer = null;
+let qrCount = 0;
+
+function qrHide(){
+  if (qrTimer) { clearTimeout(qrTimer); qrTimer = null; }
+  qrCount = 0;
+  const box = $('amQQQrBox');
+  if (box) box.style.display = 'none';
+}
+
+function qrStat(text, isErr){
+  const el = $('amQQQrStat');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('err', !!isErr);
+}
+
+async function qrStart(){
+  const pin = $('amPin').value.trim();
+  const msg = $('amQQMsg');
+  if (msg) msg.textContent = '';
+  if (pin.length < 4) { if (msg) msg.textContent = '先填上面的口令，再点这里'; return; }
+  qrHide();
+  $('amQQQrBox').style.display = '';
+  qrStat('正在生成二维码…');
+  $('amQQQrImg').removeAttribute('src');
+  try {
+    const r = await post('/api/admin/qq/qr', { pin });
+    $('amQQQrImg').src = r.image;
+    qrStat('用手机 QQ 扫码，并在手机上确认登录');
+    qrCount = 0;
+    qrPoll(r.id, pin);
+  } catch (e) {
+    qrStat('❌ ' + e.message, true);
+  }
+}
+
+function qrPoll(id, pin){
+  const step = async () => {
+    qrCount += 1;
+    if (qrCount > 90) { qrStat('二维码已超时，点「重新生成」再来一次', true); return; }
+    try {
+      const d = await api('/api/admin/qq/qr/poll?id=' + encodeURIComponent(id), {
+        headers: { 'x-admin-pin': pin },
+      });
+      if (d.state === 'ok') {
+        // ⚠️ 自测过 ≠ key 能用（自测用的是免费歌，不校验身份）。
+        // 真正算数的是 accountLoggedIn：QQ 音乐认不认这把 key。
+        if (d.accountLoggedIn === false) {
+          qrStat('⚠️ 扫码成功，但 QQ 音乐不认这把 key', true);
+          $('amQQMsg').textContent =
+            '⚠️ 拿到 p_skey 了，但 QQ 音乐接口仍判定未登录 —— 这把 key 不能直接用。' +
+            '请改用「手填 qm_keyst」：浏览器登录 y.qq.com 后，从 Cookie 里复制 qm_keyst 粘到上面的输入框。';
+        } else {
+          qrStat('✅ 登录成功，凭据已更新' + (d.uin ? `（${d.uin}）` : ''));
+          if (d.test && d.test.ok === false) {
+            $('amQQMsg').textContent = '⚠️ 新凭据能读了，但自测没通过：' + (d.test.detail || d.test.step || '');
+          } else {
+            $('amQQMsg').textContent = '✅ 已换上新凭据，会员歌现在能播了';
+          }
+        }
+        if (d.qq && LAST) { LAST.qq = d.qq; paintQQ(); }
+        setTimeout(qrHide, 3000);
+        return;
+      }
+      if (d.state === 'expired') { qrStat('二维码已过期，点「重新生成」', true); return; }
+      if (d.state === 'error') { qrStat('❌ ' + (d.error || '登录失败'), true); return; }
+      qrStat(d.state === 'scanned' ? '已扫码，请在手机上点「确认登录」' : '等待扫码…');
+      qrTimer = setTimeout(step, 2000);
+    } catch (e) {
+      qrStat('❌ ' + e.message, true);
+    }
+  };
+  qrTimer = setTimeout(step, 1200);
+}
+
+$('amQQQrBtn').onclick = () => {
+  if ($('amQQQrBox').style.display !== 'none') { qrHide(); return; }
+  qrStart();
+};
+$('amQQQrRetry').onclick = () => qrStart();
 
 // ---------- 随机电台（管理员区）----------
 // 队列播空时自动从 NAS 曲库随机挑一首接着放。
@@ -1947,7 +2415,7 @@ $('amOk').onclick = async () => {
     if (amMode === 'setup' && /原管理员口令/.test(e.message)) {
       amMode = 'unlock';
       $('amTitle').textContent = '管理员验证';
-      $('amDesc').textContent = '这里解的是管理权限：直接切歌、管理昵称占用、换音源凭据。（「停止全场」所有人都能按，不用口令。）';
+      $('amDesc').textContent = '这里解的是管理权限：直接切歌、清空待播列表、管理昵称占用、换音源凭据。（「停止全场」所有人都能按，不用口令。）';
       $('amPin2').style.display = 'none';
       $('amOk').textContent = '解锁';
       msg.textContent = '这台已经设过口令了，请直接输入';
@@ -1977,20 +2445,62 @@ $('btnStop').onclick = async () => {
 
 paintAdmin();
 
-// ---------- 音量 ----------
+// ---------- 音量（右上角下拉面板，底栏那条 2026-11-04 已移除） ----------
 const vol = $('vol');
+const volPop = $('volPop');
 let volTimer = null;
+let volDirty = false;   // 正在拖：别被 2 秒一次的 state 同步打断
+
+function paintVol(v){
+  v = Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+  if (!volDirty) vol.value = v;
+  const shown = volDirty ? (+vol.value || 0) : v;
+  setText($('volTxt'), shown);
+  setText($('volPct'), shown);
+  setText($('volIco'), shown === 0 ? '🔇' : (shown < 50 ? '🔈' : '🔊'));
+  const vt = `音量 ${shown}（点一下下拉调整）`;
+  if ($('btnVol').title !== vt) $('btnVol').title = vt;
+  vol.style.setProperty('--vp', shown + '%');
+}
+function volPopShow(on){
+  volPop.classList.toggle('show', !!on);
+  $('btnVol').classList.toggle('open', !!on);
+  $('btnVol').setAttribute('aria-expanded', on ? 'true' : 'false');
+}
+$('btnVol').onclick = (e) => { e.stopPropagation(); volPopShow(!volPop.classList.contains('show')); };
+volPop.onclick = (e) => e.stopPropagation();     // 拖滑块别把面板自己关掉
+document.addEventListener('click', () => volPopShow(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') volPopShow(false); });
+
+// ---------- 打榜规则浮层（点标题旁的「为偶像打 call ⓘ」） ----------
+const singerPop = $('singerPop');
+function singerPopShow(on){
+  singerPop.classList.toggle('show', !!on);
+  $('singerInfo').setAttribute('aria-expanded', on ? 'true' : 'false');
+}
+$('singerInfo').onclick = (e) => { e.stopPropagation(); singerPopShow(!singerPop.classList.contains('show')); };
+singerPop.onclick = (e) => e.stopPropagation();   // 点面板内部不关
+$('singerPopOk').onclick = (e) => { e.stopPropagation(); singerPopShow(false); };
+document.addEventListener('click', () => singerPopShow(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') singerPopShow(false); });
+
 vol.oninput = () => {
   const v = +vol.value;
-  $('volTxt').textContent = v;
-  vol.style.setProperty('--vp', v + '%');
+  volDirty = true;
+  paintVol(v);
   clearTimeout(volTimer);
   volTimer = setTimeout(async () => {
-    try { await post('/api/volume', {volume:v}); toast('音量 ' + v, 'ok'); }
-    catch(e){ toast('设音量失败：'+e.message,'err'); }
+    try {
+      await post('/api/volume', {volume:v});
+      toast('音量 ' + v, 'ok');
+    } catch(e){
+      toast('设音量失败：'+e.message,'err');
+    } finally {
+      volDirty = false;
+    }
   }, 450);
 };
-vol.style.setProperty('--vp', vol.value + '%');
+paintVol(vol.value);
 
 // ---------- 定时关闭（睡眠定时器） ----------
 // 服务端只管"到点掐声"，倒计时显示在本地跑（1 秒一跳），每 2 秒的 refresh 顺带校准一次，
@@ -2014,22 +2524,38 @@ function syncSleep(s){
 }
 
 /** 顶栏徽标 + 弹层（弹层开着才刷，省 DOM 操作） */
+let sleepLabCache = '', sleepTitleCache = '';
 function paintSleep(){
   const s = sleepState || {};
   const btn = $('btnSleep'), lab = $('slTop');
   const left = sleepDeadline ? Math.max(0, Math.round((sleepDeadline - Date.now()) / 1000)) : 0;
   btn.classList.toggle('on', !!s.active && left > 0);
   btn.classList.toggle('hold', !s.active && !!s.hold);
-  lab.textContent = s.active && left > 0 ? hms(left) : (s.active ? '即将关' : (s.hold ? '已关' : ''));
+  // 400ms 一次的刷屏里，同一秒内文字其实没变 —— 比对后再写，少一次文本节点重建
+  const labTxt = s.active && left > 0 ? hms(left) : (s.active ? '即将关' : (s.hold ? '已关' : ''));
+  if (labTxt !== sleepLabCache) { sleepLabCache = labTxt; lab.textContent = labTxt; }
+  const ats = sleepAtsOf(s);
+  const ttl = s.active && s.mode === 'clock'
+    ? `定时关闭：${ats.join('、')}（${s.repeat ? '每天' : '仅一次'}）`
+    : '定时关闭：到点自动停声';
+  if (ttl !== sleepTitleCache) { sleepTitleCache = ttl; btn.title = ttl; }
   if ($('sleepModal').classList.contains('show')) paintSleepBox();
+}
+
+/** 快照里的时段列表（兼容只有 at 的老服务端） */
+function sleepAtsOf(s){
+  if (Array.isArray(s.ats) && s.ats.length) return s.ats.slice();
+  return s.at ? [s.at] : [];
 }
 
 function paintSleepBox(){
   const s = sleepState || {};
   const left = sleepDeadline ? Math.max(0, Math.round((sleepDeadline - Date.now()) / 1000)) : 0;
+  const ats = sleepAtsOf(s);
   let txt;
   if (s.active && s.mode === 'clock') {
-    txt = `⏳ 到点自动关：<b>${esc(s.at)}</b>（${s.repeat ? '每天' : '仅一次'}）`
+    txt = `⏳ 到点自动关：<b>${ats.map((x) => esc(x)).join('、')}</b>（${s.repeat ? '每天循环' : '仅一次'}）`
+        + `${ats.length > 1 && s.at ? `，下次 <b>${esc(s.at)}</b>` : ''}`
         + `${left > 0 ? `，还剩 ${hms(left)}` : ''}${s.setBy ? `｜${esc(s.setBy)} 设的` : ''}`;
   } else if (s.active) {
     txt = `⏳ 还有 <b>${hms(left)}</b> 自动关${s.setBy ? `｜${esc(s.setBy)} 设的` : ''}`;
@@ -2040,7 +2566,6 @@ function paintSleepBox(){
     txt = `未设定时。到点会停声，队列保留（最长 ${s.maxMin || 720} 分钟）。`;
   }
   $('slNow').innerHTML = txt;
-  if (s.repeat != null) $('slRepeat').checked = !!s.repeat;
   $('slResume').disabled = !s.hold;
   $('slCancel').disabled = !s.active;
 }
@@ -2059,6 +2584,14 @@ async function sleepApi(body){
 
 function openSleepModal(){
   $('slMsg').textContent = '';
+  // 把已设的时段回填到两个输入框；纯分钟定时就不动输入框
+  const s = sleepState || {};
+  if (s.active && s.mode === 'clock') {
+    const ats = sleepAtsOf(s);
+    $('slAt').value = ats[0] || '';
+    $('slAt2').value = ats[1] || '';
+    $('slRepeat').checked = !!s.repeat;
+  }
   $('sleepModal').classList.add('show');
   paintSleepBox();
 }
@@ -2086,14 +2619,17 @@ $('slMinGo').onclick = async () => {
 };
 $('slMin').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('slMinGo').click(); });
 
-// 到点关（可选每天重复）
+// 到点关（可以填两个时间，勾上「每天重复」就是每天按顺序循环）
 $('slAtGo').onclick = async () => {
-  const at = ($('slAt').value || '').trim();
-  if (!at) { $('slMsg').textContent = '先选个时间（24 小时制）'; return; }
+  const list = [$('slAt').value, $('slAt2').value]
+    .map((v) => String(v || '').trim()).filter(Boolean);
+  if (!list.length) { $('slMsg').textContent = '先选时间（24 小时制，可以填两个）'; return; }
+  if (list.length === 2 && list[0] === list[1]) { $('slMsg').textContent = '两个时间不能一样'; return; }
   const repeat = !!$('slRepeat').checked;
-  const r = await sleepApi({ at, repeat });
-  if (r) { toast(`已设定：${at} ${repeat ? '每天' : ''}自动关闭`, 'ok'); refresh(); }
+  const r = await sleepApi({ ats: list, repeat });
+  if (r) { toast(`已设定：${list.join('、')}${repeat ? ' 每天' : ''}自动关闭`, 'ok'); refresh(); }
 };
+$('slAt2').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('slAtGo').click(); });
 
 $('slCancel').onclick = async () => {
   const r = await sleepApi({ cancel: true });
@@ -2107,6 +2643,186 @@ $('slResume').onclick = async () => {
 // 本地倒计时：每 400ms 走一次（秒数跳得准，也不费电）
 setInterval(paintSleep, 400);
 
+// ---------- 下班倒计时（纯前端，本地时钟，服务端零参与） ----------
+(function () {
+  const card = $('offCard'); if (!card) return;
+  const ST = 9 * 60, LA = 12 * 60, LB = 13 * 60 + 30, EN = 18 * 60;   // 分钟
+  // 午休也计入工时（用户要求）：分母直接用 09:00→18:00 的 540 分钟，
+  // 倒计时一条直线走到 18:00，不再"先倒数到 13:30 再跳到 3:00"。
+  const SPAN = EN - ST;
+  const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const p2 = (n) => (n < 10 ? '0' + n : '' + n);
+  let fakeAt = null;   // 仅自测/截图用：window.__offAt('2026-11-04T17:12:00')
+
+  const hms = (sec) => {
+    sec = Math.max(0, Math.round(sec));
+    return Math.floor(sec / 3600) + ':' + p2(Math.floor(sec % 3600 / 60)) + ':' + p2(sec % 60);
+  };
+  const dur = (m) => (m >= 60 ? Math.floor(m / 60) + ' 小时 ' + Math.round(m % 60) + ' 分' : Math.round(m) + ' 分钟');
+
+  function paint(now) {
+    const day = now.getDay();
+    const m = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+    let cls = 'offcard', lbl, num, txt = false, side, a, b, pct = 0;
+
+    if (day === 0 || day === 6) {                       // 周六 / 周日
+      const left = ((8 - day) % 7) * 1440 + ST - m;     // 到周一 9:00 还有多少分钟
+      cls += ' rest';
+      lbl = '周末'; num = '今天不上班'; txt = true;
+      side = '周一 9:00';
+      a = day === 6 ? '周六 · 休息' : '周日 · 休息';
+      b = '距周一 9:00 还有 ' + dur(left);
+    } else if (m < ST) {                                // 工作日 9:00 前
+      cls += ' before';
+      lbl = '离上班'; num = hms((ST - m) * 60);
+      side = '今天 9:00';
+      a = '还没开工'; b = '09:00 上班';
+    } else if (m < EN) {                                // 上班中（含午休：午休照常走，不冻不跳）
+      const lunch = m >= LA && m < LB;
+      const left = EN - m;                              // 一条直线到 18:00
+      pct = Math.min(100, (m - ST) / SPAN * 100);
+      lbl = lunch ? '午休中' : '离下班';
+      num = hms(left * 60);
+      side = '已过 ' + Math.round(pct) + '%';
+      a = '09:00 上班';
+      b = '18:00 下班';
+      if (lunch) cls += ' lunch';
+      if (left <= 60) cls += ' gold';                   // 最后 1 小时转金
+    } else {                                            // 已下班
+      cls += ' done'; pct = 100;
+      lbl = '已下班'; num = hms((m - EN) * 60);
+      side = '今天辛苦啦';
+      a = '18:00 下班'; b = '明天 9:00 见';
+    }
+
+    if (card.className !== cls) card.className = cls;
+    // 每秒一次的重绘只该改真正变了的节点 —— 无条件赋值会让文本节点反复重建、38px 数字跟着抖
+    const setT = (id, v) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
+    setT('offLbl', lbl);
+    setT('offDay', WD[day] + ' · ' + p2(now.getMonth() + 1) + '/' + p2(now.getDate()));
+    const nEl = $('offNum');
+    setT('offNum', num);
+    const nCls = txt ? 'offnum txt' : 'offnum';
+    if (nEl.className !== nCls) nEl.className = nCls;
+    setT('offSide', side);
+    setT('offA', a);
+    setT('offB', b);
+    const fill = $('offFill'), dot = $('offDot');
+    if (fill.style.width !== pct + '%') fill.style.width = pct + '%';
+    if (dot.style.left !== pct + '%') dot.style.left = pct + '%';
+    const dotShow = pct > 0 ? '' : 'none';
+    if (dot.style.display !== dotShow) dot.style.display = dotShow;   // 0% 时不留一个孤零零的圆点
+    $('offSide').style.paddingBottom = txt ? '6px' : '9px';
+  }
+
+  function tick() { paint(fakeAt ? new Date(fakeAt) : new Date()); }
+  window.__offAt = (ts) => { fakeAt = ts; tick(); };    // 传 null 恢复真实时钟
+  tick();
+  setInterval(tick, 1000);
+})();
+
+// ---------- 歌手榜（UI 预览版：数据先走本地 mock，确认样式后接 /api/state 真实统计） ----------
+const SINGER_TOP_N = 8;    // 一行 4 个，默认两行
+let singerExpanded = false;
+let singerData = [];
+let singerTotal = 0;
+let singerSig = '';
+
+const SINGER_MOCK = [];
+
+const AV_COLORS = [
+  'linear-gradient(135deg,#8b5cf6,#6d28d9)',
+  'linear-gradient(135deg,#22d3ee,#0e7490)',
+  'linear-gradient(135deg,#f472b6,#be185d)',
+  'linear-gradient(135deg,#fbbf24,#b45309)',
+  'linear-gradient(135deg,#34d399,#047857)',
+  'linear-gradient(135deg,#818cf8,#4338ca)',
+  'linear-gradient(135deg,#fb7185,#9f1239)',
+  'linear-gradient(135deg,#38bdf8,#0369a1)',
+  'linear-gradient(135deg,#a3e635,#4d7c0f)',
+  'linear-gradient(135deg,#f0abfc,#a21caf)',
+];
+// 按名次取色（不用名字哈希：8 个歌手撞色太频繁，看起来像重复的人）
+function avatarBg(i) {
+  return AV_COLORS[i % AV_COLORS.length];
+}
+function avatarTxt(name) {
+  const c = (name || '?').trim()[0] || '?';
+  return /[a-z]/i.test(c) ? c.toUpperCase() : c;
+}
+
+function paintSingers(pack) {
+  if (pack && Array.isArray(pack.items)) {
+    singerData = pack.items;
+    singerTotal = Number(pack.total) || singerData.length;
+  }
+  const live = (LAST && LAST.current && LAST.current.artist) || '';
+  const shown = singerExpanded ? singerData : singerData.slice(0, SINGER_TOP_N);
+  // ⚠️ 签名只放「名字顺序 + 名次」，不放播放次数：
+  //    每 2 秒重建一次 <img> 会让头像重新解码 = 肉眼看到「闪」。
+  const sig = shown.map((x) => x.name).join('|') + '|' + live + '|' + singerExpanded + '|' + singerTotal;
+  if (sig === singerSig) return;      // 没变就不重建，避免每次刷新整块重排
+  singerSig = sig;
+
+  const el = $('singerList');
+  setText($('singerN'), singerTotal ? singerTotal + ' 位' : '0');
+  setText($('spTotal'), String(singerTotal || 0));   // 浮层里的「共 N 位」
+  if (!shown.length) {
+    setHtml(el, '<div class="sempty">还没有打榜记录<br>点几首歌，这里就会排出你最常听的歌手</div>');
+    return;
+  }
+
+  const chips = shown.map((s, i) => {
+    const isLive = s.name === live;
+    // 姓氏色块先铺底，照片抓到后盖上去；抓不到就 onerror 移除，露出色块
+    const av = `/api/singer/avatar?name=${encodeURIComponent(s.name)}`;
+    return `<div class="schip${isLive ? ' live' : ''}" role="button" tabindex="0"
+      data-name="${esc(s.name)}" data-mid="${esc(s.mid || '')}"
+      title="点一下搜 ${esc(s.name)} 的歌 · 已播 ${s.plays || 0} 次">
+      <div class="sav2" style="background:${avatarBg(i)}">${esc(avatarTxt(s.name))}<img src="${av}" alt="" loading="lazy" decoding="async" onerror="this.remove()"><b class="srk${i < 3 ? ' r' + (i + 1) : ''}">${i + 1}</b></div>
+      <div class="snm2">${esc(s.name)}</div>
+    </div>`;
+  }).join('');
+
+  // 后端只给前 30 位（够铺 8 行），所以按钮写「展开更多（共 N 位）」而不是「展开全部」
+  const more = singerData.length > SINGER_TOP_N
+    ? `<button class="sall" id="singerAll">${singerExpanded ? '收起' : '展开更多（共 ' + singerTotal + ' 位）'}</button>`
+    : '';
+  setHtml(el, `<div class="shrow">${chips}</div>${more}`);
+
+  const btn = $('singerAll');
+  if (btn) btn.onclick = () => { singerExpanded = !singerExpanded; paintSingers(); };
+}
+
+// 点歌手头像/名字 → 在上方「点歌」里直接列出 TA 的热歌，就地能点歌（不用自己再打一遍名字）
+function singerChipGo(chip){
+  const name = chip.dataset.name || '';
+  if (!name) return;
+  const q = $('q');
+  q.value = name;                 // 顺带填进搜索框：返回搜索时还能复用
+  closeSug();
+  loadSinger(chip.dataset.mid || '', name);
+  // 把视野带到搜索卡（结果就在输入框下面），避开 sticky 顶栏
+  const card = q.closest('.card');
+  if (card) {
+    const hh = (document.querySelector('header') || {}).offsetHeight || 0;
+    const y = card.getBoundingClientRect().top + window.scrollY - hh - 12;
+    window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+  }
+}
+$('singerList').onclick = (e) => {
+  const chip = e.target.closest('.schip');   // 「展开更多」不在 .schip 内，天然排除
+  if (chip) singerChipGo(chip);
+};
+$('singerList').onkeydown = (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const chip = e.target.closest('.schip');
+  if (!chip) return;
+  e.preventDefault();
+  singerChipGo(chip);
+};
+paintSingers();
+
 // ---------- 初始化 ----------
 paintMe();
 refresh();
@@ -2116,5 +2832,6 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
 // 页面被切到后台久了，回来立刻补一次心跳（免得别人以为你走了）
 window.addEventListener('focus', () => live());
 </script>
+
 </body>
 </html>

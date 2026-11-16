@@ -32,6 +32,11 @@ const st = {
   residualSec: 0, // 推流后的残留窗口内，回上一首的进度（**而且还在往前走**）
   residualMs: 1500, // 残留窗口多长（毫秒）
   statusCalls: 0,
+  /** true = 永远回 idle/0/0（模拟「长连接断了，引擎彻底读不到状态」） */
+  stuck: false,
+  /** 模拟 11-09 实测：/player/status 缓存被周期性清空，但 /mina/status 仍在播 */
+  fakeIdle: null, // { on, minaPlaying }
+  playCount: 0,
   log: [],
 };
 
@@ -105,6 +110,14 @@ http
       }
       if (sub === '/player/status' && m === 'GET') {
         st.statusCalls += 1;
+        // 「假 idle」模式：插件缓存被清空回全零，但音箱其实一直在播（/mina/status 能看到）
+        if (st.fakeIdle && st.fakeIdle.on) {
+          return ok(res, { state: 'idle', is_playing: false, position: 0, duration: 0, volume: st.volume });
+        }
+        // 「卡死」模式：真机推流后连接一断，引擎就永远只回这个（点歌台据此判断要不要重推）
+        if (st.stuck) {
+          return ok(res, { state: 'idle', is_playing: false, position: 0, duration: 0, volume: st.volume });
+        }
         let pos = 0;
         if (st.playing) {
           pos = ((Date.now() - st.startedAt) / 1000) * SPEED;
@@ -139,10 +152,20 @@ http
         }
         return ok(res, out);
       }
+      // 备用状态通道（直读米家云，真机不返回 duration）
+      if (sub === '/mina/status' && m === 'GET') {
+        note('mina-status', { fakeIdle: !!(st.fakeIdle && st.fakeIdle.on) });
+        if (!st.playing || (st.fakeIdle && st.fakeIdle.on && st.fakeIdle.minaPlaying === false)) {
+          return ok(res, { state: 'idle', is_playing: false, position: 0, volume: st.volume });
+        }
+        const pos = Math.min(DURATION, ((Date.now() - st.startedAt) / 1000) * SPEED);
+        return ok(res, { state: 'playing', is_playing: true, position: Math.round(pos), volume: st.volume });
+      }
       if (sub === '/mina/play-url' && m === 'POST') {
         const b = await readBody(req);
         st.playing = true;
         st.startedAt = Date.now();
+        st.playCount += 1;
         st.lastUrl = b.url;
         note('play-url', { url: b.url, device_id: b.device_id });
         return ok(res, { accepted: true });
@@ -190,6 +213,20 @@ http
     if (p === '/__nostop') {
       st.noStop = u.searchParams.get('on') !== '0';
       return send(res, 200, { noStop: st.noStop });
+    }
+    // 模拟"长连接断了 / 引擎彻底读不到状态"：之后所有状态查询都回 idle/0/0
+    //   POST /__stuck {"on":true}
+    if (p === '/__stuck') {
+      const b = await readBody(req);
+      st.stuck = b.on !== false;
+      return send(res, 200, { ok: true, stuck: st.stuck, playCount: st.playCount });
+    }
+    // 模拟「/player/status 假 idle」：on=true 后主通道恒定全零；
+    // minaPlaying=false 表示音箱真停了（备用通道也报 idle），用来验证不会修成永不切歌。
+    if (p === '/__fakeIdle') {
+      const b = await readBody(req);
+      st.fakeIdle = { on: b.on !== false, minaPlaying: b.minaPlaying !== false };
+      return send(res, 200, { ok: true, ...st.fakeIdle });
     }
     // 打开「真机脏数据」模式：idle 闪烁 + 残留进度 + is_playing 恒 false
     //   POST /__statusMode {"realistic":true,"blipEvery":4,"residualSec":40}

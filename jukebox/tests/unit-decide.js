@@ -206,6 +206,47 @@ console.log('（真机实测：songloft 插件对小米 Sound Pro 的 is_playing
   check('playing 正常上报的引擎：播完 → 切歌', v.length >= 1 && v[0].t <= 64, v.length ? `首次切歌 ${v[0].t}s：${v[0].reason}` : '未切歌');
 }
 
+// ---------- 15. 结尾处设备在 playing/idle 之间闪，位置停在尾部前几秒 ----------
+// 真机（10-29 16:29《下一次爱情来的时候》258s / 16:54《你还要我怎样》311s）就是这样：
+// 最后几秒读不到有效位置，idle 与 playing 交替 → idleCount 每次被重置，永远攒不到 3 次，
+// 也拿不到「位置到尾部」的证据 → 只能干等「实测时长 + 25s」的超时兜底 = 用户感觉"切得不及时"。
+{
+  const total = 258;
+  const samples = [];
+  for (let t = 2; t <= 250; t += 2) samples.push({ t, playing: false, pos: t, dur: total });
+  let n = 0;
+  for (let t = 252; t <= 300; t += 2) {
+    n += 1;
+    samples.push(n % 2 === 1
+      ? { t, playing: false, pos: 0, dur: 0 }
+      : { t, playing: false, pos: 250, dur: total });
+  }
+  const v = run(samples, { measuredSec: total });
+  check(
+    '结尾状态闪断、拿不到尾部证据 → 挂钟一过时长就切（不等 25s 兜底）',
+    v.length >= 1 && v[0].t <= total + 8,
+    v.length ? `首次切歌 ${v[0].t}s：${v[0].reason}` : '未切歌（会干等到超时兜底）'
+  );
+}
+
+// ---------- 16. 中段流就断了（只播到 60%）→ 绝不能当"播完" ----------
+// 真机（10-29 16:36《有没有一首歌会让你想起我》287s 只放到 172s、
+//       16:48《意外》292s 只放到 194s）被「流已停止（连续 idle）」提前切掉，
+// 原因是这条规则只要求进度过半（progPos >= total*0.5）。
+{
+  const total = 287;
+  const samples = [
+    ...series(2, 172, 2, (t) => ({ playing: true, pos: t, dur: total })),
+    ...series(174, 240, 2, () => ({ playing: false, pos: 0, dur: 0 })),
+  ];
+  const v = run(samples, { measuredSec: total });
+  check(
+    '中途断流（进度仅 60%）→ 不判播完，交给超时兜底',
+    v.length === 0,
+    v.length ? `误切于 ${v[0].t}s：${v[0].reason}` : ''
+  );
+}
+
 console.log('\n===== 状态解析 单元测试 =====\n');
 
 // 真机原始 payload（2026-10-16 从 L17A 抓到）：布尔字段是错的，字符串 state 才对
@@ -271,18 +312,37 @@ function makeWav(seconds) {
   return Buffer.concat([b, Buffer.alloc(1024)]);
 }
 
-/** 生成 FLAC 头（STREAMINFO 块 + 少量数据） */
-function makeFlac(seconds) {
+/**
+ * 生成 FLAC 头（STREAMINFO 块 + 少量数据）
+ * ------------------------------------------------------------
+ * ⚠️ 2026-10-29 修：这个 fixture 原来把 `total_samples` 写在 b[21..24]，
+ * 而真实 FLAC 的 STREAMINFO 里它占 **b[21] 低 4 位 + b[22..25]**。
+ * 也就是说「用例」当初是照着错误实现写的，恰好一起错、一起"通过" ——
+ * 属于典型的「测试对齐实现，而不是对齐规格」。
+ * 真正的字节布局以 tests/flac-duration.js 的 makeFlacHeader() 为准。
+ */
+function makeFlac(seconds, opt = {}) {
+  const sr = opt.sampleRate || 44100;
+  const channels = opt.channels || 2;
+  const bps = opt.bitsPerSample || 16;
   const b = Buffer.alloc(64);
   b.write('fLaC', 0, 'latin1');
-  b[4] = 0x00; // 块类型 0 = STREAMINFO，长度 34
-  b.writeUIntBE(34, 5, 3);
-  const sr = 44100;
+  b[4] = 0x00; // 块类型 0 = STREAMINFO（非最后一块）
+  b.writeUIntBE(34, 5, 3); // 块长度 34
+
   const total = Math.round(sr * seconds);
-  b.writeUInt16BE(sr >> 4, 18);
-  b[20] = ((sr & 0x0f) << 4) | 0x00; // 低 4 位是采样率，其余是声道/bps 高位
-  b.writeUInt32BE(total & 0xffffffff, 21);
-  b.writeUInt32BE(total & 0xffffffff, 21);
+
+  // 采样率（20 位）：[18] 全 8 位 + [19] 全 8 位 + [20] 高 4 位
+  b[18] = (sr >> 12) & 0xff;
+  b[19] = (sr >> 4) & 0xff;
+  b[20] = (sr & 0x0f) << 4;
+  // 声道数-1（3 位，[20] bit3..1）+ 位深-1 的高 1 位（[20] bit0）
+  b[20] |= ((channels - 1) & 0x07) << 1;
+  b[20] |= ((bps - 1) >> 4) & 0x01;
+  // 位深-1 的低 4 位（[21] 高 4 位）+ 总采样数的高 4 位（[21] 低 4 位）
+  b[21] = (((bps - 1) & 0x0f) << 4) | Math.floor(total / 4294967296);
+  // 总采样数的低 32 位 → b[22..25]
+  b.writeUInt32BE(total >>> 0, 22);
   return b;
 }
 

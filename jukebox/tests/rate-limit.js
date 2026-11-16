@@ -3,9 +3,9 @@
  * 回归测试：音源限流时，点的歌**不能凭空消失**
  * ------------------------------------------------------------
  * 用户报的 bug：「加了歌曲，队列还是空的」。
- * 真因：GD Studio 挂在 Cloudflare 后，密集请求必被 503 → 进入冷却；
- * 老逻辑把冷却当成"永久失败"，曲目一入队就被取走、下载失败、直接从队列
- * 抹掉，界面上只剩一个空队列。
+ * 真因：音源取不到链（限流 / 会员权益 / 网络抖动）时，老逻辑当成"永久失败"，
+ * 曲目一入队就被取走、下载失败、直接从队列抹掉，界面上只剩一个空队列。
+ * 2026-10-29 GD 移除后，本测试改用 QQ 的"取链全空"模拟同一个故障窗口。
  *
  * 本测试用 mock 音源注入 503 故障窗口，断言：
  *   ① 限流期间点歌，曲目**必须留在队列里**（而不是消失）
@@ -99,16 +99,14 @@ async function main() {
       username: 'admin',
       password: 'mock-pass',
     },
-    searchSources: ['netease'],
-    sources: ['netease'],
-    gdApi: `${SRC}/`,
+    searchSources: ['qq'],
+    sources: ['qq'],
     retry: 2,
     volume: 15,
     pollIntervalMs: 600,
     minPlaySec: 0,
     overtimeGraceSec: 5,
     prefetchCount: 1,
-    rateCooldownMs: COOLDOWN_MS,
     maxTries: 4,
     logLevel: 'info',
   };
@@ -125,13 +123,20 @@ async function main() {
     MOCK_SPEED: '8',
   });
   procs.push(engine);
-  const src = mk([path.join(__dirname, 'mock-source.js')], { MOCK_SRC_PORT: String(MOCK_SRC_PORT) });
+  const src = mk([path.join(__dirname, 'mock-qq.js')], { MOCK_QQ_PORT: String(MOCK_SRC_PORT) });
   procs.push(src);
 
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
-  await waitFor(async () => (await fetch(`${SRC}/?types=search&name=x&count=1`)).ok, { label: 'mock 音源就绪', timeout: 10000 });
+  await waitFor(async () => (await fetch(`${SRC}/__stats`)).ok, { label: 'mock 音源就绪', timeout: 10000 });
 
-  const app = mk([path.join(ROOT, 'server.js')], { JB_CONFIG: cfgPath });
+  // 音源只剩自建 QQ 源：假凭据 + 指向 mock
+  const app = mk([path.join(ROOT, 'server.js')], {
+    JB_CONFIG: cfgPath,
+    JB_QQ_KEY: 'TESTKEY_rate_limit',
+    JB_QQ_UIN: '1000100000',
+    JB_QQ_QUALITY: '320k',
+    JB_QQ_API: SRC, JB_QQ_C_API: SRC,
+  });
   procs.push(app);
   app.stdout.on('data', (d) => (appLog += d.toString()));
   app.stderr.on('data', (d) => (appLog += d.toString()));
@@ -148,10 +153,10 @@ async function main() {
   if (!song) return;
 
   // ---------- 打开故障窗口：所有取直链请求 503 ----------
-  console.log('\n[3/5] 开启音源限流窗口（取直链一律 503）…');
-  await post(`${SRC}/__fault`, { url503Ms: FAULT_MS });
-  const f = await j(`${SRC}/__fault`);
-  check('故障窗口已开启', f.url503 === true, `剩余 ${f.leftMs}ms`);
+  console.log('\n[3/5] 开启"取链全空"窗口（等价于所有版本都要会员）…');
+  await post(`${SRC}/__mode`, { clear: true, emptyPurl: true });
+  const f = await j(`${SRC}/__mode`);
+  check('故障窗口已开启', f.emptyPurl === true, JSON.stringify(f).slice(0, 80));
 
   // ---------- 限流期间点歌 ----------
   console.log('\n[4/5] 限流期间点歌，检查曲目是否被"秒杀"…');
@@ -163,13 +168,14 @@ async function main() {
   const inQueue = st1.queue.some((q) => q.name === song.name);
   check('★ 曲目仍在队列里（没有被丢掉）', inQueue, `队列 ${st1.queue.length} 首：${st1.queue.map((q) => q.name).join(' / ') || '空'}`);
   check('当前曲目为空（还没能播）', st1.current === null, st1.current ? st1.current.name : '');
-  check('给出了可见提示 notice', !!st1.notice && /限流|重试|冷却/.test(st1.notice.text || ''), st1.notice ? st1.notice.text : '无');
-  check('暴露冷却剩余时间给前端', st1.cooldownLeftSec > 0, `cooldownLeftSec=${st1.cooldownLeftSec}`);
+  check('给出了可见提示 notice', !!st1.notice && /取不到|重试|会员|付费/.test(st1.notice.text || ''), st1.notice ? st1.notice.text : '无');
+  check('兼容字段 cooldownLeftSec 恒为 0（GD 冷却已删除）', st1.cooldownLeftSec === 0, `cooldownLeftSec=${st1.cooldownLeftSec}`);
   check('暴露自动重试倒计时', st1.retryInSec > 0, `retryInSec=${st1.retryInSec}`);
   check('没有往历史里写入"失败"', !st1.history.some((h) => h.name === song.name && /失败/.test(h.reason || '')), JSON.stringify(st1.history.slice(0, 2)));
 
   // ---------- 等自动重试 ----------
-  console.log('\n[5/5] 等冷却结束，看是否自动重试成功…');
+  console.log('\n[5/5] 恢复音源，看是否自动重试成功…');
+  await post(`${SRC}/__mode`, { clear: true });
   let played = null;
   try {
     played = await waitFor(
@@ -179,11 +185,11 @@ async function main() {
       },
       { label: '自动重试后起播', timeout: 40000, interval: 700 }
     );
-    check('★ 冷却结束后自动重试成功', true, `《${played.current.name}》`);
+    check('★ 音源恢复后自动重试成功', true, `《${played.current.name}》`);
     check('重试成功后清掉了提示', played.notice === null, played.notice ? played.notice.text : '');
     check('队列已消费完', played.queue.length === 0, `剩 ${played.queue.length}`);
   } catch (e) {
-    check('★ 冷却结束后自动重试成功', false, e.message);
+    check('★ 音源恢复后自动重试成功', false, e.message);
   }
 }
 

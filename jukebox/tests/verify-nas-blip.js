@@ -81,7 +81,9 @@ async function main() {
   check('★ /api/state 暴露 qq 状态（配没配、脱敏号、音质）',
     !!d.qq && typeof d.qq === 'object' && 'configured' in d.qq, JSON.stringify(d.qq || null));
   check('★ qq 状态里没有 key，QQ 号也是脱敏的',
-    !!d.qq && !Object.keys(d.qq).some((k) => /key|authst|secret/i.test(k)) && !/\d{6,}/.test(String(d.qq.uin || '')),
+    // 精确匹配字段名：keyAgeHours / keyStale 只是"凭据多久没换"的提醒，不是凭据本身
+    !!d.qq && !Object.keys(d.qq).some((k) => /^(key|qkey|qmkeyst|authst|secret|cookie|token)$/i.test(k)) &&
+      !/\d{6,}/.test(String(d.qq.uin || '')),
     `uin=${d.qq && d.qq.uin}`);
 
   const page = await req('/');
@@ -99,27 +101,46 @@ async function main() {
     'btnStop 常显，前端请求 /api/stop');
   check('★ /api/state 暴露最近一次停止（谁按的 / 清了几个）', 'stop' in d,
     JSON.stringify(d.stop || null));
-  // 排行榜：卡片可折叠、榜单下拉 + 新接口已上线（未配 QQ 时接口回 503 也算"上线了"）
-  check('★ 页面里有排行榜卡片（可折叠 + 榜单下拉 + 刷新）',
-    page.text.includes('topCard') && page.text.includes('topPick') && page.text.includes('btnTopToggle'));
-  check('★ 页面里热门歌手快捷标签已移除（改成排行榜卡片）', !page.text.includes('id="hots"'));
-  // 榜单下拉是自定义深色面板（原生 <select> 在深色页面下白底弹层看不清）
-  check('★ 榜单下拉是自定义深色面板（不是原生 <select>）',
-    page.text.includes('selpop') && page.text.includes('topPickBtn') && !page.text.includes('<select class="sel"'),
-    '有 .selpop / topPickBtn，无原生 select');
+  // 排行榜已下线（2026-11-05 用户要求删除：需求低）
+  check('★ 排行榜已彻底移除（卡片 / 下拉面板 / 前端脚本都没了）',
+    !page.text.includes('topCard') && !page.text.includes('topPick') &&
+      !page.text.includes('selpop') && !page.text.includes('topBody'),
+    '页面无排行榜残留');
+  check('★ 页面里热门歌手快捷标签已移除', !page.text.includes('id="hots"'));
   // 队列：删除下线 + 点赞前挪（queueTopNeed）
   check('★ 队列行里没有删除按钮（data-del 已下线）', !page.text.includes('data-del'), '没有 data-del');
   check('★ /api/state 有 queueTopNeed（点赞门槛，默认 3 = 超过 2 名）',
     Number(d.queueTopNeed) >= 1, `queueTopNeed=${d.queueTopNeed}`);
   const tl = await req('/api/toplist');
-  check('★ /api/toplist 已上线（200 榜单列表 / 503 未配 QQ 都可接受）',
-    tl.status === 200 || tl.status === 503,
-    `HTTP ${tl.status}${tl.json && tl.json.error ? ' · ' + tl.json.error : ''}`);
-  if (tl.status === 200) {
-    check('  榜单列表非空且字段齐（topId/title）',
-      Array.isArray(tl.json.lists) && tl.json.lists.length > 0 &&
-        tl.json.lists.every((x) => Number(x.topId) > 0 && x.title),
-      `${tl.json.lists.length} 个榜 · ${tl.json.lists.slice(0, 3).map((x) => x.title).join('/')}`);
+  check('★ /api/toplist 已下线（404，前端不再有入口）', tl.status === 404, `HTTP ${tl.status}`);
+  // 歌手榜（2026-11-05）：按曲库 plays 聚合 + QQ 歌手头像服务端代理
+  const sg = d.singers || {};
+  const s0 = (sg.items || [])[0] || {};
+  check('★ /api/state.singers 有榜（按播放次数降序，带播放数/曲目数）',
+    Array.isArray(sg.items) && sg.items.length > 0 &&
+      sg.items.every((x, i, a) => i === 0 || (a[i - 1].plays || 0) >= (x.plays || 0)) &&
+      Number.isFinite(s0.plays) && Number.isFinite(s0.songs),
+    `total=${sg.total} · top=${s0.name} ${s0.plays} 次`);
+  check('★ 页面里歌手榜用真实照片（/api/singer/avatar），一行 4 列',
+    page.text.includes('/api/singer/avatar') && /repeat\(4,1fr\)/.test(page.text),
+    '有头像代理 + 4 列栅格');
+  if (s0.name) {
+    const av = await req('/api/singer/avatar?name=' + encodeURIComponent(s0.name));
+    const avLen = (av.text || '').length;   // 二进制经 text() 会掉字节，只用来判断"不是空/不是错误页"
+    check('★ 歌手头像能取到（QQ T001 CDN 代理 + 落盘缓存）',
+      av.status === 200 && avLen > 2000, `${s0.name} → HTTP ${av.status} ~${avLen}B`);
+  }
+  check('★ 页面里点头像会搜 TA 的歌（.schip 带 data-name → loadSinger）',
+    /data-name="\$\{esc\(s\.name\)\}"/.test(page.text) && /loadSinger\(chip\.dataset\.mid/.test(page.text),
+    'chip 可点 + 走 loadSinger');
+  {
+    // 只给名字、不给 mid：服务端要能自己反查（点头像那条路的兜底）
+    const r = await req('/api/singer/songs?n=3&name=' + encodeURIComponent(s0.name || '周杰伦'));
+    let j = {};
+    try { j = JSON.parse(r.text); } catch (e) {}
+    check('★ /api/singer/songs 只给 name 也能拉到热歌（缺 mid 时服务端反查）',
+      r.status === 200 && Array.isArray(j.songs) && j.songs.length > 0,
+      `${s0.name || '周杰伦'} → HTTP ${r.status} · mid=${j.mid || '-'} · ${(j.songs || []).length} 首`);
   }
   // 定时关闭：只读检查字段形状，绝不真的设一个定时（会把家里正在放的歌停掉）
   check('★ /api/state 暴露 sleep 状态（倒计时 / 是否被按住）',
@@ -181,6 +202,23 @@ async function main() {
   const lib = await req('/api/library');
   check('/api/library 正常', lib.status === 200 && lib.json && Number.isFinite(lib.json.total),
     `曲库 ${lib.json && lib.json.total} 首`);
+
+  // 全库时长完整性：转码时原样搬了 FLAC 大封面（ID3v2 最大 2.7MB），
+  // 老逻辑只读 256KB 头 → 129 首时长恒为 0（界面 --:--、兜底切歌按错值算）。
+  {
+    let off = 0, all = [], guard = 0;
+    while (guard++ < 8) {
+      const p = await req('/api/library?limit=500&offset=' + off);
+      const items = (p.json && p.json.items) || [];
+      all = all.concat(items);
+      if (!items.length || all.length >= ((p.json && p.json.total) || 0)) break;
+      off += items.length;
+    }
+    const miss = all.filter(x => !x.duration || x.duration < 5);
+    check('曲库时长完整（大 ID3 标签能跳过，不再 --:--）',
+      all.length > 100 && miss.length === 0,
+      `${all.length} 首，缺时长 ${miss.length}` + (miss.length ? '：' + miss.slice(0, 3).map(x => x.file).join(' / ') : ''));
+  }
 
   const chat = await req('/api/chat');
   check('/api/chat 正常（字段是 msgs）', chat.status === 200 && chat.json && Array.isArray(chat.json.msgs),

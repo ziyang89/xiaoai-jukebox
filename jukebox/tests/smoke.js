@@ -16,7 +16,7 @@ const path = require('path');
 const NODE = process.execPath;
 const ROOT = path.join(__dirname, '..');
 const MOCK_PORT = 58099; // 播放引擎 mock
-const MOCK_SRC_PORT = 58098; // 音源 API mock
+const MOCK_QQ_PORT = 58098; // 音源 API mock
 const APP_PORT = 58192;
 const USE_REAL_SOURCE = process.argv.includes('--real');
 const RUN_DIR = path.join(__dirname, '.run');
@@ -75,6 +75,12 @@ async function cleanup() {
 }
 
 async function main() {
+  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
+  process.env.JB_QQ_UIN = '1000100000';
+  process.env.JB_QQ_QUALITY = '320k';
+  process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
+  process.env.JB_QQ_C_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
   console.log('\n===== 点歌台端到端冒烟测试 =====');
   console.log(`音源模式：${USE_REAL_SOURCE ? '真实外网音源（GD Studio）' : '本地 mock 音源（加 --real 可切真实）'}\n`);
 
@@ -94,9 +100,8 @@ async function main() {
       username: 'admin',
       password: 'mock-pass',
     },
-    searchSources: ['netease', 'kugou'],
-    sources: ['netease', 'kugou'],
-    gdApi: USE_REAL_SOURCE ? undefined : `http://127.0.0.1:${MOCK_SRC_PORT}/`,
+    searchSources: ['qq'],
+    sources: ['qq'],
     retry: 3,
     volume: 35,
     pollIntervalMs: 700,
@@ -121,19 +126,19 @@ async function main() {
   // ---------- 启动 mock 音源 ----------
   if (!USE_REAL_SOURCE) {
     console.log('\n[1b/6] 启动 mock 音源…');
-    srcProc = spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-      env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
+    srcProc = spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
+      env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     pipe(srcProc, logs.src);
     await waitFor(
       async () => {
-        const r = await fetch(`http://127.0.0.1:${MOCK_SRC_PORT}/?types=search&name=x&count=1`);
+        const r = await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`);
         return r.ok;
       },
       { label: 'mock 音源就绪', timeout: 10000 }
     );
-    check('mock 音源 API 启动', true, `:${MOCK_SRC_PORT}`);
+    check('mock 音源 API 启动', true, `:${MOCK_QQ_PORT}`);
   }
 
   // ---------- 启动点歌台 ----------

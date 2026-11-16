@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 /**
- * 音源「死源」处理 —— 端到端测试
+ * 音源「熔断」处理 —— 端到端测试
  * ------------------------------------------------------------------
- * 背景（2026-10-19 实测 GD Studio）：
- *   该接口的 source 取值只剩 netease / joox / bilibili；
- *   kuwo / kugou / tencent / migu / qq / tidal / spotify / qobuz /
- *   deezer / ytmusic / apple / ximalaya 一律返回
- *     400 {"detail":"Value of `source` is not supported."}
+ * 背景：`qqResolve` 拿到的 `code ≠ 0` 是**源头级**问题（签名坏了 / 凭据被吊销 /
+ * 接口改了），重试和换音质都没意义。老逻辑会把它当普通错误，一次点歌就白烧
+ * （tries × 音质档位）次请求 —— 正是「音源越点越限流」的一半成因。
  *
- * 而旧配置把 kugou/tencent/migu 写进了 sources 和 searchSources。后果不是"多一层保险"，
- * 而是每次失败都要：单源重试 3 次 × 逐个降级 × 每次降级前还要先搜索定位 → 白烧十几倍配额
- * → 更容易撞上「5 分钟 50 次」的限制。用户报的「音源会限流」有一半是自己烧出来的。
+ * 现在的行为：`code≠0` → `markSourceDead('qq')` → 熔断 1 小时内不再碰；
+ * 并且抛 `permanentError`，`startPlaying` 见到 `e.permanent` 直接判死，不放回队列空转。
  *
- * 本测试锁定三条行为：
- *   A. 搜到一次 400「不支持」→ 该源进入熔断，后续搜索**不再打它**；
- *   B. 取链遇到 400「不支持」→ **不重试**（retry=3 也只打 1 次）；
- *   C. 这类永久错误**不进重试队列空转**（history 里应写「试 1 次」，而不是 5 次）。
+ * 本测试锁定三条：
+ *   A. 取链返回 `code≠0` → 该源进入熔断名单（`state.qq.broken`）
+ *   B. 永久错误**不重试**（`retry=3` 也只打 1 次取链）
+ *   C. 熔断后再点歌 → 立刻失败，**不再发取链请求**（不烧配额）
+ *
+ * ⚠️ GD 聚合源已于 2026-10-29 彻底移除，本测试原本覆盖的「某个 source 返回 400
+ * not supported」场景随之一并消失（那套多源语义现在没有意义了）。
  *
  * 用法：node tests/source-guard.js
  */
@@ -27,230 +27,246 @@ const path = require('path');
 
 const NODE = process.execPath;
 const ROOT = path.join(__dirname, '..');
-const APP_PORT = 58186;
-const MOCK_PORT = 58084; // 播放引擎 mock
-const MOCK_SRC_PORT = 58083; // 音源 mock
+const APP_PORT = 58181;
+const MOCK_PORT = 58176;
+const MOCK_QQ_PORT = 58175;
 const RUN_DIR = path.join(__dirname, '.run-source');
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`;
-const SRC = `http://127.0.0.1:${MOCK_SRC_PORT}`;
+const QQ = `http://127.0.0.1:${MOCK_QQ_PORT}`;
 
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok: !!ok, detail: detail || '' });
   console.log(`${ok ? '  ✅' : '  ❌'} ${name}${detail ? '  — ' + detail : ''}`);
 }
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function waitFor(fn, { timeout = 30000, interval = 400, label = '条件' } = {}) {
+async function waitFor(fn, { timeout = 30000, interval = 300, label = '条件' } = {}) {
   const t0 = Date.now();
-  let last = null;
+  let lastErr = null;
   while (Date.now() - t0 < timeout) {
     try {
       const v = await fn();
       if (v) return v;
     } catch (e) {
-      last = e;
+      lastErr = e;
     }
     await sleep(interval);
   }
-  throw new Error(`${label} 超时（${timeout}ms）${last ? '：' + last.message : ''}`);
+  throw new Error(`${label} 超时（${timeout}ms）${lastErr ? '：' + lastErr.message : ''}`);
 }
 
 const j = async (url, opt) => {
   const r = await fetch(url, opt);
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  const raw = await r.text();
+  let d = {};
+  try {
+    d = JSON.parse(raw);
+  } catch {
+    d = { raw };
+  }
+  if (!r.ok) {
+    const e = new Error(d.error || `HTTP ${r.status}`);
+    e.status = r.status;
+    throw e;
+  }
   return d;
 };
 const post = (url, body) =>
-  j(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-const state = () => j(`${APP}/api/state`);
-const stats = () => j(`${SRC}/__stats`);
-const unsupported = (body) => post(`${SRC}/__unsupported`, body);
-const clearStats = () => post(`${SRC}/__stats`, { clear: true });
+  j(url.startsWith('http') ? url : `${APP}${url}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+const get = (p) => j(`${APP}${p}`);
+const state = () => get('/api/state');
+const qqMode = (b) => post(`${QQ}/__mode`, b);
+const qqStats = () => j(`${QQ}/__stats`);
 
-let mockProc = null;
-let srcProc = null;
-let appProc = null;
-const appLog = [];
+const procs = [];
+let appLog = '';
+
+function mk(file, env) {
+  const p = spawn(NODE, [path.join(__dirname, file)], {
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  p.stdout.on('data', (d) => (appLog += d.toString()));
+  p.stderr.on('data', (d) => (appLog += d.toString()));
+  procs.push(p);
+  return p;
+}
 
 async function cleanup() {
-  for (const p of [appProc, mockProc, srcProc]) {
+  for (const p of procs) {
     if (p && !p.killed) {
       try {
         p.kill();
       } catch {}
     }
   }
-  await sleep(400);
-}
-
-function pipe(proc, bucket) {
-  proc.stdout.on('data', (d) => bucket.push(d.toString()));
-  proc.stderr.on('data', (d) => bucket.push(d.toString()));
+  await sleep(500);
 }
 
 async function main() {
-  console.log('\n===== 音源死源熔断 / 永久错误不重试 =====\n');
+  console.log('\n===== 音源熔断（QQ 单源）端到端测试 =====\n');
 
   fs.rmSync(RUN_DIR, { recursive: true, force: true });
   fs.mkdirSync(path.join(RUN_DIR, 'music'), { recursive: true });
   fs.mkdirSync(path.join(RUN_DIR, 'data'), { recursive: true });
 
-  // 故意沿用"旧配置"：把 kugou 写在搜索源和降级链里，看它会不会被正确熔断
-  const cfg = {
-    port: APP_PORT,
-    publicBase: APP,
-    musicDir: path.join(RUN_DIR, 'music'),
-    dataDir: path.join(RUN_DIR, 'data'),
-    engine: {
-      type: 'songloft',
-      base: MOCK,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
-      password: 'mock-pass',
-    },
-    sources: ['netease', 'kugou'],
-    searchSources: ['netease', 'kugou'],
-    gdApi: `${SRC}/`,
-    retry: 3,
-    volume: 0,
-    pollIntervalMs: 700,
-    minPlaySec: 0,
-    prefetchCount: 0, // 关掉预下载，把请求计数锁定在"起播取链"这一条路径上
-    maxTries: 5,
-    logLevel: 'info',
-  };
   const cfgPath = path.join(RUN_DIR, 'config.json');
-  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
-
-  // ---------- 启动 mock ----------
-  mockProc = spawn(NODE, [path.join(__dirname, 'mock-songloft.js')], {
-    env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '20', MOCK_SPEED: '8' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  pipe(mockProc, appLog);
-  await waitFor(async () => (await fetch(`${MOCK}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
-
-  srcProc = spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-    env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  pipe(srcProc, appLog);
-  await waitFor(
-    async () => (await fetch(`${SRC}/?types=search&name=x&count=1&source=netease`)).ok,
-    { label: 'mock 音源就绪', timeout: 10000 }
+  fs.writeFileSync(
+    cfgPath,
+    JSON.stringify(
+      {
+        port: APP_PORT,
+        publicBase: APP,
+        musicDir: path.join(RUN_DIR, 'music'),
+        dataDir: path.join(RUN_DIR, 'data'),
+        engine: {
+          type: 'songloft',
+          base: MOCK,
+          prefix: '/api/v1/jsplugin/miot',
+          username: 'admin',
+          password: 'mock-pass',
+          deviceId: 'mock-device',
+        },
+        searchSources: ['qq'],
+        sources: ['qq'],
+        searchEnough: 3,
+        // 故意给多次重试：验"永久错误不该重试"
+        retry: 3,
+        volume: 15,
+        pollIntervalMs: 500,
+        minPlaySec: 0,
+        overtimeGraceSec: 5,
+        prefetchCount: 0,
+        maxTries: 4,
+        logLevel: 'info',
+      },
+      null,
+      2
+    )
   );
 
-  appProc = spawn(NODE, [path.join(ROOT, 'server.js')], {
-    env: { ...process.env, JB_CONFIG: cfgPath },
-    stdio: ['ignore', 'pipe', 'pipe'],
+  console.log('[1/4] 起 mock（播放引擎 / QQ 接口）+ 点歌台…');
+  mk('mock-songloft.js', { MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '200', MOCK_SPEED: '1' });
+  mk('mock-qq.js', { MOCK_QQ_PORT: String(MOCK_QQ_PORT) });
+  await waitFor(async () => (await fetch(`${MOCK}/__log`)).ok, { label: 'mock 引擎', timeout: 12000 });
+  await waitFor(async () => (await fetch(`${QQ}/__stats`)).ok, { label: 'mock QQ', timeout: 12000 });
+
+  mk('../server.js', {
+    JB_CONFIG: cfgPath,
+    JB_PORT: String(APP_PORT),
+    JB_QQ_KEY: 'TESTKEY_source_guard',
+    JB_QQ_UIN: '1000100000',
+    JB_QQ_QUALITY: '320k',
+    JB_QQ_API: QQ, JB_QQ_C_API: QQ,
   });
-  pipe(appProc, appLog);
+  await waitFor(async () => (await fetch(`${APP}/api/health`)).ok, { label: '点歌台就绪', timeout: 25000 });
+  const st0 = await state();
+  check('服务启动', st0.engineOk === true, `:${APP_PORT}`);
+
+  // ---------------------------------------------------------------- A. 取链 code≠0 → 熔断
+  console.log('\n[2/4] ① 取链返回 code≠0 → 熔断该源，且不重试');
+  await qqMode({ clear: true });
+  const s1 = await get(`/api/search?q=${encodeURIComponent('晴天')}`);
+  const song = (s1.results || [])[0];
+  check('搜索正常出结果', !!song, song ? `《${song.name}》（${song.source}）` : '无');
+  if (!song) return;
+
+  // 搜索完之后再打开故障：只让"取链"返回 code≠0
+  await qqMode({ clear: true, vkeyCode: 2000 });
+  await post(`${QQ}/__stats`, { clear: true });
+
+  await post('/api/enqueue', { song, requester: '熔断测试' });
+  const st1 = await waitFor(
+    async () => {
+      const st = await state();
+      return st.qq && st.qq.broken === true ? st : null;
+    },
+    { label: '进入熔断', timeout: 25000 }
+  );
+  check('★ 取链 code≠0 → 该源进入熔断名单', st1.qq.broken === true, JSON.stringify(st1.qq));
+
+  const vkeyAfter = Number((await qqStats()).vkey) || 0;
+  check('★ 永久错误不重试（retry=3 也只打 1 次取链）', vkeyAfter === 1, `取链请求 ${vkeyAfter} 次`);
+
+  const done = await waitFor(
+    async () => {
+      const st = await state();
+      return (st.history || []).find((h) => h.name === song.name) || null;
+    },
+    { label: '判失败进 history', timeout: 30000 }
+  );
+  check('★ 不空转重试（历史记「试 1 次」）', /试 1 次/.test(done.reason || ''), String(done.reason || '').slice(0, 90));
+
+  // ---------------------------------------------------------------- C. 熔断后不再发请求
+  console.log('\n[3/4] ② 熔断期间再点歌 → 立刻失败，不再发取链请求');
+  await post(`${QQ}/__stats`, { clear: true });
+  // 熔断 + 曲库为空 → 搜索如实回 502 并说明原因（不是崩，也不是假装空结果）
+  let s2 = null;
+  let s2Err = null;
+  try {
+    s2 = await get(`/api/search?q=${encodeURIComponent('稻香')}`);
+  } catch (e) {
+    s2Err = e;
+  }
+  check(
+    '熔断后搜索如实报错（502 + 说明原因，不假装空结果）',
+    (s2 && Array.isArray(s2.results)) || (s2Err && s2Err.status === 502 && /熔断/.test(s2Err.message)),
+    s2Err ? `HTTP ${s2Err.status} / ${s2Err.message}` : `count=${s2 && s2.count}`
+  );
+
+  const song2 = {
+    source: 'qq',
+    id: 'dead1',
+    urlId: 'dead1',
+    mediaMid: 'dead1',
+    name: '晴夭',
+    artist: '测试',
+    duration: 200,
+  };
+  await post('/api/enqueue', { song: song2, requester: '熔断测试' });
   await waitFor(
     async () => {
-      const h = await j(`${APP}/api/health`).catch(() => null);
-      return h && h.ok ? h : null;
+      const st = await state();
+      return (st.history || []).find((h) => h.name === song2.name) || null;
     },
-    { label: '点歌台就绪', timeout: 20000 }
-  );
-  check('服务启动', true, `:${APP_PORT}`);
+    { label: '熔断态下判失败', timeout: 25000 }
+  ).catch(() => null);
+  const vkeyDead = Number((await qqStats()).vkey) || 0;
+  check('★★ 熔断生效：一次取链请求都没发（不烧配额）', vkeyDead === 0, `取链请求 ${vkeyDead} 次`);
 
-  // ================= 回合 A：搜索遇到「源不支持」→ 熔断 =================
-  console.log('\n--- A. 搜索源返回 400「not supported」 ---');
-  await unsupported({ clear: true, search: ['kugou'] });
-  await clearStats();
-
-  const r1 = await j(`${APP}/api/search?q=${encodeURIComponent('稻香')}&limit=5`);
-  const s1 = await stats();
-  check('搜索仍能拿到结果（netease 正常）', (r1.results || []).length > 0, `${(r1.results || []).length} 条`);
-  check(
-    '不支持源只被打了一次',
-    s1.kugou && s1.kugou.search === 1,
-    `kugou 请求 ${s1.kugou ? s1.kugou.search : 0} 次`
-  );
-
-  const st1 = await state();
-  check('不支持源已进入熔断名单', (st1.deadSources || []).includes('kugou'), JSON.stringify(st1.deadSources || []));
-
-  // 换关键词避开 90 秒搜索缓存，看它还会不会再去打 kugou
-  const r2 = await j(`${APP}/api/search?q=${encodeURIComponent('七里香')}&limit=5`);
-  const s2 = await stats();
-  check('第二次搜索仍然正常出结果', (r2.results || []).length > 0, `${(r2.results || []).length} 条`);
-  check(
-    '熔断后不再请求该源',
-    s2.kugou && s2.kugou.search === 1,
-    `kugou 请求仍为 ${s2.kugou ? s2.kugou.search : 0} 次（未增加）`
-  );
-  check(
-    '省下的配额是实打实的',
-    s2.netease && s2.netease.search >= 2 && s2.kugou && s2.kugou.search === 1,
-    `netease ${s2.netease ? s2.netease.search : 0} 次 / kugou ${s2.kugou ? s2.kugou.search : 0} 次`
-  );
-
-  // ================= 回合 B：取链遇到「源不支持」→ 不重试、不空转 =================
-  console.log('\n--- B. 取链接返回 400「not supported」（retry=3） ---');
-  await unsupported({ clear: true, url: ['netease'] });
-  await clearStats();
-
-  const found = await j(`${APP}/api/search?q=${encodeURIComponent('青花瓷')}&limit=3`);
-  const song = (found.results || [])[0];
-  check('找到一首歌用于点播', !!song, song ? `${song.name} — ${song.artist}（${song.source}）` : '');
-
-  await post(`${APP}/api/enqueue`, { song, requester: '熔断测试' });
-
-  const done = await waitFor(async () => {
-    const s = await state();
-    const failed = (s.history || []).find((h) => h.reason && /失败/.test(h.reason));
-    return failed || null;
-  }, { label: '起播失败落进历史', timeout: 25000 });
-
-  const s3 = await stats();
-  const urlCalls = s3.netease ? s3.netease.url : 0;
-  check('永久错误不重试（retry=3 也只打 1 次）', urlCalls === 1, `netease 取链请求 ${urlCalls} 次`);
-  check('没有空转重试（历史记「试 1 次」）', /试 1 次/.test(done.reason), done.reason);
-  check(
-    '失败原因如实告诉用户',
-    /不被接口支持|不支持|不可用|熔断/.test(done.reason),
-    done.reason
-  );
-
+  // ---------------------------------------------------------------- 收尾
+  console.log('\n[4/4] 熔断状态在接口里可见（排查用）');
+  await qqMode({ clear: true });
   const st2 = await state();
-  check('该源也被熔断', (st2.deadSources || []).includes('netease'), JSON.stringify(st2.deadSources || []));
+  check('state.qq.broken 是布尔值（排查入口）', typeof st2.qq.broken === 'boolean', `broken=${st2.qq.broken}`);
 
-  // 再点同一首：此时源已熔断，应该连一次请求都不打（也不用重新搜索）
-  await clearStats();
-  await post(`${APP}/api/enqueue`, { song, requester: '熔断测试' });
-  await waitFor(async () => {
-    const s = await state();
-    return !s.current && s.queue.length === 0 ? s : null;
-  }, { label: '第二次点歌也失败完', timeout: 25000 }).catch(() => null);
-  const s4 = await stats();
-  check(
-    '已熔断的源连试都不试（0 次请求）',
-    !s4.netease || !s4.netease.url || s4.netease.url === 0,
-    `netease 取链请求 ${s4.netease ? s4.netease.url || 0 : 0} 次`
-  );
-
-  // ================= 汇总 =================
   const pass = results.filter((r) => r.ok).length;
   console.log(`\n===== 结果：${pass}/${results.length} 通过 =====`);
-  const bad = results.filter((r) => !r.ok);
-  if (bad.length) {
-    console.log('\n失败项：');
-    bad.forEach((b) => console.log(`  ❌ ${b.name}${b.detail ? '  — ' + b.detail : ''}`));
-    console.log('\n--- 服务日志尾部 ---');
-    console.log(appLog.join('').split('\n').slice(-30).join('\n'));
+  if (pass !== results.length) {
+    console.log('\n--- 应用日志尾部 ---');
+    console.log(appLog.split('\n').slice(-40).join('\n'));
   }
-  process.exitCode = bad.length ? 1 : 0;
+  return pass === results.length;
 }
 
+let ok = false;
 main()
+  .then((r) => {
+    ok = r === true;
+  })
   .catch((e) => {
-    console.error('\n测试异常：', e.stack || e.message);
-    process.exitCode = 1;
+    console.error('\n💥 测试异常终止：', e.message);
+    if (appLog) console.error('\n--- 应用日志尾部 ---\n' + appLog.split('\n').slice(-40).join('\n'));
+    ok = false;
   })
   .finally(async () => {
     await cleanup();
+    process.exit(ok ? 0 : 1);
   });

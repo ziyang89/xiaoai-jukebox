@@ -20,6 +20,8 @@
  */
 
 const BASE = (process.argv[2] || process.env.JB_BASE || 'http://192.168.1.100:58092').replace(/\/+$/, '');
+// 管理员口令（清空队列要用；不填就走「停止全场」兜底）
+const PIN = String(process.env.JB_ADMIN_PIN || '').trim();
 
 let pass = 0;
 let fail = 0;
@@ -224,7 +226,8 @@ async function main() {
   }
 
   // 6) 收尾
-  await req('/api/clear', { body: {} });
+  // ⚠️ /api/clear 现在要管理员口令（2026-11-04 收回）；没给口令就退回「停止全场」，它同样会清空队列。
+  await (PIN ? req('/api/clear', { body: { pin: PIN } }) : req('/api/stop', { body: {} }));
   await req('/api/volume', { body: { volume: 15 } });
   await sleep(500);
   const fin = await state();

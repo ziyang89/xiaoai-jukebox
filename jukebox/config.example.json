@@ -7,7 +7,7 @@
   "publicBase": "http://192.168.1.100:58092",
 
   "engine": {
-    "_type说明": "songloft = 走 songloft 的「智能音箱」插件（推荐）；xiaomusic = 走 xiaomusic 的 HTTP API（零鉴权）",
+    "_type说明": "目前只支持 songloft（走它的「智能音箱 / MIoT」插件）。老配置里写 xiaomusic 会被自动归一成 songloft。",
     "type": "songloft",
     "base": "http://192.168.1.100:58091",
     "prefix": "/api/v1/jsplugin/miot",
@@ -17,9 +17,9 @@
     "accountId": ""
   },
 
-  "_音源说明": "qq = 自建源（直连 QQ 官方接口，用会员 cookie，不占公共配额）；netease = GD Studio 公共源（5 分钟 50 次，兜底用）",
-  "sources": ["qq", "netease"],
-  "searchSources": ["qq", "netease"],
+  "_音源说明": "qq = 自建源（直连 QQ 官方接口，用会员 cookie，不占公共配额）。公共音源（netease/GD、酷狗等）已整体移除，老配置里残留的源名会被忽略。",
+  "sources": ["qq"],
+  "searchSources": ["qq"],
   "searchEnough": 3,
 
   "_qq凭据说明": "⚠️ 别把 qm_keyst 写进这个模板！用页面「管理员 → QQ 会员音源」写入，会落在 <dataDir>/runtime-config.json，不随镜像走。这里只留空壳说明字段。",

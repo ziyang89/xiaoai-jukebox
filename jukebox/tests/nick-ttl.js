@@ -28,7 +28,7 @@ const NODE = process.execPath;
 const ROOT = path.join(__dirname, '..');
 const APP_PORT = 58184;
 const MOCK_PORT = 58083;
-const MOCK_SRC_PORT = 58082;
+const MOCK_QQ_PORT = 58082;
 const RUN_DIR = path.join(__dirname, '.run-nickttl');
 const MUSIC_DIR = path.join(RUN_DIR, 'music');
 const DATA_DIR = path.join(RUN_DIR, 'data');
@@ -111,9 +111,8 @@ function writeCfg(ttlSec) {
       username: 'admin',
       password: 'mock-pass',
     },
-    searchSources: ['netease'],
-    sources: ['netease'],
-    gdApi: `http://127.0.0.1:${MOCK_SRC_PORT}/`,
+    searchSources: ['qq'],
+    sources: ['qq'],
     retry: 1,
     volume: 0,
     pollIntervalMs: 2000,
@@ -170,6 +169,12 @@ async function cleanup() {
 const readNickFile = () => JSON.parse(fs.readFileSync(NICK_FILE, 'utf8'));
 
 async function main() {
+  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
+  process.env.JB_QQ_UIN = '1000100000';
+  process.env.JB_QQ_QUALITY = '320k';
+  process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
+  process.env.JB_QQ_C_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
   console.log('\n===== 昵称占用 TTL（自动释放）端到端测试 =====');
   console.log(`     TTL = ${TTL_SEC}s（测试里压到秒级，线上默认 7 天）\n`);
 
@@ -182,8 +187,8 @@ async function main() {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  srcProc = spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-    env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
+  srcProc = spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
+    env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, {

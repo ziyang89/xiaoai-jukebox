@@ -6,6 +6,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Version](https://img.shields.io/badge/version-1.1.0-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左栏点歌与排行榜，中间正在播放与待播队列，右栏聊天室">
@@ -66,6 +67,8 @@
 | 聊天室 | 系统播报（谁点了什么、谁切了歌）+ 自由聊天 + 在线人数 | 🏢 办公室 |
 | 昵称门禁 | 进门必须起一个唯一昵称（全场认人，不认浏览器），闲置 7 天自动释放 | 两边都要 |
 | 曲库管理 | 删除单曲、重新扫描；所有下载都落在自己的机器上 | 🏠 家里 |
+| 📱 扫码点歌 | 手机扫二维码进**专做的手机页**：只有「点歌 + 待播」两屏，昵称自动领取 | 两边都要 |
+| 局域网 / 外网自动切换 | 手机会自己探测当前能不能连到内网，能就连内网、不能就走外网地址，不用换二维码 | 两边都要 |
 
 **为什么非要"昵称"和"投票"？**
 办公室里最容易出现的两种破坏者是"一个人开三个标签页刷票"和"一个人连着切十首"。
@@ -83,11 +86,25 @@
 
 ![选榜单：自定义深色面板，分组标题 + 选中项高亮](docs/screenshots/toplist-picker.png)
 
-**手机**——窄屏自动变单列，按钮加大。音量、投票切歌、⏹ 停止都在拇指够得到的地方，老人小孩也能用。
+**手机**——不用把大屏塞进手机。扫码进的是专门做的 `m.html`：顶部一条「正在播放」，底下只有 **点歌** 和 **待播** 两个标签，搜索框大、按钮大，拇指够得着。
 
-![手机：单列布局，大按钮](docs/screenshots/mobile.png)
+![手机点歌页：搜索结果 + 一首歌一个「＋点歌」按钮](docs/screenshots/mobile.png)
 
 > 截图里的歌曲、昵称、聊天内容都是本地 mock 数据，不是真实账号。
+
+### 📱 手机扫码点歌
+
+大屏放在客厅/茶水间，人不在旁边也能点。桌面上贴一张二维码，扫码就进手机页：
+
+- **只保留两件事**：搜歌点歌、看待播列表。音量、停止、聊天室、管理员入口一律不给客人看；
+- **不用填昵称**：进来自动领一个「客人XXXX」，撞名自动换，20 秒心跳保活；
+- **一个码通吃内外网**：手机页会先探一下内网地址（`http://<内网IP>:58092/api/health`，1.5 秒超时）——通了就全部走内网直连，不通就回落到二维码里的外网地址，**只切 API 通道，不整页跳转**，所以昵称不会分裂、桌面图标也不会失效；
+- **不用改代码填 IP**：手机页里没有任何写死的地址。内网地址是首次在外网入口打开时向服务端问的（`/api/state` 里的 `publicBase`，也就是你配的 `JB_PUBLIC_BASE`），学到就记在本地。换了 IP 只改配置；
+- **两张二维码**：外网码（`…/m.html?wan=<外网地址>`）给手机装桌面用，内网码（`…/m.html`）给家里备用。带了 `?wan=` 之后，用内网码装的图标出门也能自动跳到外网，昵称不丢。切换也可以在标题栏那个小标签上手动触发。
+
+> 手机必须和点歌台在同一个局域网（或点歌台已做端口映射）。微信内置浏览器对 `http://192.168.x.x` 有时会拦，扫不开就换相机或系统浏览器扫同一个码。
+> 没有 HTTPS 的站点装不了可离线的 PWA，「添加到主屏幕」只会生成带地址栏的快捷方式——能用，但不是原生 App。
+
 
 
 ## 它是怎么跑的
@@ -107,8 +124,11 @@
 
 本项目只做「网页 + 队列 + 调度 + 缓存」，真正的「让音箱出声」交给第三方播放引擎：
 
-- **songloft**（推荐）——带「智能音箱 / MIoT」插件的播放服务，支持小爱音箱系列；
-- **xiaomusic** ——更轻，但只支持部分型号（本项目保留了兼容适配）。
+- **songloft** ——带「智能音箱 / MIoT」插件的播放服务，支持小爱音箱系列（本项目只支持这一个引擎；早期适配过的 xiaomusic 已移除，老配置会被自动归一）。
+
+> 为什么只留一个：音箱上报的播放状态常年不可信（每几秒清空回 `idle/0/0`、推流瞬间给上一首的残留进度、`is_playing` 恒为 false）。
+> 点歌台的判尾/自愈全靠摸透这台设备的具体脾气，多适配一个引擎等于多维护一整套假数据对策。
+> 相关取舍写在 [`jukebox/README.md`](jukebox/README.md)。
 
 ## 安装
 
@@ -236,9 +256,9 @@ JB_CONFIG=./config.json node server.js
 
 口令只存 `sha256(salt::pin)` 哈希、不下发；忘了就删掉 `<数据目录>/admin.json` 重新设。
 
-### 第 6 步（可选）：接入 QQ 会员音源
+### 第 6 步（可选，但强烈建议）：接入 QQ 会员音源
 
-不配也能用（走网易云公共源，有频率限制）。想让音质好、不吃公共配额：
+**不配也能跑**，但只能放已经缓存在本地曲库里的歌（新歌搜不出来）。想让搜歌真的能搜、音质还好：
 
 1. 浏览器登录 [y.qq.com](https://y.qq.com)，F12 → Application → Cookies，复制 `qm_keyst` 的值；
 2. 网页 → 🔒 → **🎵 QQ 会员音源**，填 `qm_keyst` 和 QQ 号，点「测试」；
@@ -293,7 +313,7 @@ curl http://192.168.1.100:58092/api/state      # engine.ready 应为 true
 | `port` | 58092 | 网页端口 |
 | `publicBase` | 自动探测 | **音箱能访问到的**本服务地址，写内网 IP |
 | `engine.base` / `engine.deviceId` | — | 播放引擎地址与音箱 ID |
-| `sources` / `searchSources` | `["qq","netease"]` | 音源顺序，配了 QQ 会自动排最前 |
+| `sources` / `searchSources` | `["qq"]` | 音源列表。现在只有 QQ 一个源，公共源（网易云/GD）已整体移除 |
 | `volume` | 15 | 音量（0–100），`forceVolume` 开启时每首歌都拉回这个值 |
 | `autoRadio` | true | 队列空了自动续播本地曲库 |
 | `sleepMaxMin` | 720 | 定时关闭最长可设多少分钟 |
@@ -321,28 +341,32 @@ curl http://192.168.1.100:58092/api/state      # engine.ready 应为 true
 - **凭据不写进代码、不进镜像**：QQ cookie、管理员口令只存在 `<dataDir>/runtime-config.json` 和 `admin.json` 里，都在你自己的磁盘上；
 - **管理员口令只存哈希**：`sha256(salt::pin)`，服务端不下发、日志不打印；
 - **不往外发数据**：没有账号体系、没有埋点、没有云服务，所有请求只在你家/公司局域网里；
-- **只适合内网**：没有 HTTPS、没有多租户隔离，**请不要直接暴露到公网**；
+- **默认只在内网**：没有任何账号体系，谁连上谁就能点。想在外网也能点，就自己加一层端口映射或反代（手机页已经支持自动内外网切换），**但请务必配合 VPN 或反代鉴权**，不要裸奔在公网；
 - 办公室里请把它放在**可信内网**（员工网）而不是访客 WiFi。
 
 ## 已知限制
 
 - 播放能力受限于播放引擎和音箱型号（小米 Sound Pro 实测最稳）；
-- QQ 音源用的是非官方接口，随时可能失效——所以有本地缓存和网易云兜底；
-- 网易云公共源有频率限制（5 分钟 50 次），批量点歌会排队重试；
-- 进度条依赖音箱回报的状态，而那个状态**经常给假数据**（残留值、闪 0、残留值还会往前走），代码里做了挂钟校准兜住——详见 `jukebox/README.md`。
+- QQ 音源用的是非官方接口，随时可能失效——所以有本地缓存兜底，凭据过期会在 `/api/diag` 里直接报出来；
+- QQ 会**温柔限流**：返回 `code:0` 但列表为空，不报错。代码里撞到空列表会隔 650ms 重问一次、仍空就换免签名接口再试，把「偶尔搜不到」压到最低，但没法根除；
+- 进度条依赖音箱回报的状态，而那个状态**经常给假数据**：每 ~5.7 秒清空回 `idle/0/0`、推流瞬间给上一首的残留进度、`is_playing` 恒为 false。代码只信两件不依赖音箱的事实——**挂钟（起播时刻 + 实测时长）** 和 **本曲音频流实际推了多少字节**，其余读数一律当参考；
+- 音箱一次能把整首歌拉到本地（实测 9.5MB / 70ms 就断开连接），所以「连接没了」不等于「歌停了」，重推判据必须看已推字节比例，不看有没有活连接。
 
 ## 目录结构
 
 ```
 jukebox/
-  server.js              后端全部逻辑（零依赖，单文件）
-  public/index.html      前端全部界面（单文件，无构建）
+  server.js              后端全部逻辑（零依赖，单文件，约 6500 行）
+  public/index.html      大屏界面（单文件，无构建）
+  public/m.html          手机点歌页（单文件，扫码进的就是它）
+  public/manifest.json   加到主屏幕用的图标与名称
   config.example.json    配置模板
   Dockerfile
-  tests/                 30 个自测脚本（含 mock 音箱 / mock 音源 / mock QQ）
+  tests/                 43 个自测脚本（含 mock 音箱 / mock 音源 / mock QQ）
   README.md              实现细节、踩坑记录、调试手册
 tools/static-server.js   本地预览用的静态服务 + 反代
-docs/screenshots/        README 里的界面截图（本地 mock 数据截的）
+docs/screenshots/        README 里的界面截图
+CHANGELOG.md             版本更新记录
 ```
 
 ## 测试
@@ -351,15 +375,31 @@ docs/screenshots/        README 里的界面截图（本地 mock 数据截的）
 
 ```bash
 cd jukebox
-node tests/smoke.js          # 基础链路
-node tests/chat-vote.js      # 聊天室 + 投票切歌
-node tests/toplist.js        # 排行榜
-node tests/queue-top.js      # 点赞前挪
-node tests/sleep-timer.js    # 定时关闭
+node tests/smoke.js            # 基础链路
+node tests/chat-vote.js        # 聊天室 + 投票切歌
+node tests/queue-top.js        # 点赞前挪
+node tests/sleep-timer.js      # 定时关闭
+node tests/unit-decide.js      # 判尾决策（纯函数）
+node tests/status-smooth.js    # 进度平滑与挂钟校准
+node tests/converge-track.js   # 跨曲状态不污染、残留进度不吃钩
+node tests/stall-blind-guard.js # 「没活流 ≠ 歌停了」的误重推守卫
+node tests/mina-idle-guard.js  # 假 idle 复核
+node tests/stall-live-guard.js # 活流保护与重推冷却
+node tests/flac-duration.js    # 大封面 FLAC 的时长探测
+node tests/ui-check.js         # 前端结构断言
 ```
 
-还有一批真机只读验收脚本（`verify-nas-*.js`），改完代码直接对线上实例跑一遍，
-用指纹 + 字节比对确认「新版真的上线了」。
+还有一批真机只读验收脚本（`verify-nas-*.js`、`tests/shot-live.js`），改完代码直接对线上实例跑一遍，
+用指纹 + 字节比对 + 真实渲染截图确认「新版真的上线了」。
+
+## 更新日志
+
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **1.1.0（2026-11-16）** 主要是两件事：
+
+| | 内容 |
+|---|---|
+| 📱 手机端 | 扫码点歌页上线；一个二维码同时支持在家（内网直连）和在外（外网地址），自动探测切换 |
+| 🔧 播放判定换判据 | 「歌没播完就被切」和「断了又从头放」两个老毛病都定位到同一类原因：**拿音箱上报的脏数据当事实**。现在判尾只看挂钟 + 已推字节比例，坏规则直接删掉而不是再叠一层拦截 |
 
 ## 许可
 

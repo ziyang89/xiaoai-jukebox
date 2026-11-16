@@ -5,10 +5,10 @@
  * 零 npm 依赖（Node 22 内置 http / fetch / fs）。
  *
  * 六个职责：
- *   ① 音源聚合搜索   GD Studio 聚合 API，多源并行 + 按优先级降级重试
+ *   ① 音源搜索取链   自建 QQ 源（直连官方接口，不占公共配额）
  *   ② 音频落地缓存   命中本地即秒播；未命中则下载入 NAS 曲库（养本地库）
  *   ③ 点歌队列       内存队列 + JSON 持久化（重启不丢）
- *   ④ 播放推流       把音频 URL 通过 songloft 插件 / xiaomusic 推给小爱音箱
+ *   ④ 播放推流       把音频 URL 通过 songloft 插件推给小爱音箱
  *   ⑤ 自动续播       轮询播放状态 + 时长兜底，播完自动切下一首
  *   ⑥ 手机端 H5      /public/index.html
  *
@@ -29,8 +29,7 @@ const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
 const VERSION = '1.0.0';
 
-/** 音源聚合 API（GD Studio 兼容接口）。可换成自建实例（项目开源） */
-const GD_API_DEFAULT = 'https://music-api.gdstudio.xyz/api.php';
+/** 音源：只有自建 QQ 源（2026-10-29 起 GD Studio 聚合源已彻底移除） */
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -85,13 +84,13 @@ const DEFAULT_CONFIG = {
   dataDir: path.join(ROOT, 'data'),
 
   engine: {
-    /** songloft | xiaomusic */
+    /** 只支持 songloft */
     type: 'songloft',
-    /** 播放引擎地址。songloft 一般 58091，xiaomusic 一般 58090 */
+    /** 播放引擎地址（songloft 一般 58091） */
     base: 'http://127.0.0.1:58091',
-    /** songloft 插件前缀（xiaomusic 忽略此项） */
+    /** songloft 插件前缀 */
     prefix: '/api/v1/jsplugin/miot',
-    /** songloft 管理账号（xiaomusic 无需） */
+    /** songloft 管理账号 */
     username: 'admin',
     password: '',
     /** 指定音箱；留空则自动挑：L17A 且 managed 且在线 */
@@ -100,28 +99,18 @@ const DEFAULT_CONFIG = {
   },
 
   /**
-   * 下载音源优先级（逐个降级）。
+   * 音源：**只有自建 QQ 源**。
    *
-   * 两个种类：
-   *   ① `qq` —— **我们自己直连 QQ 官方接口**（不是 GD 的源名），走会员 cookie 换直链，
-   *      不占任何公共配额。没配 key 时自动跳过。
-   *   ② GD Studio 的源名 —— 2026-10-19 实测该接口的 source 取值：
-   *      ✅ netease —— 搜得到、拿得到直链（唯一完整可用的源）
-   *      ⚠️ joox / bilibili —— 能搜到，但 types=url 返回 {"url":"","br":-1}（空链）
-   *      ❌ kuwo / kugou / tencent / migu / tidal / spotify / qobuz / deezer /
-   *         ytmusic / apple / ximalaya —— 直接 400 "Value of `source` is not supported"
+   * 2026-10-29 起彻底移除了 GD Studio 聚合源（`music-api.gdstudio.xyz`）——
+   * 它整天挂 nginx 503 + Cloudflare Challenge，把它的冷却扩散到整条降级链，
+   * 结果连健康的 QQ 源都被连坐（"点一首没一首"）。既然只有 `qq` 一个源能用，
+   * 就不要再留着"多一层保险"的幻觉：留着只会在每次失败时白烧请求。
    *
-   * 把死源留在列表里的代价不是"多一层保险"，而是每次失败都白烧 3~6 次请求配额
-   * （单源重试 3 次 × 逐源降级），反而更容易撞上限流。
-   * 改配置前先跑 `node tests/probe-sources.js` 实测，别照抄旧文档。
+   * 想再看它是不是活了，用 `node tests/probe-gd.js`（独立探测脚本，不参与点歌链路）。
    */
-  sources: ['qq', 'netease'],
-  /**
-   * 搜索源优先级（按顺序试，够了就停）。
-   * `qq` 排第一的理由：它的搜索接口免费且不限次数，先问它等于把配额压力降到最低；
-   * QQ 搜不到（或没配 key）才回落到 GD。
-   */
-  searchSources: ['qq', 'netease'],
+  sources: ['qq'],
+  /** 搜索源：同样只有 qq（它的搜索免费且不限次数） */
+  searchSources: ['qq'],
   /** QQ 搜索结果达到多少条就不再问后面的源（0 = 每个源都问一遍） */
   searchEnough: 3,
 
@@ -150,6 +139,12 @@ const DEFAULT_CONFIG = {
   searchCount: 20,
 
   /**
+   * 专辑封面 CDN 基址（默认腾讯 y.gtimg.cn）。
+   * 可配置只为让测试指到本地 mock，生产不要动它。
+   */
+  coverCdn: 'https://y.gtimg.cn',
+
+  /**
    * 已缓存的歌一律用 NAS 本地文件，绝不回音源再拉一次。
    * 关掉它就等于"每次都重新下载"，正常不要关。
    */
@@ -158,6 +153,12 @@ const DEFAULT_CONFIG = {
   libraryIndexFile: '',
   /** 搜索结果里最多置顶多少首"已缓存"的命中曲目 */
   localTopN: 10,
+
+  /**
+   * 播放停滞自愈：连续多少次「全零读数」判定为卡住并主动重推。
+   * 按默认轮询 2s 算，12 次 ≈ 24 秒。设 0 可关闭自愈。
+   */
+  stallIdlePolls: 12,
 
   /**
    * 随机电台：待播队列空了，自动从 NAS 曲库随机挑一首接着放。
@@ -210,8 +211,13 @@ const DEFAULT_CONFIG = {
   statusLeadSec: 8,
   /** 防误判：新推流后这段时间内绝不因为状态接口而切歌（音箱起播有延迟） */
   minPlaySec: 12,
-  /** 单曲超时兜底：超过"真实时长 + 该秒数"仍未报结束则强制切歌 */
-  overtimeGraceSec: 25,
+  /**
+   * 单曲超时兜底：超过"真实时长 + 该秒数"仍未报结束则强制切歌。
+   * 原来 25s，真机表现为"放完了要等半分钟才切"；现在 decideEnd 有「挂钟判尾」这条
+   * 正向规则（真实时长 + 6s），兜底只需要覆盖"位置数据全程不可信"的极端情况，
+   * 因此收到 12s —— 既不会干等，也留够起播缓冲的余量。
+   */
+  overtimeGraceSec: 12,
   /** 队列中预下载的曲目数（预热，减少等待） */
   prefetchCount: 2,
   /** 并发下载数 */
@@ -221,12 +227,9 @@ const DEFAULT_CONFIG = {
    * 每次失败会把曲目放回队首，等冷却结束再试。
    */
   maxTries: 5,
-  /** 撞上音源限流后的冷却时长（毫秒） */
-  rateCooldownMs: 60000,
 
   userAgent:
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-  gdApi: GD_API_DEFAULT,
   logLevel: 'info',
 
   /**
@@ -273,17 +276,6 @@ const DEFAULT_CONFIG = {
    * 设为 1 就退回"点一下就挪"的老行为（不推荐，容易被一个人把队排乱）。
    */
   queueTopNeed: 3,
-
-  // ---------------- 排行榜（QQ 音乐） ----------------
-
-  /** 排行榜一次给多少首（前端默认 50；QQ 侧一次最多能到 100，总量 300 可翻页） */
-  toplistCount: 50,
-  /**
-   * 排行榜缓存多久（分钟）。
-   * QQ 榜单是**日更**（`updateTime` 一天一个值），30 分钟已经很勤了；
-   * 这个缓存同时是"QQ 挂了/没网时的兜底"—— 命中缓存不碰网络。
-   */
-  toplistTtlMin: 30,
 };
 
 function deepMerge(base, over) {
@@ -311,7 +303,6 @@ function loadConfig() {
   }
   let cfg = deepMerge(DEFAULT_CONFIG, user);
   // 环境变量覆盖（容器部署用）
-  if (process.env.JB_GD_API) cfg.gdApi = process.env.JB_GD_API;
   if (process.env.JB_PORT) cfg.port = Number(process.env.JB_PORT);
   if (process.env.JB_ENGINE_TYPE) cfg.engine.type = process.env.JB_ENGINE_TYPE;
   if (process.env.JB_ENGINE_BASE) cfg.engine.base = process.env.JB_ENGINE_BASE;
@@ -323,7 +314,6 @@ function loadConfig() {
   if (process.env.JB_VOLUME) cfg.volume = Number(process.env.JB_VOLUME);
   if (process.env.JB_MIN_PLAY_SEC) cfg.minPlaySec = Number(process.env.JB_MIN_PLAY_SEC);
   if (process.env.JB_MAX_TRIES) cfg.maxTries = Number(process.env.JB_MAX_TRIES);
-  if (process.env.JB_RATE_COOLDOWN_MS) cfg.rateCooldownMs = Number(process.env.JB_RATE_COOLDOWN_MS);
   if (process.env.JB_POLL_MS) cfg.pollIntervalMs = Number(process.env.JB_POLL_MS);
   if (process.env.JB_STATUS_BLIP_HOLD) cfg.statusBlipHold = Number(process.env.JB_STATUS_BLIP_HOLD);
   if (process.env.JB_STATUS_LEAD_SEC) cfg.statusLeadSec = Number(process.env.JB_STATUS_LEAD_SEC);
@@ -339,10 +329,11 @@ function loadConfig() {
     cfg.nickTtlSec = Number(process.env.JB_NICK_TTL_SEC);
   if (process.env.JB_ONLINE_WINDOW_MS) cfg.onlineWindowMs = Number(process.env.JB_ONLINE_WINDOW_MS);
   if (process.env.JB_SKIP_VOTE) cfg.skipVoteEnabled = !/^(0|false|no|off)$/i.test(process.env.JB_SKIP_VOTE);
-  if (process.env.JB_TOPLIST_TTL_MIN) cfg.toplistTtlMin = Number(process.env.JB_TOPLIST_TTL_MIN);
   if (process.env.JB_QUEUE_TOP_NEED) cfg.queueTopNeed = Number(process.env.JB_QUEUE_TOP_NEED);
   // QQ 自建源（凭据也可以走 env，容器里更省事）
   if (process.env.JB_QQ_KEY) cfg.qq.key = process.env.JB_QQ_KEY;
+  if (process.env.JB_QQ_CDN) cfg.coverCdn = String(process.env.JB_QQ_CDN).replace(/\/+$/, '');
+  if (process.env.JB_STALL_IDLE_POLLS) cfg.stallIdlePolls = Number(process.env.JB_STALL_IDLE_POLLS);
   if (process.env.JB_QQ_UIN) cfg.qq.uin = String(process.env.JB_QQ_UIN);
   if (process.env.JB_QQ_GUID) cfg.qq.guid = process.env.JB_QQ_GUID;
   if (process.env.JB_QQ_QUALITY) cfg.qq.quality = process.env.JB_QQ_QUALITY;
@@ -352,6 +343,12 @@ function loadConfig() {
   if (overlay !== CFG_FILE && fs.existsSync(overlay)) {
     try {
       cfg = deepMerge(cfg, JSON.parse(fs.readFileSync(overlay, 'utf8')));
+      // 记下凭据文件最后写入时间：`qm_keyst` 约 24h 失效，靠它提前提示"该重新扫码了"
+      try {
+        qqKeySavedAt = fs.statSync(overlay).mtimeMs || 0;
+      } catch {
+        /* 拿不到就算了，只影响提示 */
+      }
       log('info', `已应用运行期配置：${overlay}`);
     } catch (e) {
       log('warn', `运行期配置解析失败，已忽略：${e.message}`);
@@ -359,6 +356,17 @@ function loadConfig() {
   }
   // 放在最后：环境变量优先级最高（想用 env 顶掉文件里的值就走这里）
   if (process.env.JB_ADMIN_PIN) cfg.adminPin = process.env.JB_ADMIN_PIN;
+
+  // 老配置清洗：GD 时代的 `netease` / `joox` / `kugou` … 已随 GD 一起移除。
+  // 不清掉的话，`/api/state` 会显示一堆根本不存在的源，排查时非常误导。
+  const onlyQq = (v) =>
+    (Array.isArray(v) ? v : []).map((x) => String(x || '').toLowerCase()).filter((x) => x === 'qq');
+  const cleanedS = onlyQq(cfg.sources);
+  const cleanedSS = onlyQq(cfg.searchSources);
+  cfg.sources = cleanedS.length ? cleanedS : ['qq'];
+  cfg.searchSources = cleanedSS.length ? cleanedSS : ['qq'];
+  cfg.engine.type = 'songloft'; // 引擎只剩 songloft：老配置里的 xiaomusic 一律归一
+
   return cfg;
 }
 
@@ -379,6 +387,8 @@ async function saveRuntimeConfig(patch) {
   }
   await fsp.mkdir(path.dirname(file), { recursive: true });
   await fsp.writeFile(file, JSON.stringify(deepMerge(cur, patch), null, 2), 'utf8');
+  // 记住写入时刻：`qm_keyst` 约 24h 失效，前端据此提示"该重新扫码了"
+  if (patch && patch.qq && patch.qq.key) qqKeySavedAt = Date.now();
   log('info', `运行期配置已保存：${file}`);
   return file;
 }
@@ -411,36 +421,23 @@ function log(level, ...args) {
 }
 
 // ---------------------------------------------------------------- 音源层
+//
+// 2026-10-29：GD Studio 聚合源（`music-api.gdstudio.xyz`）已**彻底移除**。
+// 它整天 503（nginx + Cloudflare Challenge），而且旧实现把它的冷却扩散到整条降级链，
+// 连健康的 QQ 源都被连坐 —— 用户看到的就是「点一首没一首」。
+// 现在音源层只剩自建 QQ 源（`qqFcg` / `qqSearch` / `qqResolve`），节流在 `QQG` 里。
 
-function gdApi() {
-  return (CONFIG && CONFIG.gdApi) || GD_API_DEFAULT;
-}
-
-/**
- * 出口节流门 + 冷却期
- * ------------------------------------------------------------
- * 实测：GD Studio 挂在 Cloudflare 后面，密集请求会触发 JS Challenge（nginx 503）。
- * 对策：① 所有音源请求串行化并保持最小间隔  ② 撞上 503/429 后进入冷却期
- *       ③ 同关键词搜索结果短时缓存，避免重复打
- */
-const RATE = {
-  chain: Promise.resolve(),
-  lastAt: 0,
-  minGapMs: 700,
-  cooldownUntil: 0,
-  blocked: 0,
-};
-
-/** 冷却剩余秒数（0 = 不在冷却） */
-function cooldownLeftSec() {
-  const left = RATE.cooldownUntil - Date.now();
-  return left > 0 ? Math.ceil(left / 1000) : 0;
+/** 现在还能不能指望自建 QQ 源（已配置 / 未熔断 / 未撞风控）—— 纯诊断用 */
+function qqUsable() {
+  if (!qqConfigured()) return false;
+  if (isSourceDead('qq')) return false;
+  return !(QQG.blockedUntil > Date.now());
 }
 
 /**
  * 这个下载错误是"可重试"的吗？
  * ------------------------------------------------------------
- * 音源限流 / 网络抖动 / 取链偶发失败都属于"过一会儿再来就好"，
+ * 网络抖动 / 取链偶发失败 / 会员权益临时不可用都属于"过一会儿再来就好"，
  * 绝不能把用户点的歌直接从队列里抹掉（那正是"加了歌队列却空了"的原因）。
  * 只有明显是数据本身有问题（歌曲下架、无版权、参数错误）才判为永久失败。
  */
@@ -451,41 +448,22 @@ function isRetryableErr(msg) {
   return true;
 }
 
-async function throughRateGate(fn) {
-  const run = async () => {
-    if (Date.now() < RATE.cooldownUntil) {
-      const left = Math.ceil((RATE.cooldownUntil - Date.now()) / 1000);
-      throw new Error(`音源限流冷却中，请 ${left} 秒后重试`);
-    }
-    const gap = RATE.minGapMs - (Date.now() - RATE.lastAt);
-    if (gap > 0) await sleep(gap);
-    try {
-      return await fn();
-    } finally {
-      RATE.lastAt = Date.now();
-    }
-  };
-  const p = RATE.chain.then(run, run);
-  RATE.chain = p.then(
-    () => {},
-    () => {}
-  );
-  return p;
-}
-
 const searchCache = new Map(); // "count|keyword" -> { at, list }
 const SEARCH_TTL_MS = 90 * 1000;
 
 /**
- * 熔断：接口明确回「这个 source 不支持」时，把该源记下来，一段时间内直接跳过。
- *
- * 为什么需要：音乐聚合接口随时可能下线某个源（GD Studio 2026-10 就砍掉了
- * kugou/tencent/migu/kuwo，只留 netease/joox/bilibili）。如果配置里还留着死源，
- * 每次失败都要重试 3 次 + 逐源降级，白烧十几倍配额，反而把限流撞得更狠。
- * 记住之后一个小时内不再碰它，等它自己恢复（到期自动重试一次）。
+ * 熔断：接口明确回「这个源不支持 / 凭据彻底无效」时，把该源记下来，一段时间内直接跳过。
+ * 现在只剩 `qq` 一个源，这条主要防的是"key 被彻底吊销还反复重试"。
  */
 const DEAD_SOURCE_TTL_MS = Math.max(1000, Number(process.env.JB_DEAD_SOURCE_TTL_MS) || 60 * 60 * 1000);
 const deadSources = new Map(); // source -> 解封时间戳
+
+/**
+ * 预热失败后的退避窗口。
+ * 预热失败刻意**不计入** tries（不占正式起播的重试预算），所以必须靠这个时间戳
+ * 拦住"每轮轮询都重打一次音源"。
+ */
+const PREFETCH_BACKOFF_MS = Math.max(1000, Number(process.env.JB_PREFETCH_BACKOFF_MS) || 30 * 1000);
 
 function isSourceDead(src) {
   const until = deadSources.get(src);
@@ -511,59 +489,13 @@ function permanentError(msg) {
   return e;
 }
 
-async function gdRequest(params, timeoutMs = 15000) {
-  if (isSourceDead(params.source)) throw permanentError(`音源「${params.source}」已熔断`);
-  return throughRateGate(() => gdFetch(params, timeoutMs));
-}
-
-async function gdFetch(params, timeoutMs = 15000) {
-  const qs = new URLSearchParams(params).toString();
-  const url = `${gdApi()}?${qs}`;
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
-  try {
-    const r = await fetch(url, {
-      headers: { 'User-Agent': CONFIG.userAgent, Accept: 'application/json,*/*' },
-      signal: ctl.signal,
-    });
-    if (r.status === 429 || r.status === 503) {
-      RATE.cooldownUntil = Date.now() + (Number(CONFIG?.rateCooldownMs) || 60000);
-      RATE.blocked += 1;
-      const wait = cooldownLeftSec();
-      throw new Error(`音源被限流（HTTP ${r.status}），已进入 ${wait} 秒冷却`);
-    }
-    if (!r.ok) {
-      // 400 + "not supported" 是配置问题，不是网络抖动 —— 重试只会白烧配额
-      const body = await r.text().catch(() => '');
-      if (r.status === 400 && /not\s*supported/i.test(body)) {
-        markSourceDead(params.source, `HTTP 400 ${body.slice(0, 80)}`);
-        throw permanentError(`音源「${params.source}」不被接口支持`);
-      }
-      throw new Error(`HTTP ${r.status}${body ? '：' + body.slice(0, 100) : ''}`);
-    }
-    const text = await r.text();
-    if (!text || !text.trim()) throw new Error('空响应');
-    let data;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      throw new Error('非 JSON 响应（可能被风控拦截）');
-    }
-    if (data && data.error) throw new Error(String(data.error));
-    return data;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** 单源搜索 */
-async function gdSearchOne(source, keyword, count) {
-  const data = await gdRequest({ types: 'search', source, name: keyword, count: String(count), pages: '1' });
-  const list = Array.isArray(data) ? data : [];
-  return list.map((it) => normalizeSong(it, source));
-}
-
-/** 多源搜索：QQ 自建源优先（免费不限次），不够再回落到 GD 的各源并行查询 */
+/**
+ * 搜索（**只有自建 QQ 源**）
+ * ------------------------------------------------------------
+ * QQ 的搜索接口免费且不限次数，没有配额顾虑，直接问它就行。
+ * ⚠️ 以前这里还会"QQ 不够数就补问 GD"，GD 整天 503 之后那一步纯属白烧时间，
+ *    现在已随 GD 一起移除：搜不到就如实返回空，由上层降级到 NAS 曲库。
+ */
 async function search(keyword, count = CONFIG.searchCount) {
   const ck = `${count}|${keyword}`;
   const hit = searchCache.get(ck);
@@ -572,168 +504,74 @@ async function search(keyword, count = CONFIG.searchCount) {
     return hit.list;
   }
 
-  const wanted = effectiveSources('searchSources').filter(
-    (s) => !isSourceDead(s) && (s !== 'qq' || qqConfigured())
-  );
-  if (!wanted.length) {
-    throw new Error('所有音源暂不可用（可能未配置账号、被限流或接口下线），稍后再试');
+  if (!qqConfigured()) {
+    throw new Error('还没配 QQ 音乐账号（点 🔒 → 🎵 QQ 会员音源，填 qm_keyst 和 QQ 号）');
+  }
+  if (isSourceDead('qq')) {
+    throw new Error('QQ 音源已被熔断（多半是 qm_keyst 失效），重新填一次就能恢复');
   }
 
-  const enough = Math.max(0, Number(CONFIG.searchEnough) || 0);
-  const seen = new Set();
-  const merged = [];
-  const stat = [];
-  const absorb = (list) => {
-    for (const s of list) {
-      const key = `${s.name}|${s.artist}`.toLowerCase().replace(/\s+/g, '');
-      if (!s.name || seen.has(key)) continue;
-      seen.add(key);
-      merged.push(s);
-    }
-  };
-
-  // ① QQ 优先：它不计入公共配额，先问它能把 GD 的额度全省下来
-  if (wanted.includes('qq')) {
-    try {
-      const got = await qqSearch(keyword, count);
-      stat.push(`qq:${got.length}`);
-      absorb(got);
-    } catch (e) {
-      stat.push('qq:×');
-      log('warn', `搜索源 qq 失败：${e.message}`);
-    }
-    if (enough && merged.length >= enough) {
-      searchCache.set(ck, { at: Date.now(), list: merged });
-      if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
-      log('info', `搜索「${keyword}」→ ${merged.length} 条（${stat.join(' ')}，QQ 已够，不打扰 GD）`);
-      return merged;
-    }
-  }
-
-  // ② 不够（或没配 QQ）才用 GD，各源仍并行
-  const gdSources = wanted.filter((s) => s !== 'qq' && !isSourceDead(s));
-  if (gdSources.length) {
-    const results = await Promise.allSettled(gdSources.map((s) => gdSearchOne(s, keyword, count)));
-    results.forEach((r, i) => {
-      const src = gdSources[i];
-      if (r.status === 'fulfilled') {
-        stat.push(`${src}:${r.value.length}`);
-        absorb(r.value);
-      } else {
-        stat.push(`${src}:×`);
-        log('warn', `搜索源 ${src} 失败：${r.reason?.message || r.reason}`);
-      }
-    });
-  }
-
-  if (merged.length) {
-    searchCache.set(ck, { at: Date.now(), list: merged });
+  const list = await qqSearch(keyword, count);
+  log('info', `搜索「${keyword}」→ ${list.length} 条（qq:${list.length}）`);
+  if (list.length) {
+    searchCache.set(ck, { at: Date.now(), list });
     if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
   }
-  log('info', `搜索「${keyword}」→ ${merged.length} 条（${stat.join(' ')}）`);
-  return merged;
-}
-
-function normalizeSong(raw, source) {
-  const artist = Array.isArray(raw.artist) ? raw.artist.join(' / ') : String(raw.artist || raw.singer || '');
-  return {
-    source: raw.source || source,
-    id: String(raw.id ?? raw.url_id ?? raw.songid ?? ''),
-    urlId: String(raw.url_id ?? raw.id ?? ''),
-    /** QQ 取链要用的第二个 id（文件名里的那串）；GD 的源没有这个字段 */
-    mediaMid: String(raw.mediaMid ?? raw.media_mid ?? ''),
-    picId: String(raw.pic_id ?? raw.pic ?? ''),
-    lyricId: String(raw.lyric_id ?? raw.lyric ?? ''),
-    name: String(raw.name ?? raw.title ?? '').trim(),
-    artist,
-    album: String(raw.album ?? '').trim(),
-  };
-}
-
-/** 取直链（单源，带重试） */
-async function resolveUrl(song, { retry = CONFIG.retry, br = CONFIG.br } = {}) {
-  let lastErr = null;
-  for (let i = 0; i < Math.max(1, retry); i++) {
-    try {
-      const data = await gdRequest({
-        types: 'url',
-        source: song.source,
-        id: song.urlId || song.id,
-        br: String(br),
-      });
-      const url = typeof data === 'string' ? data : data?.url;
-      if (!url || !/^https?:\/\//i.test(url)) throw new Error('未返回有效直链');
-      return { url, br: data?.br || br, size: data?.size || 0 };
-    } catch (e) {
-      lastErr = e;
-      log('debug', `取链失败 ${song.source}/${song.id} 第${i + 1}次：${e.message}`);
-      // 永久错误（源不支持 / 已熔断）重试无意义，留着配额给能用的请求
-      if (e.permanent) break;
-      // 撞上限流冷却时重试毫无意义（请求会被门直接挡回），立刻冒泡，交给上层排队等
-      if (cooldownLeftSec() > 0) break;
-      if (i < retry - 1) await sleep(400 + i * 500);
-    }
-  }
-  throw lastErr || new Error('取链失败');
+  return list;
 }
 
 /**
- * 完整解析：按 sources 优先级逐源降级，直到拿到可下载的直链
- * 返回 { url, source, br, size }
+ * 取直链（**只有 QQ 源**，不再有逐源降级链）
+ * ------------------------------------------------------------
+ * 老版本这里是一条 "qq → netease(GD) → …" 的降级链，还会在 GD 冷却时提前收手，
+ * 结果是 GD 一挂就把整条链掐断（「点一首没一首」）。GD 移除后只剩一个源，
+ * 链条本身没有意义了，这里只做三件事：
  *
- * 顺序规则：**用户点的那个源永远排第一**（避免"点的是 live 版、播出来是录音室版"），
- * 其余按 CONFIG.sources 的优先级依次兜底。
+ *   ① 歌来自别的源（曲库扫到的老条目）或只有歌名歌手 → 先在 QQ 里定位 mid + mediaMid
+ *   ② 取链拿到 purl 就用
+ *   ③ purl 为空（会员/付费/该版本无版权）→ 换**同歌手的另一个可播版本**，绝不换翻唱
+ *
+ * 返回 { url, br, quality, source:'qq', matched[, swapped] }
  */
 async function resolveWithFallback(song) {
-  const order = [...new Set([song.source, ...effectiveSources('sources')])].filter(Boolean);
-  let lastErr = null;
+  if (!qqConfigured()) throw permanentError('未配置 QQ 音乐账号（qm_keyst / QQ 号）');
+  if (isSourceDead('qq')) throw permanentError('QQ 音源已被熔断，稍后再试');
 
-  for (const src of order) {
-    // 已熔断的源连试都不用试（比如接口已下线的 kugou/tencent/migu）
-    if (isSourceDead(src)) {
-      lastErr = lastErr || permanentError(`音源「${src}」已被标记不可用`);
-      continue;
-    }
-    // QQ 是自建源：没配账号就直接跳过，别处当错误报
-    if (src === 'qq' && !qqConfigured()) {
-      lastErr = lastErr || permanentError('未配置 QQ 音乐账号');
-      continue;
-    }
-    try {
-      let target = song;
-      let r;
-      if (src === 'qq') {
-        // 跨源过来（或手工点的歌）只有歌名歌手，得先在 QQ 里定位到 mid + mediaMid
-        if (song.source !== 'qq' || !song.mediaMid) {
-          const hits = await qqSearch(`${song.name} ${(song.artist || '').split(' / ')[0]}`.trim(), 5);
-          const best = pickBest(hits, song);
-          if (!best) {
-            lastErr = lastErr || new Error(`QQ 里找不到《${song.name}》`);
-            continue;
-          }
-          target = best;
-        }
-        r = await qqResolve(target);
-      } else {
-        // 若换了源，先用 歌名+歌手 在这个源里重新定位（不同源 id 不通用）
-        if (src !== song.source) {
-          const hits = await gdSearchOne(src, `${song.name} ${(song.artist || '').split(' / ')[0]}`.trim(), 3);
-          const best = pickBest(hits, song);
-          if (!best) continue;
-          target = best;
-        }
-        r = await resolveUrl({ ...target, id: target.urlId || target.id });
-      }
-      log('debug', `取链成功：${src} ${song.name}`);
-      return { ...r, source: src, matched: target };
-    } catch (e) {
-      lastErr = e;
-      log('debug', `源 ${src} 整体失败：${e.message}`);
-      // 限流是"全局性"的，换源也一样打不出去，别白转一圈
-      if (cooldownLeftSec() > 0) break;
-    }
+  let target = song;
+  if (song.source !== 'qq' || !song.mediaMid) {
+    const hits = await qqSearch(`${song.name} ${(song.artist || '').split(' / ')[0]}`.trim(), 5);
+    const best = pickBest(hits, song);
+    if (!best) throw new Error(`QQ 里找不到《${song.name}》`);
+    target = best;
   }
-  throw lastErr || new Error('所有音源均取链失败');
+
+  try {
+    const r = await qqResolve(target);
+    log('debug', `取链成功：qq《${song.name}》${r.quality}`);
+    return { ...r, source: 'qq', matched: target };
+  } catch (e) {
+    // `QQ 无可用直链` = vkey 通了但 purl 为空（会员/付费/该版本无版权）。
+    // 同一首歌常挂多个授权版本，换同歌手同名的另一版通常就能播。
+    // 源级错误（code≠0 签名/凭据）是 permanent，换版也没用，直接冒泡。
+    if (e.permanent || !/无可用直链/.test(e.message)) throw e;
+    const alt = await findPlayableVersion(target);
+    if (!alt) {
+      throw new Error(
+        /104003/.test(e.message)
+          ? `《${target.name}》需要 QQ 会员/付费权益，且没找到可替代的可播版本`
+          : e.message
+      );
+    }
+    log('debug', `取链成功：qq《${song.name}》（换版《${alt.song.name}》）`);
+    return {
+      url: alt.url,
+      br: alt.br,
+      quality: alt.quality,
+      source: 'qq',
+      matched: alt.song,
+      swapped: alt.song,
+    };
+  }
 }
 
 function pickBest(candidates, want) {
@@ -761,9 +599,9 @@ function pickBest(candidates, want) {
 /**
  * 为什么要有这一段
  * ------------------------------------------------------------
- * GD Studio 是公共聚合接口，5 分钟只给 50 次请求，撞线就 503 —— 一家人在客厅点歌，
- * 几十次搜索就见底了。QQ 官方接口这条路没有公共配额：搜索接口免费且免登录，
- * 取链用自己的会员 cookie（qm_keyst）换直链，请求只算在自己账号头上。
+ * 原来这里的理由是对比 GD Studio（公共聚合接口，5 分钟只给 50 次请求，撞线就 503）。
+ * GD 已于 2026-10-29 移除，但它当初的吸引力依然成立：QQ 官方接口**没有公共配额** ——
+ * 搜索免费且免登录，取链用自己的会员 cookie（qm_keyst）换直链，请求只算在自己账号头上。
  *
  * 接口形态（2026-10-19 实测通过）：
  *   POST https://u.y.qq.com/cgi-bin/musics.fcg?format=json&sign=<QMWSign>
@@ -785,7 +623,7 @@ const QQ_Q = {
   flac: { prefix: 'F000', ext: '.flac', br: 900 },
 };
 
-/** QQ 请求节流（独立于 GD 的门：GD 的冷却不该把 QQ 一起冻住，反之亦然） */
+/** QQ 请求节流（唯一的音源门） */
 const QQG = {
   chain: Promise.resolve(),
   lastAt: 0,
@@ -795,6 +633,13 @@ const QQG = {
   lastOkAt: 0,
   lastErr: '',
   reqCount: 0,
+  /**
+   * 免签名通道（c.y.qq.com）的使用统计。
+   * `unsignedUsed` 涨 = 签名通道出过问题、兜底被激活过；`unsignedOk` 涨 = 兜底确实救回来了。
+   * 这两个数在生产上长期是 0 才正常 —— 一旦开始涨，说明 `qqSign()` 或 musics.fcg 那边变了。
+   */
+  unsignedUsed: 0,
+  unsignedOk: 0,
 };
 
 function qqCfg() {
@@ -807,11 +652,11 @@ function qqConfigured() {
 }
 
 /**
- * 生效的音源列表（取链 `sources` / 搜索 `searchSources`）。
+ * 生效的音源列表（取链 `sources` / 搜索 `searchSources`）—— 现在恒为 `['qq']`。
  *
- * 为什么要这一层：老配置里写的是 `["netease"]`（QQ 源还不存在那会儿），
- * 部署新代码后如果照搬配置，**就算在页面上填了 QQ 账号也不会被用到** ——
- * 排查起来极难发现。既然用户主动配了账号，就保证它排在最前面。
+ * 保留这一层是为了**兼容旧配置文件**：老配置里可能写着 `["netease"]`（QQ 源还不存在
+ * 那会儿的写法）。要是照搬配置，用户在页面上填了 QQ 账号也不生效，排查起来极难发现。
+ * 所以只要配了 QQ 账号，就强制把 `qq` 放进列表并排在最前。
  */
 function effectiveSources(key) {
   const list = Array.isArray(CONFIG[key]) ? CONFIG[key].slice() : [];
@@ -935,35 +780,225 @@ async function qqFcg(payload, timeoutMs = 12000) {
   });
 }
 
+/**
+ * QQ 的 c.y.qq.com 老接口（**免签名**）
+ * ------------------------------------------------------------
+ * 2026-10-29 实测（`node tests/probe-qq-extra.js`，真机、不猜）：
+ *   ① `/soso/fcgi-bin/client_search_cp`     搜索 —— 免签名、免 cookie，
+ *      返回 songmid / media_mid / interval / albummid / pay.payplay，够我们拼歌单
+ *   ② `/splcloud/fcgi-bin/smartbox_new.fcg` 搜索建议 —— 免签名、免 cookie
+ *
+ * 为什么留着它们：`musics.fcg` 那条路要带 QMWSign，签名逻辑一改（历史上就翻过
+ * `code:2000`）整台点歌台立刻搜不到歌。这两条老接口不带签名，正好当**搜索侧的兜底**。
+ * ⚠️ 它们只能救搜索 —— 取链（vkey）必须走 musics.fcg，那条路真断了就是真播不了。
+ */
+function qqCBase() {
+  // 只给离线测试用（指向 mock），生产不设这个变量
+  return String(process.env.JB_QQ_C_API || 'https://c.y.qq.com').replace(/\/+$/, '');
+}
+
+/** c.y.qq.com 自己的小节流（别和 musics.fcg 的 250ms 串行链抢时间） */
+const QQC = { chain: Promise.resolve(), lastAt: 0, minGapMs: 150 };
+function qqCGate(fn) {
+  const run = async () => {
+    const gap = QQC.minGapMs - (Date.now() - QQC.lastAt);
+    if (gap > 0) await sleep(gap);
+    try {
+      return await fn();
+    } finally {
+      QQC.lastAt = Date.now();
+    }
+  };
+  const p = QQC.chain.then(run, run);
+  QQC.chain = p.then(
+    () => {},
+    () => {}
+  );
+  return p;
+}
+
+async function qqCGet(pathAndQuery, timeoutMs = 12000) {
+  const url = `${qqCBase()}${pathAndQuery}`;
+  return qqCGate(async () => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      const r = await fetch(url, {
+        headers: { 'User-Agent': CONFIG.userAgent, Referer: 'https://y.qq.com/' },
+        signal: ctl.signal,
+      });
+      if (!r.ok) throw new Error(`c.y.qq.com HTTP ${r.status}`);
+      const text = await r.text();
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error('c.y.qq.com 返回非 JSON（可能被风控拦截）');
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+}
+
+/** musics.fcg 的歌曲对象 → 我们的统一格式（搜索结果、歌手热歌共用） */
+function mapQqSong(x) {
+  return {
+    source: 'qq',
+    id: String(x.mid || ''),
+    urlId: String(x.mid || ''),
+    mediaMid: String(x.file?.media_mid || x.mid || ''),
+    // 封面：QQ 的封面 CDN 吃 album.mid（`T002R300x300M000<mid>.jpg`）。
+    picId: String(x.album?.mid || ''),
+    name: String(x.name || '').trim(),
+    artist: (x.singer || []).map((s) => s.name).join(' / '),
+    // 歌手 mid：前端点歌手名要拿它去查热歌（`music.web_singer_info_svr`）
+    singerMid: String((x.singer || [])[0]?.mid || ''),
+    album: String(x.album?.name || ''),
+    duration: Number(x.interval) || 0,
+  };
+}
+
+/**
+ * 免签名的搜索兜底（c.y.qq.com 老接口）
+ * ------------------------------------------------------------
+ * ⚠️ 字段名和 musics.fcg **完全不同**：`songmid`（不是 mid）、`songname`、`albummid`、
+ *    `pay.payplay`。别把两边的映射硬合成一个函数 —— 改一边必踩另一边。
+ */
+async function qqSearchUnsigned(keyword, count = CONFIG.searchCount) {
+  const qs =
+    `/soso/fcgi-bin/client_search_cp?format=json&ct=24&qqmusic_ver=1298` +
+    `&remoteplace=txt.yqq.song&t=0&aggr=1&cr=1&lossless=0&flag_qc=0&platform=yqq.json` +
+    `&p=1&n=${encodeURIComponent(count)}&w=${encodeURIComponent(keyword)}`;
+  const json = await qqCGet(qs);
+  if (json.code !== 0) throw new Error(`免签名搜索失败（code ${json.code}）`);
+  const list = json?.data?.song?.list || [];
+  return list
+    .map((x) => ({
+      source: 'qq',
+      id: String(x.songmid || ''),
+      urlId: String(x.songmid || ''),
+      mediaMid: String(x.media_mid || x.songmid || ''),
+      picId: String(x.albummid || ''),
+        name: String(x.songname || '').trim(),
+      artist: (x.singer || []).map((s) => s.name).join(' / '),
+      singerMid: String((x.singer || [])[0]?.mid || ''),
+      album: String(x.albumname || ''),
+      duration: Number(x.interval) || 0,
+    }))
+    .filter((x) => x.id && x.name);
+}
+
 /** 搜索：免费、不限次数，返回带 mediaMid（取链必需） */
 async function qqSearch(keyword, count = CONFIG.searchCount) {
-  const json = await qqFcg({
+  let signedErr = null;
+  const payload = {
     req_1: {
       module: 'music.search.SearchCgiService',
       method: 'DoSearchForQQMusicDesktop',
       param: { num_per_page: count, page_num: 1, query: keyword, search_type: 0 },
     },
     comm: { ct: '19', cv: '1859', v: '1859' },
-  });
-  if (json.code !== 0) {
-    QQG.lastErr = `搜索 code=${json.code}`;
-    throw new Error(`QQ 搜索失败（code ${json.code}）`);
+  };
+  try {
+    let json = await qqFcg(payload);
+    if (json.code !== 0) {
+      QQG.lastErr = `搜索 code=${json.code}`;
+      signedErr = new Error(`QQ 搜索失败（code ${json.code}）`);
+    } else {
+      let list = json?.req_1?.data?.body?.song?.list || [];
+      // ⚠️ 2026-11-11：code:0 + 空列表是 QQ 的「温柔限流」，不是这首歌不存在。
+      // 以前直接 return []，用户看到的就是「偶尔搜不到、过一会儿又好了」。
+      // 650ms 后重问一次；仍空再落到下面的免签名通道（不同域名）。
+      if (!list.length) {
+        await sleep(650);
+        json = await qqFcg(payload);
+        if (json.code === 0) list = json?.req_1?.data?.body?.song?.list || [];
+        else signedErr = new Error(`QQ 搜索重问失败（code ${json.code}）`);
+      }
+      if (list.length) return list.map(mapQqSong).filter((x) => x.id && x.name);
+      if (!signedErr) {
+        signedErr = new Error('QQ 搜索两次都返回空列表（疑似频率限流）');
+        log('warn', `搜索「${keyword}」签名通道两次空列表，改走免签名接口`);
+      }
+    }
+  } catch (e) {
+    signedErr = e;
   }
-  const list = json?.req_1?.data?.body?.song?.list || [];
-  return list
-    .map((x) => ({
-      source: 'qq',
-      id: String(x.mid || ''),
-      urlId: String(x.mid || ''),
-      mediaMid: String(x.file?.media_mid || x.mid || ''),
-      picId: '',
-      lyricId: '',
-      name: String(x.name || '').trim(),
-      artist: (x.singer || []).map((s) => s.name).join(' / '),
-      album: String(x.album?.name || ''),
-      duration: Number(x.interval) || 0,
-    }))
-    .filter((x) => x.id && x.name);
+
+  // 签名通道挂了（code≠0 / 空列表 / 非 JSON）→ 换免签名接口再试一次。
+  // ⚠️ 正在风控时不要换入口继续撞：同一个出口 IP，换个域名一样被打，只会把风控窗口续上。
+  if (QQG.blockedUntil > Date.now()) throw signedErr;
+  QQG.unsignedUsed += 1;
+  try {
+    const list = await qqSearchUnsigned(keyword, count);
+    QQG.unsignedOk += 1;
+    log('warn', `搜索「${keyword}」签名通道失败（${signedErr.message}），已改用免签名接口，取到 ${list.length} 条`);
+    return list;
+  } catch (e) {
+    log('warn', `搜索「${keyword}」两条通道都失败：签名=${signedErr.message} / 免签=${e.message}`);
+    throw signedErr;
+  }
+}
+
+/** 搜索建议缓存：同一串字几乎不会变，60 秒够用，也顺手挡住连打时的重复请求 */
+const suggestCache = new Map();
+const SUGGEST_TTL_MS = 60 * 1000;
+
+/**
+ * 搜索建议（smartbox）：点歌框边打字边给候选。
+ * 只取「歌曲」和「歌手」两类 —— 专辑/MV 对点歌台没用，还挤占下拉层。
+ * 免签名免 cookie；失败时抛错由路由吞成空列表（建议失败绝不能变成搜索报错）。
+ */
+async function qqSuggest(keyword) {
+  const kw = String(keyword || '').trim().slice(0, 40);
+  if (!kw) return [];
+  const hit = suggestCache.get(kw);
+  if (hit && Date.now() - hit.at < SUGGEST_TTL_MS) return hit.list;
+
+  const json = await qqCGet(
+    `/splcloud/fcgi-bin/smartbox_new.fcg?format=json&outCharset=utf-8&is_xml=0&key=${encodeURIComponent(kw)}`
+  );
+  if (json.code !== 0) throw new Error(`搜索建议失败（code ${json.code}）`);
+  const d = json.data || {};
+  const items = [];
+  for (const it of d.song?.itemlist || []) {
+    items.push({
+      type: 'song',
+      mid: String(it.mid || ''),
+      name: String(it.name || ''),
+      artist: String(it.singer || ''),
+    });
+  }
+  for (const it of d.singer?.itemlist || []) {
+    items.push({ type: 'singer', mid: String(it.mid || ''), name: String(it.name || '') });
+  }
+  const list = items.filter((x) => x.mid && x.name).slice(0, 10);
+  if (list.length) {
+    suggestCache.set(kw, { at: Date.now(), list });
+    if (suggestCache.size > 300) suggestCache.delete(suggestCache.keys().next().value);
+  }
+  return list;
+}
+
+/**
+ * 歌手热歌（`music.web_singer_info_svr` / `get_singer_detail_info`，sort:5 = 按热度）。
+ * ⚠️ 响应挂在 **`singer`** 这个 key 上（不是 `req_1`），曲目在 `singer.data.songlist`。
+ * 走 musics.fcg + 签名，所以同样依赖 `qqSign()`（没有免签替代，签名坏了这里也会失败）。
+ */
+async function qqSingerSongs(smid, num = 10) {
+  const mid = String(smid || '').trim();
+  if (!mid) throw new Error('缺少歌手 mid');
+  const json = await qqFcg({
+    comm: { ct: 24, cv: 0 },
+    singer: {
+      module: 'music.web_singer_info_svr',
+      method: 'get_singer_detail_info',
+      param: { sort: 5, singermid: mid, sin: 0, num: Math.max(1, Math.min(50, Number(num) || 10)) },
+    },
+  });
+  if (json.code !== 0) throw new Error(`歌手热歌失败（code ${json.code}）`);
+  const list = json?.singer?.data?.songlist || [];
+  return list.map(mapQqSong).filter((x) => x.id && x.name);
 }
 
 /**
@@ -1017,182 +1052,98 @@ async function qqResolve(song) {
   throw new Error(`QQ 无可用直链（${lastReason || '未知原因'}）`);
 }
 
-// ---------------------------------------------------------------- 排行榜
-//
-// QQ 的榜单接口和搜索在**同一个 musics.fcg** 上，只是 module 不同：
-//   musicToplist.ToplistInfoServer / GetAll    → 30 个榜单（巅峰榜/地区/语种…）
-//   musicToplist.ToplistInfoServer / GetDetail → 曲目
-// ⚠️ 曲目在 `req_1.data.songInfoList`；`req_1.data.data` 是**榜单元信息**（标题/更新日期/总数），别搞反。
-// 榜单给的字段（mid + file.media_mid）和搜索完全同构 → 取链、本地缓存、降级、投票全复用，
-// 不新增任何音源侧的风险面；点歌走的还是 /api/enqueue。
-//
-// 缓存两层：内存 + <dataDir>/toplist.json（断网/QQ 挂了也能看榜，已缓存的歌照样能点）。
-
-const TOP = {
-  lists: [],          // [{ topId, title, group }]
-  listsAt: 0,
-  details: new Map(), // topId -> { at, title, updateTime, totalNum, songs }
-  lastErr: '',
-};
-
-/** 一次抓满多少首存进缓存（QQ 侧 num 上限 100；总量 300，不翻页也够点歌） */
-const TOP_FETCH_NUM = 100;
-/** 榜单列表本身（哪个榜叫什么）很少变，缓存 6 小时 */
-const TOP_LISTS_TTL_MS = 6 * 3600 * 1000;
-
-function toplistTtlMs() {
-  return Math.max(1, Number(CONFIG.toplistTtlMin) || 30) * 60000;
-}
-function toplistPath() {
-  return path.join(CONFIG.dataDir, 'toplist.json');
-}
-
-function loadToplistCache() {
-  try {
-    if (!fs.existsSync(toplistPath())) return;
-    const j = JSON.parse(fs.readFileSync(toplistPath(), 'utf8'));
-    if (Array.isArray(j.lists)) {
-      TOP.lists = j.lists;
-      TOP.listsAt = Number(j.listsAt) || 0;
-    }
-    Object.entries(j.details || {}).forEach(([k, v]) => {
-      if (v && Array.isArray(v.songs)) TOP.details.set(Number(k), { ...v, at: Number(v.at) || 0 });
-    });
-    log('info', `排行榜缓存已载入（${TOP.lists.length} 个榜单 / ${TOP.details.size} 份详情）`);
-  } catch (e) {
-    log('warn', `排行榜缓存载入失败（忽略）：${e.message}`);
-  }
-}
-
-function saveToplistCache() {
-  try {
-    fs.mkdirSync(CONFIG.dataDir, { recursive: true });
-    const details = {};
-    TOP.details.forEach((v, k) => {
-      details[k] = v;
-    });
-    fs.writeFileSync(
-      toplistPath(),
-      JSON.stringify({ version: 1, lists: TOP.lists, listsAt: TOP.listsAt, details }),
-      'utf8'
-    );
-  } catch (e) {
-    log('warn', `排行榜缓存写入失败：${e.message}`);
-  }
-}
-
-/** 榜单曲目 → 和 qqSearch 同构的 song 对象（rank 只是给前端显示名次） */
-function mapTopSong(x, rank) {
-  const mid = String(x.mid || x.songmid || '');
-  return {
-    source: 'qq',
-    id: mid,
-    urlId: mid,
-    mediaMid: String((x.file && x.file.media_mid) || mid),
-    name: String(x.name || x.title || '').trim(),
-    artist: (x.singer || []).map((s) => s.name).filter(Boolean).join(' / '),
-    album: String((x.album && x.album.name) || ''),
-    duration: Number(x.interval) || 0,
-    rank: rank || 0,
-  };
-}
-
-/** 榜单列表（30 个）。缓存 6 小时；失败但有旧数据就返回旧数据 */
-async function qqToplists({ force = false } = {}) {
-  if (!force && TOP.lists.length && Date.now() - TOP.listsAt < TOP_LISTS_TTL_MS) {
-    return { lists: TOP.lists, at: TOP.listsAt, cached: true };
-  }
-  try {
-    const json = await qqFcg({
-      comm: { ct: 24, cv: 0 },
-      req_1: { module: 'musicToplist.ToplistInfoServer', method: 'GetAll', param: {} },
-    });
-    if (json.code !== 0) throw new Error(`榜单列表 code=${json.code}`);
-    const groups = (json.req_1 && json.req_1.data && json.req_1.data.group) || [];
-    const lists = [];
-    for (const g of groups) {
-      for (const t of g.toplist || []) {
-        const topId = Number(t.topId);
-        const title = String(t.title || '').trim();
-        if (!topId || !title) continue;
-        lists.push({ topId, title, group: String(g.groupName || '') });
-      }
-    }
-    if (!lists.length) throw new Error('榜单列表是空的');
-    TOP.lists = lists;
-    TOP.listsAt = Date.now();
-    TOP.lastErr = '';
-    saveToplistCache();
-    log('info', `🏆 已拉取榜单列表：${lists.length} 个`);
-    return { lists, at: TOP.listsAt, cached: false };
-  } catch (e) {
-    TOP.lastErr = e.message;
-    if (TOP.lists.length) {
-      log('warn', `榜单列表拉取失败，用缓存兜底：${e.message}`);
-      return { lists: TOP.lists, at: TOP.listsAt, cached: true, stale: true, error: e.message };
-    }
-    throw e;
-  }
-}
-
 /**
- * 某个榜的曲目。缓存整份 100 首，按请求的 n 切片 ——
- * 这样切榜单/翻前 30 首都不会再打一次 QQ。
+ * 同一首歌换个「可播版本」
+ * ------------------------------------------------------------
+ * QQ 曲库里**同一首歌常挂多个授权版本**，会员/付费状态是按版本算的：
+ * 原版可能 `result=104003`（要绿钻或付费音乐包），但同歌手的另一版（Live / AIR / 重制）
+ * 可能是免费直链。实测 2026-10-29：陈奕迅《K歌之王》原版 104003，
+ * 而他的《K歌之王 AIR》正常出 320k 直链。
+ *
+ * 严格的换版规则（**绝不换翻唱**）：
+ *   ① 歌名必须相同，或原歌名是候选名的前缀（`K歌之王` → `K歌之王 AIR`）→ 排除"别人的 K歌之王"
+ *   ② 歌手必须**包含**原歌手 → 排除同名的翻唱/群星版
+ *   ③ 时长与原曲差 ≤ 10 秒（有数据时才比）→ 排除同名不同曲
+ *   ④ 每次只试前 5 个，且换到就记进 `altCache` 10 分钟，避免每首歌都重新搜
+ *
+ * 返回 { url, br, quality, song }（song 是真正取到链的那个版本），找不到返回 null。
  */
-async function qqToplist(topId, num, { force = false } = {}) {
-  const id = Number(topId);
-  if (!Number.isFinite(id) || id <= 0) throw new Error('榜单 id 不对');
-  const n = Math.max(1, Math.min(TOP_FETCH_NUM, Math.round(Number(num)) || Number(CONFIG.toplistCount) || 50));
-  const hit = TOP.details.get(id);
-  if (!force && hit && Date.now() - hit.at < toplistTtlMs()) {
-    return { ...hit, songs: hit.songs.slice(0, n), cached: true };
-  }
-  try {
-    const json = await qqFcg({
-      comm: { ct: 24, cv: 0 },
-      req_1: {
-        module: 'musicToplist.ToplistInfoServer',
-        method: 'GetDetail',
-        param: { topId: id, offset: 0, num: TOP_FETCH_NUM, period: '' },
-      },
-    });
-    if (json.code !== 0) throw new Error(`榜单 code=${json.code}`);
-    const pkg = (json.req_1 && json.req_1.data) || {};
-    const meta = pkg.data || {};
-    const raw = Array.isArray(pkg.songInfoList) ? pkg.songInfoList : [];
-    const songs = raw.map((x, i) => mapTopSong(x, i + 1)).filter((s) => s.id && s.name);
-    if (!songs.length) throw new Error('这个榜单没有返回曲目');
-    const data = {
-      at: Date.now(),
-      title: String(meta.title || ''),
-      updateTime: String(meta.updateTime || ''),
-      totalNum: Number(meta.totalNum) || songs.length,
-      songs,
-    };
-    TOP.details.set(id, data);
-    TOP.lastErr = '';
-    saveToplistCache();
-    log('info', `🏆 榜单「${data.title || id}」已更新：${songs.length} 首（榜单日期 ${data.updateTime || '?'}）`);
-    return { ...data, songs: songs.slice(0, n), cached: false };
-  } catch (e) {
-    TOP.lastErr = e.message;
-    if (hit) {
-      log('warn', `榜单「${hit.title || id}」拉取失败，用缓存兜底：${e.message}`);
-      return { ...hit, songs: hit.songs.slice(0, n), cached: true, stale: true, error: e.message };
-    }
-    throw e;
-  }
+const altCache = new Map(); // 原曲 mid -> { mid, at }
+const ALT_TTL_MS = 10 * 60 * 1000;
+const ALT_MAX_TRY = 5;
+const ALT_DUR_TOLERANCE_SEC = 10;
+
+/** 归一化歌名/歌手用于比较（去空格、小写） */
+function normStr(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, '');
 }
 
-/** 排行榜概况（/api/diag 用；不含曲目正文） */
-function toplistStatus() {
-  return {
-    lists: TOP.lists.length,
-    listsAt: TOP.listsAt,
-    cachedTops: [...TOP.details.keys()],
-    ttlMin: Math.round(toplistTtlMs() / 60000),
-    lastErr: TOP.lastErr,
-  };
+async function findPlayableVersion(song) {
+  const key = String(song.urlId || song.id || '');
+  if (!key) return null;
+  const wantName = normStr(song.name);
+  const wantArtist = normStr((song.artist || '').split(' / ')[0]);
+  if (!wantName || !wantArtist) return null;
+
+  // 负缓存：上一轮刚确认"没有可播版本"就别再搜了。
+  // （起播失败会重试 maxTries 次，每轮重新搜 + 试 5 个版本 = 白烧十几倍配额）
+  const hint = altCache.get(key);
+  if (hint && !hint.mid && Date.now() - hint.at < ALT_TTL_MS) {
+    log('debug', `《${song.name}》10 分钟内已确认无可播版本，跳过换版`);
+    return null;
+  }
+
+  const hits = await qqSearch(`${song.name} ${(song.artist || '').split(' / ')[0]}`.trim(), 10);
+
+  const cands = hits.filter((c) => {
+    const cn = normStr(c.name);
+    const ca = normStr(c.artist);
+    const cmid = String(c.urlId || c.id || '');
+    if (!cmid || cmid === key) return false;
+    if (hint && cmid === hint.mid) return true; // 上次验证过的那版优先留着
+    // ① 同名 或 原名的前缀扩展（允许 "K歌之王 AIR"，不允许 "你的K歌之王"）
+    if (!(cn === wantName || cn.startsWith(wantName))) return false;
+    // ② 歌手必须包含原歌手 —— 这条是"绝不换翻唱"的硬闸门
+    if (!ca.includes(wantArtist)) return false;
+    // ③ 时长接近（两边都有数据时才卡）
+    const d1 = Number(c.duration) || 0;
+    const d2 = Number(song.duration) || 0;
+    if (d1 && d2 && Math.abs(d1 - d2) > ALT_DUR_TOLERANCE_SEC) return false;
+    return true;
+  });
+
+  // 优先试上次验证过的那个，其余按时长接近度排序
+  const base = Number(song.duration) || 0;
+  cands.sort((a, b) => {
+    const aHit = hint && String(a.urlId || a.id) === hint.mid ? 0 : 1;
+    const bHit = hint && String(b.urlId || b.id) === hint.mid ? 0 : 1;
+    if (aHit !== bHit) return aHit - bHit;
+    const da = base && a.duration ? Math.abs(Number(a.duration) - base) : 999;
+    const db = base && b.duration ? Math.abs(Number(b.duration) - base) : 999;
+    return da - db;
+  });
+
+  for (const c of cands.slice(0, ALT_MAX_TRY)) {
+    try {
+      const r = await qqResolve(c);
+      altCache.set(key, { mid: String(c.urlId || c.id), at: Date.now() });
+      if (altCache.size > 200) altCache.delete(altCache.keys().next().value);
+      if (normStr(c.name) !== wantName) {
+        log('info', `《${song.name}》原版本不可播（会员/付费限制），改用同歌手另一版本《${c.name}》`);
+      } else {
+        log('info', `《${song.name}》原版本不可播，改用同歌手的另一个授权版本（${c.album || c.id}）`);
+      }
+      return { url: r.url, br: r.br, quality: r.quality, song: c };
+    } catch (e) {
+      // 源级错误（签名/凭据）换版也没用，直接收手
+      if (e.permanent) break;
+      log('debug', `换版候选《${c.name}》也不行（${e.message}）`);
+    }
+  }
+  // 记下"这轮没有可播版本"，10 分钟内不再重复搜（见上面的负缓存）
+  altCache.set(key, { mid: '', at: Date.now() });
+  if (altCache.size > 200) altCache.delete(altCache.keys().next().value);
+  return null;
 }
 
 /** 给接口/排障看的 QQ 状态（不含凭据本身） */
@@ -1206,7 +1157,26 @@ function qqStatus() {
     lastOkAt: QQG.lastOkAt,
     lastErr: QQG.lastErr,
     reqCount: QQG.reqCount,
+    /**
+     * 免签名兜底（c.y.qq.com 老接口）的激活次数 / 成功次数。
+     * 长期都该是 0；一旦开始涨 = 签名通道出了问题（`qqSign()` 或 musics.fcg 改了）。
+     */
+    unsignedUsed: QQG.unsignedUsed,
+    unsignedOk: QQG.unsignedOk,
     blockedLeftSec: QQG.blockedUntil > Date.now() ? Math.ceil((QQG.blockedUntil - Date.now()) / 1000) : 0,
+    /**
+     * 现在还能不能靠 QQ 兜底。
+     * 诊断用：配了凭据 && 没被熔断 && 没撞风控 = 现在能搜能取链。
+     */
+    usable: qqUsable(),
+    /**
+     * `qm_keyst` 的"年龄"。它约 24 小时失效，失效后**免费歌照样能播、会员歌全不行**，
+     * 极易被误判成"会员过期"。所以把年龄暴露出来，前端超过 20 小时就提示重新扫码。
+     */
+    keyAgeHours: qqKeySavedAt ? Math.round(((Date.now() - qqKeySavedAt) / 3600000) * 10) / 10 : null,
+    keyStale: qqKeySavedAt ? Date.now() - qqKeySavedAt > 20 * 3600000 : false,
+    /** 支持扫码登录（部署正指纹：老版本没有这个字段） */
+    qrLogin: true,
   };
 }
 
@@ -1251,6 +1221,263 @@ async function qqSelfTest(keyword = '晴天 周杰伦') {
   out.ms = Date.now() - t0;
   return out;
 }
+
+// ---------------------------------------------------------------- QQ 扫码登录
+/**
+ * 为什么需要它：`qm_keyst` **约 24 小时就失效**，而它失效后的表现极具欺骗性 ——
+ *   · 免费歌照样能搜、能取链、能播（vkey 对免费歌不校验身份）
+ *   · 会员歌一律 `result=104003`（purl 为空）
+ * 也就是"昨天还好好的，今天会员歌全都下不了"。手工从浏览器抠 cookie 每次都要折腾，
+ * 所以做成扫码：手机 QQ 扫一下，直接换出新的 `qm_keyst`。
+ *
+ * 🔑 核心发现（2026-10-23 真机验证）：**`qm_keyst` 就是 `p_skey`**。
+ *    走标准 QQ 网页扫码即可，不必逆向 QQ 音乐自己的登录协议。
+ *
+ * ⚠️ 最大的坑：`u1` 有**白名单**，只放行 `https://graph.qq.com/oauth2.0/login_jump`。
+ *    传 `https://y.qq.com/portal/profile.html` → **直接 403**。
+ *    而且直连/走代理结果完全一样（都是 403），极易误判成"网络不通"。
+ */
+/** User-Agent：登录/探测时可能还没走完 main()，所以不能直接读 CONFIG */
+function qqUA() {
+  return (
+    (CONFIG && CONFIG.userAgent) ||
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+  );
+}
+
+const QQ_LOGIN_DEFAULT = 'https://ssl.ptlogin2.qq.com';
+/** 测试用 JB_QQ_LOGIN_BASE 把登录域名指到 mock 上 */
+function qqLoginBase() {
+  return String(process.env.JB_QQ_LOGIN_BASE || QQ_LOGIN_DEFAULT).replace(/\/+$/, '');
+}
+/** 测试辅助：把真实域名改写到 mock；生产环境原样返回 */
+function qqLoginRewrite(url) {
+  const b = process.env.JB_QQ_LOGIN_BASE;
+  if (!b) return url;
+  try {
+    const u = new URL(url);
+    const base = new URL(b);
+    if (/ptlogin2\.(qq|graph\.qq)\.com|graph\.qq\.com|xui\.ptlogin2\.qq\.com/.test(u.host)) {
+      u.protocol = base.protocol;
+      u.host = base.host;
+    }
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
+/** QQ 登录用的 hash33：ptqrtoken = hash33(qrsig) */
+function qqHash33(str) {
+  let e = 0;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) e += (e << 5) + s.charCodeAt(i);
+  return 2147483647 & e;
+}
+
+/** 取响应里的所有 Set-Cookie（Node 20+ 有 getSetCookie） */
+function pickSetCookies(res) {
+  try {
+    if (typeof res.headers.getSetCookie === 'function') return res.headers.getSetCookie() || [];
+  } catch {
+    /* 老 Node 走下面 */
+  }
+  const raw = res.headers.get('set-cookie');
+  return raw ? [raw] : [];
+}
+
+/** 从若干 Set-Cookie 文本里取某个 cookie 的值 */
+function cookieValue(list, name) {
+  for (const c of list || []) {
+    const m = new RegExp(`(?:^|[;,\\s])${name}=([^;,]*)`).exec(String(c));
+    if (m && m[1]) return m[1];
+  }
+  return '';
+}
+
+/**
+ * 账号探测：`music.UserInfo.userInfoServer` 到底认不认这把 key。
+ * ------------------------------------------------------------
+ * 三种送法都试，因为它们**语义不同**，出问题时能定位到具体哪一环：
+ *   cookie —— 只把 `Cookie: uin=o…; qm_keyst=…` 放头上（浏览器就是这么带的）
+ *   body   —— 只把 `comm.authst=<key>` 放 body 里（我们取链用的写法）
+ *   both   —— 两样都给
+ * `code` 1000 = 未登录；0 = 认了（再去看 vipInfo 判断权益）。
+ */
+async function qqProbeAccount() {
+  const c = qqCfg();
+  const cookie = `uin=o${c.uin}; qm_keyst=${c.key}`;
+  const base = String(process.env.JB_QQ_API || 'https://u.y.qq.com').replace(/\/+$/, '');
+  const mk = (mode) => {
+    const comm = { ct: 24, cv: 0, uin: String(c.uin) };
+    if (mode !== 'cookie') comm.authst = String(c.key);
+    const data = JSON.stringify({
+      comm,
+      req: { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} },
+    });
+    const headers = { 'User-Agent': qqUA(), Referer: 'https://y.qq.com/' };
+    if (mode !== 'body') headers.Cookie = cookie;
+    return { url: `${base}/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(data)}`, headers };
+  };
+  const once = async (mode) => {
+    try {
+      const { url, headers } = mk(mode);
+      const r = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
+      const j = JSON.parse(await r.text());
+      const info = j?.req?.data || {};
+      return {
+        code: j?.req?.code,
+        loggedIn: j?.req?.code === 0,
+        nick: String(info.nick || info.nickname || ''),
+        vip: info.vipInfo || null,
+      };
+    } catch (e) {
+      return { error: e.message };
+    }
+  };
+  return { cookie: await once('cookie'), body: await once('body'), both: await once('both') };
+}
+
+/**
+ * 扫码登录会话：id → { qrsig, token, at }
+ * 5 分钟过期（和二维码本身的寿命一致），用完即弃。
+ */
+const qrSessions = new Map();
+const QR_TTL_MS = 5 * 60 * 1000;
+
+/** 起一个扫码会话，返回 { id, image(dataURL), expiresInSec } */
+async function qqLoginStart() {
+  const u1 = 'https://graph.qq.com/oauth2.0/login_jump';
+  const url =
+    `${qqLoginBase()}/ptqrshow?u1=${encodeURIComponent(u1)}` +
+    `&appid=716027609&e=2&l=M&s=3&d=72&v=4&t=${Math.random()}&daid=383&pt_3rd_aid=100497308`;
+  const r = await fetch(url, {
+    headers: { 'User-Agent': qqUA(), Referer: 'https://xui.ptlogin2.qq.com/' },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) throw new Error(`ptqrshow HTTP ${r.status}（u1 白名单只放行 login_jump）`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  const qrsig = cookieValue(pickSetCookies(r), 'qrsig');
+  if (!qrsig) throw new Error('ptqrshow 没回 qrsig（多半是 u1 参数被拒）');
+  // 只接受真的 PNG：被风控时可能回 200 + HTML 错误页
+  if (buf.length < 200 || buf[0] !== 0x89 || buf.slice(1, 4).toString('latin1') !== 'PNG') {
+    throw new Error(`二维码不是有效 PNG（${buf.length} 字节）`);
+  }
+  const id = crypto.randomBytes(16).toString('hex');
+  qrSessions.set(id, { qrsig, token: qqHash33(qrsig), at: Date.now() });
+  // 顺手清掉过期会话
+  for (const [k, v] of qrSessions) if (Date.now() - v.at > QR_TTL_MS) qrSessions.delete(k);
+  return { id, image: `data:image/png;base64,${buf.toString('base64')}`, expiresInSec: QR_TTL_MS / 1000 };
+}
+
+/**
+ * 轮询扫码状态。返回 `{state, ...}`：
+ *   waiting（未扫）/ scanned（已扫待确认）/ expired（二维码过期）/
+ *   ok（拿到 p_skey，已落盘）/ error（拿到了但换不出 key）
+ */
+async function qqLoginPoll(id) {
+  const s = qrSessions.get(String(id || ''));
+  if (!s) return { state: 'error', error: '会话不存在或已用完（请重新生成二维码）' };
+  if (Date.now() - s.at > QR_TTL_MS) {
+    qrSessions.delete(id);
+    return { state: 'expired' };
+  }
+
+  const u1 = 'https://graph.qq.com/oauth2.0/login_jump';
+  const url =
+    `${qqLoginBase()}/ptqrlogin?u1=${encodeURIComponent(u1)}&ptqrtoken=${s.token}` +
+    `&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=0-0-${Date.now()}` +
+    `&js_ver=20102616&js_type=1&login_sig=&pt_uistyle=40` +
+    `&aid=716027609&daid=383&pt_3rd_aid=100497308&has_onekey=1`;
+  const r = await fetch(url, {
+    headers: {
+      'User-Agent': qqUA(),
+      Referer: 'https://xui.ptlogin2.qq.com/',
+      Cookie: `qrsig=${s.qrsig}`,
+    },
+    signal: AbortSignal.timeout(15000),
+  });
+  const text = await r.text();
+  // ptuiCB('65','0','','0','二维码已失效。','')
+  const m = /ptuiCB\('(\d+)','(\d+)','([^']*)','(\d+)','([^']*)'/.exec(text);
+  if (!m) return { state: 'error', error: `无法解析 ptqrlogin 响应：${text.slice(0, 80)}` };
+  const code = m[1];
+  const jump = m[3];
+  const msg = m[5];
+
+  if (code === '66') return { state: 'waiting', msg: msg || '等待扫码' };
+  if (code === '67') return { state: 'scanned', msg: msg || '已扫码，请在手机上确认' };
+  if (code === '65') {
+    qrSessions.delete(id);
+    return { state: 'expired', msg: msg || '二维码已过期' };
+  }
+  if (code !== '0') return { state: 'error', error: `登录返回 code=${code} ${msg}` };
+
+  // 成功：跟着跳转链把 p_skey / p_uin 捞出来
+  let got;
+  try {
+    got = await qqLoginExchange(jump);
+  } catch (e) {
+    return { state: 'error', error: `换取凭据失败：${e.message}` };
+  }
+  if (!got.pSkey || !got.uin) {
+    // ⚠️ 拿不到就**不要**冲掉现有凭据（可能只是这次跳转被拦）
+    return { state: 'error', error: '扫码成功但没换到 p_skey，旧凭据保持不动' };
+  }
+
+  const patch = { key: got.pSkey, uin: got.uin };
+  await saveRuntimeConfig({ qq: patch });
+  CONFIG.qq = { ...CONFIG.qq, ...patch };
+  deadSources.delete('qq');
+  QQG.lastErr = '';
+  qrSessions.delete(id);
+  log('info', `QQ 扫码登录成功：uin=${qqMaskUin(got.uin)}，已写入运行期配置`);
+
+  // ⚠️ 自测用的是**免费歌**（vkey 不校验身份），所以它通过 ≠ key 可用。
+  //    必须额外确认"QQ 认不认这把 key"，否则会给用户假信心。
+  const [test, account] = await Promise.all([
+    qqSelfTest().catch((e) => ({ ok: false, detail: e.message })),
+    qqProbeAccount().catch(() => null),
+  ]);
+  const accountLoggedIn = !!(account && ['cookie', 'body', 'both'].some((k) => account[k] && account[k].loggedIn));
+  if (!accountLoggedIn) {
+    log(
+      'warn',
+      `扫码拿到了 p_skey，但 QQ 音乐接口仍判定未登录（uin=${qqMaskUin(got.uin)}）—— 这把 key 很可能不能直接当 qm_keyst 用`
+    );
+  }
+  return { state: 'ok', uin: qqMaskUin(got.uin), test, accountLoggedIn, account };
+}
+
+/**
+ * 手动跟跳转链（最多 8 跳），边走边收 Set-Cookie，捞到 p_skey + p_uin 就停。
+ * ⚠️ 必须 `redirect:'manual'` —— 自动跟随会丢掉中间那一步的 Set-Cookie。
+ */
+async function qqLoginExchange(jumpUrl) {
+  let url = qqLoginRewrite(String(jumpUrl || ''));
+  if (!url) throw new Error('登录成功但没给跳转地址');
+  let pSkey = '';
+  let pUin = '';
+  for (let hop = 0; hop < 8 && url; hop++) {
+    const r = await fetch(url, {
+      headers: { 'User-Agent': qqUA(), Referer: 'https://xui.ptlogin2.qq.com/' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(12000),
+    });
+    const list = pickSetCookies(r);
+    if (!pSkey) pSkey = cookieValue(list, 'p_skey');
+    if (!pUin) pUin = cookieValue(list, 'p_uin') || cookieValue(list, 'uin');
+    if (pSkey && pUin) break;
+    const loc = r.headers.get('location');
+    if (!loc) break;
+    url = qqLoginRewrite(new URL(loc, url).toString());
+  }
+  // p_uin 形如 o0732064274 → 去 o 前缀和前导 0
+  const uin = String(pUin || '').replace(/^o/i, '').replace(/^0+/, '');
+  return { pSkey, uin };
+}
+
+
 
 // ---------------------------------------------------------------- 下载与缓存
 
@@ -1303,8 +1530,12 @@ const MP3_SR = {
   0: [11025, 12000, 8000],  // MPEG2.5
 };
 
-/** mp3：跳过 ID3v2 → 找到第一个合法帧头 → 按帧长推算总时长 */
-function mp3DurationSec(b, totalBytes) {
+/**
+ * mp3：跳过 ID3v2 → 找到第一个合法帧头 → 按帧长推算总时长
+ * @param base 这段缓冲在文件里的起始偏移（标签大到跳读时 > 0），用于算"还剩多少音频字节"
+ */
+function mp3DurationSec(b, totalBytes, base) {
+  base = base || 0;
   let off = 0;
   if (b.length > 10 && b.slice(0, 3).toString('latin1') === 'ID3') {
     const tagSize = ((b[6] & 0x7f) << 21) | ((b[7] & 0x7f) << 14) | ((b[8] & 0x7f) << 7) | (b[9] & 0x7f);
@@ -1330,7 +1561,7 @@ function mp3DurationSec(b, totalBytes) {
     if (i + frameLen + 1 < b.length) {
       if (b[i + frameLen] !== 0xff || (b[i + frameLen + 1] & 0xe0) !== 0xe0) continue;
     }
-    const audioBytes = (totalBytes || b.length) - i;
+    const audioBytes = (totalBytes || b.length) - base - i;
     const sec = (audioBytes / frameLen) * (samplesPerFrame / sr);
     return Math.round(sec * 10) / 10;
   }
@@ -1338,11 +1569,26 @@ function mp3DurationSec(b, totalBytes) {
 }
 
 /** flac：STREAMINFO 里有总采样数 */
+/**
+ * flac：读 STREAMINFO 里的总采样数 ÷ 采样率
+ * ------------------------------------------------------------
+ * ⚠️ 2026-10-29 修：total_samples 是 **36 位**，起始位置在 `b[21]` 的低 4 位，
+ * 高 32 位在 `b[22..25]`。老代码写成 `(b[20] & 0x0f) * 2^32 + readUInt32BE(21)`，
+ * 整体错位 1 字节 —— `b[20]` 的低 4 位装的是「声道数 + 位深高位」，不是采样数高位。
+ * 结果算出来的时长正好放大 1000 倍左右（334s → 334784s）。
+ * 曲库一直没有 flac 文件，所以这个 bug 一直没暴露；一旦有 flac 入册，
+ * 时长离谱会让 decideEnd() 永远判不到尾部，歌就一直不切。
+ *
+ * 字段布局（从第 8 字节的 STREAMINFO 数据开始）：
+ *   8-9 最小块长 · 10-11 最大块长 · 12-14 最小帧长 · 15-17 最大帧长
+ *   18-20(高4位) 采样率(20b) · 20(低3位) 声道数-1 · 20(bit0)+21(高4位) 位深-1(5b)
+ *   21(低4位)+22-25 总采样数(36b) · 26-41 MD5
+ */
 function flacDurationSec(b) {
   if (b.length < 26 || b.slice(0, 4).toString('latin1') !== 'fLaC') return 0;
   if ((b[4] & 0x7f) !== 0) return 0; // 第一个元数据块必须是 STREAMINFO
   const sr = (b[18] << 12) | (b[19] << 4) | (b[20] >> 4);
-  const total = (b[20] & 0x0f) * 4294967296 + b.readUInt32BE(21);
+  const total = (b[21] & 0x0f) * 4294967296 + b.readUInt32BE(22);
   if (!sr || !total) return 0;
   return Math.round((total / sr) * 10) / 10;
 }
@@ -1366,10 +1612,10 @@ function wavDurationSec(b) {
 }
 
 /** 从缓冲区探测时长；返回 0 表示探不出来 */
-function probeDurationSec(buf, totalBytes, ext) {
+function probeDurationSec(buf, totalBytes, ext, base) {
   const fmt = sniffAudio(buf) || (ext || '').replace('.', '');
   try {
-    if (fmt === 'mp3') return mp3DurationSec(buf, totalBytes);
+    if (fmt === 'mp3') return mp3DurationSec(buf, totalBytes, base);
     if (fmt === 'flac') return flacDurationSec(buf);
     if (fmt === 'wav') return wavDurationSec(buf);
   } catch {
@@ -1378,14 +1624,41 @@ function probeDurationSec(buf, totalBytes, ext) {
   return 0;
 }
 
-/** 读文件头探测真实时长（秒），失败返回 0 */
+/**
+ * 读文件头探测真实时长（秒），失败返回 0
+ * ------------------------------------------------------------
+ * ⚠️ 2026-11-05 修：原来是"死读 256KB 再找首帧"。曲库批量转码时用 `-c:v copy`
+ * 原样搬了 FLAC 的大封面，ID3v2 标签最大 2.7MB（实测 22 首 > 1MB、6 首 > 2MB），
+ * 首帧整个落在读取窗口之外 → 129 首时长恒为 0，界面上显示 `--:--`，
+ * 连带兜底切歌只能按估算值算。光把窗口放大到 1MB 也只能救回 107 首。
+ * 现在改成两级读取：先读 16KB 拿到标签长度，标签比窗口大就**直接 seek 到标签末尾**
+ * 再读 64KB。不管标签多大都能探到，且单曲最坏只读 80KB。
+ */
 async function measureDurationSec(file, totalBytes) {
   try {
     const fd = await fsp.open(file, 'r');
     try {
-      const head = Buffer.alloc(Math.min(262144, Math.max(1024, totalBytes || 262144)));
-      const { bytesRead } = await fd.read(head, 0, head.length, 0);
-      return probeDurationSec(head.slice(0, bytesRead), totalBytes, path.extname(file));
+      const size = totalBytes || (await fd.stat()).size || 0;
+      // 第一级：16KB。足以判断 ID3 头，也足以在无标签/小标签时找到首帧
+      const win = Math.min(16384, Math.max(1024, size));
+      const buf1 = Buffer.alloc(win);
+      const r1 = await fd.read(buf1, 0, buf1.length, 0);
+      let head = buf1.slice(0, r1.bytesRead);
+      let base = 0; // head 在文件里的绝对起始偏移
+      if (head.length > 10 && head.slice(0, 3).toString('latin1') === 'ID3') {
+        const tagSize = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) | ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+        const off = 10 + tagSize + (head[5] & 0x10 ? 10 : 0);
+        // 第二级：标签装不下窗口 → 跳到标签末尾重读
+        if (off > head.length && off < size) {
+          const buf2 = Buffer.alloc(65536);
+          const r2 = await fd.read(buf2, 0, buf2.length, off);
+          if (r2.bytesRead > 0) {
+            head = buf2.slice(0, r2.bytesRead);
+            base = off;
+          }
+        }
+      }
+      return probeDurationSec(head, size, path.extname(file), base);
     } finally {
       await fd.close();
     }
@@ -1453,11 +1726,34 @@ function upsertLocal(song, file, extra = {}) {
     lastPlayedAt: prev.lastPlayedAt || 0,
     plays: prev.plays || 0,
     origin: extra.origin || prev.origin || 'download',
+    /**
+     * QQ 的 album.mid：下载时就存下来，之后离线/缓存播放也能显示专辑封面。
+     * 没有它就只能靠文件内嵌封面或回查搜索（见 serveLocalCover）。
+     */
+    picId: song.picId || prev.picId || '',
   };
   LIB.set(key, rec);
   fileIndex.set(key, file);
   saveLibraryIndex();
   return rec;
+}
+
+/**
+ * 时长可不可信？用「文件大小 ÷ 时长 = 平均字节率」反推
+ * ------------------------------------------------------------
+ * 合理区间取 16kbps（2000 B/s）~ 5.6Mbps（700000 B/s），
+ * 上能盖住 24bit/96kHz 的 flac，下能盖住 64k 的低码率 mp3。
+ * 超出范围只有两种可能：时长算错了，或者文件被换成了别的（同名替换）。
+ * 两种都该重测 —— 见 scanLocalLibrary() 里对索引命中项的处理。
+ */
+const MIN_BYTES_PER_SEC = 2000;
+const MAX_BYTES_PER_SEC = 700000;
+function plausibleDuration(seconds, bytes) {
+  const s = Number(seconds) || 0;
+  const b = Number(bytes) || 0;
+  if (!s || !b) return false;
+  const bps = b / s;
+  return bps >= MIN_BYTES_PER_SEC && bps <= MAX_BYTES_PER_SEC;
 }
 
 async function scanLocalLibrary() {
@@ -1490,6 +1786,11 @@ async function scanLocalLibrary() {
       let rec = byBase.get(e.name);
       if (rec) {
         rec = { ...rec, file: full, size: st.size, ext: ext.slice(1) };
+        // 索引里的时长如果和文件大小明显对不上，就当它没量过，让 ② 重测。
+        // 为什么要这条：时长一旦写进索引就再也不会被纠正（② 只管 duration=0 的），
+        // 2026-10-29 就因为 flacDurationSec 的偏移 bug 把 5:41 算成 334784 秒，
+        // 错误值直接躺在索引里，非得手工改文件才能修 —— 自愈比手工干预可靠。
+        if (rec.duration && !plausibleDuration(rec.duration, st.size)) rec.duration = 0;
         fromIndex++;
       } else {
         // 索引里没有 → 人工放进来的文件，按 "歌手 - 歌名.ext" 兜底
@@ -1585,8 +1886,8 @@ function localSongOf(rec) {
     localKey: rec.key,
     id: `local:${rec.key}`,
     urlId: rec.key,
-    picId: '',
-    lyricId: '',
+    // 回填过的条目带上 album.mid —— 前端就能直接命中 /api/cover?id=（走磁盘缓存）
+    picId: rec.picId || '',
     name: rec.name || path.basename(rec.file, path.extname(rec.file)),
     artist: rec.artist || '',
     album: rec.album || '',
@@ -1598,7 +1899,604 @@ function localSongOf(rec) {
 }
 
 /**
- * 搜索结果"本地优先"装饰：
+ * 从音频文件里抠出内嵌封面
+ * ============================================================
+ * 为什么需要：本地缓存的歌只有 `file + artist + name`，没有 QQ 的 album.mid，
+ * 所以 `/api/cover?id=` 无从取图 —— 现在播放卡片、曲库列表就都只剩一个占位图标
+ * （用户 10-30 反馈"这边专辑的图片没出来"）。
+ * 而 QQ 下的 FLAC/MP3 基本都把封面写在标签里，直接读文件即可，**离线也能显示**。
+ *
+ * 支持：FLAC 的 PICTURE 元数据块（type 6）、MP3 的 ID3v2 APIC / ID3v2.2 PIC。
+ * 一律返回 null 表示没有（调用方回落占位图标），绝不抛出。
+ */
+function parseApicFrame(b, isV22) {
+  if (!b || b.length < 8) return null;
+  let p;
+  let mime;
+  if (isV22) {
+    // ID3v2.2 PIC：格式是 3 个字符（JPG/PNG）
+    const fmt = b.slice(1, 4).toString('latin1').toLowerCase();
+    mime = fmt ? `image/${fmt === 'jpg' ? 'jpeg' : fmt}` : 'image/jpeg';
+    p = 4;
+  } else {
+    const z = b.indexOf(0, 1);
+    if (z < 1) return null;
+    mime = b.slice(1, z).toString('latin1') || 'image/jpeg';
+    if (!mime.includes('/')) mime = 'image/jpeg';
+    p = z + 1;
+  }
+  p += 1; // picture type
+  // 描述串：UTF-16（编码 1/2）按双字节找结尾，其余按单字节
+  if (b[0] === 1 || b[0] === 2) {
+    while (p + 1 < b.length && !(b[p] === 0 && b[p + 1] === 0)) p += 2;
+    p += 2;
+  } else {
+    while (p < b.length && b[p] !== 0) p += 1;
+    p += 1;
+  }
+  if (p >= b.length) return null;
+  return { data: b.slice(p), mime };
+}
+
+async function readEmbeddedCover(file, ext) {
+  const MAX = 12 * 1024 * 1024;
+  let fh;
+  try {
+    fh = await fsp.open(file, 'r');
+    const head = Buffer.alloc(10);
+    await fh.read(head, 0, 10, 0);
+
+    // ---- FLAC：'fLaC' 后面是一串元数据块，type 6 = PICTURE ----
+    if (head.slice(0, 4).toString('latin1') === 'fLaC') {
+      let pos = 4;
+      for (let i = 0; i < 64; i++) {
+        const h = Buffer.alloc(4);
+        const r = await fh.read(h, 0, 4, pos);
+        if (!r || r.bytesRead < 4) break;
+        const last = (h[0] & 0x80) !== 0;
+        const type = h[0] & 0x7f;
+        const len = (h[1] << 16) | (h[2] << 8) | h[3];
+        pos += 4;
+        if (type === 6) {
+          if (len > MAX || len < 32) return null;
+          const b = Buffer.alloc(len);
+          const rr = await fh.read(b, 0, len, pos);
+          if (!rr || rr.bytesRead < len) return null;
+          const mimeLen = b.readUInt32BE(4);
+          const mime = b.slice(8, 8 + mimeLen).toString('latin1') || 'image/jpeg';
+          let p = 8 + mimeLen;
+          const descLen = b.readUInt32BE(p);
+          p += 4 + descLen + 16; // 宽/高/深/色数 各 4 字节
+          if (p + 4 > b.length) return null;
+          const dataLen = b.readUInt32BE(p);
+          p += 4;
+          if (!dataLen || p + dataLen > b.length) return null;
+          return { data: b.slice(p, p + dataLen), mime };
+        }
+        pos += len;
+        if (last) break;
+      }
+      return null;
+    }
+
+    // ---- MP3：ID3v2 头 + 帧扫描找 APIC ----
+    if (head.slice(0, 3).toString('latin1') !== 'ID3') return null;
+    const ver = head[3];
+    const flags = head[5];
+    const tagSize = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) | ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+    if (!tagSize || tagSize > MAX) return null;
+    const tag = Buffer.alloc(tagSize);
+    const tr = await fh.read(tag, 0, tagSize, 10);
+    if (!tr || tr.bytesRead < 32) return null;
+
+    let off = 0;
+    if (flags & 0x40) {
+      // 扩展头：v2.4 是 syncsafe，v2.3 是普通 32 位
+      off = ver === 4
+        ? 4 + (((tag[0] & 0x7f) << 21) | ((tag[1] & 0x7f) << 14) | ((tag[2] & 0x7f) << 7) | (tag[3] & 0x7f))
+        : 4 + tag.readUInt32BE(0);
+    }
+    const idLen = ver === 2 ? 3 : 4;
+    const hdrLen = ver === 2 ? 6 : 10;
+    while (off + hdrLen <= tag.length) {
+      const id = tag.slice(off, off + idLen).toString('latin1');
+      if (!/^[A-Z0-9]+$/.test(id)) break;
+      let flen;
+      if (ver === 2) flen = (tag[off + 3] << 16) | (tag[off + 4] << 8) | tag[off + 5];
+      else if (ver === 4) {
+        flen = ((tag[off + 4] & 0x7f) << 21) | ((tag[off + 5] & 0x7f) << 14)
+          | ((tag[off + 6] & 0x7f) << 7) | (tag[off + 7] & 0x7f);
+      } else flen = tag.readUInt32BE(off + 4);
+      if (flen <= 0 || off + hdrLen + flen > tag.length) break;
+      if (id === 'APIC' || id === 'PIC') {
+        const got = parseApicFrame(tag.slice(off + hdrLen, off + hdrLen + flen), id === 'PIC');
+        if (got && got.data.length > 64) return got;
+      }
+      off += hdrLen + flen;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+  }
+}
+
+/**
+ * 专辑封面：磁盘缓存 → 回源 CDN → 落盘
+ * ============================================================
+ * 为什么必须落盘（而不是每次都代理回源）：
+ *   ① 曲库列表一次要显示上百张图，首屏会被 CDN 拖慢
+ *   ② 断网 / 代理抽风 / CDN 限流时，整个列表退化成占位图标
+ *   ③ 同一张专辑图会被几十首歌重复请求
+ * 缓存按 album.mid 命名（同专辑共用一份），一张 300×300 约 20~40KB。
+ */
+const coverDir = () => path.join(CONFIG.dataDir, 'covers');
+const coverFileOf = (id) => path.join(coverDir(), `qq-${String(id).replace(/[^a-zA-Z0-9_-]/g, '')}.jpg`);
+
+async function readCoverCache(id) {
+  if (!id) return null;
+  try {
+    const buf = await fsp.readFile(coverFileOf(id));
+    return buf.length ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 回源失败的负缓存（10 分钟），免得反复打 CDN 把首屏拖死 */
+const coverMissAt = new Map();
+
+/** 取一张专辑图（缓存命中直接返回，否则回源并落盘）。拿不到返回 null。 */
+async function fetchQqCover(id, { timeoutMs = 12000 } = {}) {
+  const hit = await readCoverCache(id);
+  if (hit) return hit;
+  const miss = coverMissAt.get(id);
+  if (miss && Date.now() - miss < 10 * 60 * 1000) return null;
+  try {
+    const url = `${CONFIG.coverCdn}/music/photo_new/T002R300x300M000${encodeURIComponent(id)}.jpg`;
+    const r = await fetch(url, {
+      headers: { 'User-Agent': CONFIG.userAgent },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length) throw new Error('empty');
+    await fsp.mkdir(coverDir(), { recursive: true }).catch(() => {});
+    await fsp.writeFile(coverFileOf(id), buf).catch(() => {});
+    coverMissAt.delete(id);
+    return buf;
+  } catch {
+    coverMissAt.set(id, Date.now());
+    return null;
+  }
+}
+
+async function proxyQqCover(res, id) {
+  const buf = await fetchQqCover(id);
+  if (!buf) return send(res, 404, { error: 'no cover' });
+  return send(res, 200, buf, {
+    'Content-Type': 'image/jpeg',
+    'Cache-Control': 'public,max-age=2592000',
+  });
+}
+
+/* ============================================================
+ * 歌手榜 + 歌手头像
+ * ============================================================
+ * 榜单：曲库里每首歌本来就带 `plays`（本地命中一次 +1），按歌手求和即可，
+ *       不额外存表、不额外记日志 —— 也就天然是「累计播放次数」这个维度。
+ * 头像：QQ 音乐歌手头像有稳定的 CDN 规则
+ *       `T001R300x300M000<singerMid>.jpg`（T001 = 歌手，T002 = 专辑）。
+ *       但曲库条目只存了 album.mid，没有 singerMid，所以要用名字反查：
+ *       smartbox_new.fcg 的 `data.singer.itemlist[].mid`（免 cookie）。
+ *       查到的 mid 落 `singer-avatar.json`（空结果也记，6 小时后才重试），
+ *       图片落 `covers/singer-<mid>.jpg` —— 之后全程走本地，断网也能显示。
+ */
+const singerMidFile = () => path.join(CONFIG.dataDir, 'singer-avatar.json');
+let singerMidMap = null;
+
+function ensureSingerMidMap() {
+  if (singerMidMap) return singerMidMap;
+  singerMidMap = {};
+  try {
+    const j = JSON.parse(fs.readFileSync(singerMidFile(), 'utf8'));
+    if (j && typeof j === 'object') singerMidMap = j;
+  } catch {
+    /* 首次运行没有这个文件，正常 */
+  }
+  return singerMidMap;
+}
+
+function saveSingerMidMap() {
+  try {
+    fsp.mkdir(CONFIG.dataDir, { recursive: true })
+      .then(() => fsp.writeFile(singerMidFile(), JSON.stringify(singerMidMap || {}, null, 1)))
+      .catch(() => {});
+  } catch {
+    /* 落盘失败不影响显示 */
+  }
+}
+
+/** 只读缓存里已有的 mid（用于 /api/state，绝不在状态接口里发网络请求） */
+function singerMidCached(name) {
+  const rec = ensureSingerMidMap()[name];
+  return (rec && rec.mid) || '';
+}
+
+/** 名字里的多歌手写法（`金志文_吉克隽逸`）取第一个当头像主角 */
+function primarySinger(name) {
+  return String(name || '').split(/[_&/、,，;；+]/)[0].trim() || String(name || '').trim();
+}
+
+/** 反查用的候选名：原名 → 去掉括号别名（`庄东茹（豆芽鱼）` → `庄东茹`） */
+function singerNameVariants(name) {
+  const base = primarySinger(name);
+  const noBracket = base.replace(/[（(][^）)]*[）)]/g, '').trim();
+  return [base, noBracket].filter((v, i, a) => v && a.indexOf(v) === i);
+}
+
+/** 用名字反查 singerMid（带持久缓存，查不到也记下来，免得每次刷新都去打接口） */
+async function resolveSingerMid(name) {
+  const m = ensureSingerMidMap();
+  const rec = m[name];
+  // 查到过就直接用；查过但为空，30 分钟后才重试（smartbox 偶尔抽风，不给它钉死）
+  if (rec && (rec.mid || Date.now() - (rec.at || 0) < 30 * 60 * 1000)) return rec.mid || '';
+
+  let mid = '';
+  for (const key of singerNameVariants(name)) {
+    try {
+      const api = `https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=${encodeURIComponent(key)}&format=json`;
+      const r = await fetch(api, {
+        headers: { 'User-Agent': CONFIG.userAgent, Referer: 'https://y.qq.com/' },
+        signal: AbortSignal.timeout(9000),
+      });
+      const j = await r.json();
+      const list = (j && j.data && j.data.singer && j.data.singer.itemlist) || [];
+      const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+      const hit = list.find((x) => norm(x.name) === norm(key))
+        || list.find((x) => norm(x.name).includes(norm(key)) || norm(key).includes(norm(x.name)))
+        || null;
+      mid = hit && hit.mid ? String(hit.mid) : '';
+    } catch {
+      mid = '';
+    }
+    if (mid) break;
+  }
+  m[name] = { mid, at: Date.now() };
+  saveSingerMidMap();
+  return mid;
+}
+
+const singerAvatarFileOf = (mid) => path.join(coverDir(), `singer-${String(mid).replace(/[^a-zA-Z0-9_-]/g, '')}.jpg`);
+const singerAvatarMiss = new Map();
+
+/** 取一张歌手头像：磁盘缓存 → 回源 gtimg → 落盘。拿不到返回 null。 */
+async function fetchSingerAvatar(mid, { timeoutMs = 12000 } = {}) {
+  if (!mid) return null;
+  try {
+    const buf = await fsp.readFile(singerAvatarFileOf(mid));
+    if (buf.length) return buf;
+  } catch {
+    /* 没缓存 */
+  }
+  const miss = singerAvatarMiss.get(mid);
+  if (miss && Date.now() - miss < 10 * 60 * 1000) return null;
+  try {
+    const url = `${CONFIG.coverCdn}/music/photo_new/T001R300x300M000${encodeURIComponent(mid)}.jpg`;
+    const r = await fetch(url, {
+      headers: { 'User-Agent': CONFIG.userAgent, Referer: 'https://y.qq.com/' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length) throw new Error('empty');
+    await fsp.mkdir(coverDir(), { recursive: true }).catch(() => {});
+    await fsp.writeFile(singerAvatarFileOf(mid), buf).catch(() => {});
+    singerAvatarMiss.delete(mid);
+    return buf;
+  } catch {
+    singerAvatarMiss.set(mid, Date.now());
+    return null;
+  }
+}
+
+/**
+ * 歌手榜：按曲库播放次数聚合。只算播过的（plays > 0），降序取前 30。
+ * 结果缓存 3 秒 —— /api/state 每 2 秒被多个客户端拉一次，没必要每次都重排。
+ */
+const SINGER_RANK_LIMIT = 30;
+let singerRankCache = { at: 0, data: null };
+
+function singerRanking() {
+  const now = Date.now();
+  if (singerRankCache.data && now - singerRankCache.at < 3000) return singerRankCache.data;
+  const m = new Map();
+  for (const r of LIB.values()) {
+    const name = String(r.artist || '').trim();
+    if (!name) continue;
+    const cur = m.get(name) || { name, plays: 0, songs: 0 };
+    cur.plays += Number(r.plays) || 0;
+    cur.songs += 1;
+    m.set(name, cur);
+  }
+  const all = [...m.values()]
+    .filter((x) => x.plays > 0)
+    .sort((a, b) => b.plays - a.plays || b.songs - a.songs || a.name.localeCompare(b.name, 'zh'));
+  const data = {
+    total: all.length,
+    items: all.slice(0, SINGER_RANK_LIMIT).map((x) => ({
+      name: x.name,
+      plays: x.plays,
+      songs: x.songs,
+      mid: singerMidCached(x.name),
+    })),
+  };
+  singerRankCache = { at: now, data };
+  return data;
+}
+
+/** 用「歌手 + 歌名」搜一次 QQ 拿 album.mid（不做缓存/落库，调用方决定） */
+async function fetchCoverPicId(rec) {
+  const clean = (s) =>
+    String(s || '')
+      .replace(/[_&/、,，;；+]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  // 多歌手在库里是 `金志文_吉克隽逸` / `罗大佑&蒋志光` 这种写法，直接拼进关键词
+  // QQ 是搜不到的（实测这 3 首都因此拿不到封面）。所以失败后依次退化成：
+  //   ① 原样拼接 ② 分隔符换空格 ③ 只取第一个歌手
+  const primary = [rec.artist, rec.name].filter(Boolean).join(' ').trim();
+  const spaced = [clean(rec.artist), clean(rec.name)].filter(Boolean).join(' ').trim();
+  const firstSinger = [clean(String(rec.artist || '').split(/[_&/、,，;；+]/)[0]), rec.name]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const tries = [primary, spaced, firstSinger].filter((v, i, a) => v && a.indexOf(v) === i);
+
+  for (const kw of tries) {
+    try {
+      const list = await qqSearch(kw, 5);
+      const hit = (list || []).find((x) => x && x.picId);
+      if (hit) return hit.picId;
+    } catch {
+      /* 换下一个关键词试 */
+    }
+  }
+  return '';
+}
+
+/**
+ * 本地文件没有内嵌封面时（典型：QQ 下的 MP3 是纯音频），用「歌手 + 歌名」回查一次
+ * QQ 搜索拿 album.mid，存进索引后长期复用。
+ * 结果缓存 10 分钟（含失败），避免反复打搜索接口触发限流。
+ */
+const coverPicRetry = new Map();
+async function ensureLocalCoverPicId(rec) {
+  if (rec.picId) return rec.picId;
+  const next = coverPicRetry.get(rec.key);
+  if (next && Date.now() < next) return '';
+  try {
+    const kw = [rec.artist, rec.name].filter(Boolean).join(' ').trim();
+    if (kw) {
+      const hit = await fetchCoverPicId(rec);
+      if (hit) {
+        rec.picId = hit;
+        saveLibraryIndex();
+        return rec.picId;
+      }
+    }
+  } catch { /* 搜索挂了就走 404，下次再试 */ }
+  coverPicRetry.set(rec.key, Date.now() + 10 * 60 * 1000);
+  return '';
+}
+
+async function serveLocalCover(res, key, allowBackfill = false) {
+  const rec = LIB.get(key);
+  if (!rec || !rec.file) return send(res, 404, { error: 'no cover' });
+  const dir = path.join(CONFIG.dataDir, 'covers');
+  // ① 之前抽出来的封面文件（最快）
+  for (const e of ['jpg', 'png', 'webp', 'gif']) {
+    try {
+      const buf = await fsp.readFile(path.join(dir, `${key}.${e}`));
+      if (buf.length) {
+        return send(res, 200, buf, {
+          'Content-Type': MIME['.' + e] || 'image/jpeg',
+          'Cache-Control': 'public,max-age=2592000',
+        });
+      }
+    } catch { /* 继续找下一种 */ }
+  }
+  // ② 从音频文件里读内嵌封面（FLAC 的 PICTURE / MP3 的 ID3 APIC）
+  const got = await readEmbeddedCover(rec.file, rec.ext);
+  if (got) {
+    let ext = (got.mime.split('/')[1] || 'jpg').toLowerCase();
+    ext = ext === 'jpeg' ? 'jpg' : ext.replace(/[^a-z0-9]/g, '') || 'jpg';
+    await fsp.mkdir(dir, { recursive: true }).catch(() => {});
+    await fsp.writeFile(path.join(dir, `${key}.${ext}`), got.data).catch(() => {});
+    return send(res, 200, got.data, {
+      'Content-Type': got.mime,
+      'Cache-Control': 'public,max-age=2592000',
+    });
+  }
+  // ③ 没有内嵌图 → 用 album.mid 取 QQ 专辑图（QQ 下的 mp3 属于这种）
+  //    已有 picId（回填过的）直接命中磁盘缓存；没有才按需回查一次。
+  //    ⚠️ 按需回查必须门控：曲库列表一次加载上百行，逐行回查会把搜索接口打到限流。
+  const picId = rec.picId || (allowBackfill ? await ensureLocalCoverPicId(rec) : '');
+  if (picId) return proxyQqCover(res, picId);
+  return send(res, 404, { error: 'no cover' });
+}
+
+/**
+ * 专辑封面批量回填（后台任务）
+ * ============================================================
+ * 要解决的事：QQ 下载下来的 MP3 是**纯音频**（ffprobe 只有 audio 流，没有 APIC），
+ * 本地文件抠不出封面，只能「歌手 + 歌名」回查 QQ 搜索拿 album.mid，再拉专辑图。
+ * 曲库列表一次渲染几百行，逐行回查必然撞限流（实测 250ms 连发 10/10 全空），
+ * 所以做成一次性任务：串行 + 固定间隔 + 连续失败自动停 + 进度可查。
+ *
+ * 每一步做两件事：① 拿 picId 写进 library.json ② 顺手把图片落盘到
+ * <dataDir>/covers/qq-<album.mid>.jpg —— 之后列表加载完全不碰外网。
+ */
+const coverFill = {
+  running: false,
+  total: 0,
+  done: 0,
+  ok: 0, // 拿到 picId 的条数
+  fail: 0, // 没搜到的条数
+  images: 0, // 本次新落盘的图片数
+  imgFail: 0, // 有 picId 但图片没拉下来的条数
+  gapMs: 2500,
+  startedAt: 0,
+  finishedAt: 0,
+  stopFlag: false,
+  abortReason: '',
+  lastErr: '',
+};
+
+function coverFillStatus() {
+  const all = [...LIB.values()].filter((r) => r.file);
+  const withPic = all.filter((r) => r.picId).length;
+  let cachedImages = 0;
+  try {
+    const files = fs.existsSync(coverDir()) ? fs.readdirSync(coverDir()) : [];
+    cachedImages = files.filter((f) => f.startsWith('qq-')).length;
+  } catch { /* 目录还没建 */ }
+  const pending = Math.max(0, coverFill.total - coverFill.done);
+  // 库里"还差多少首"（没 picId 或有 picId 但图没落盘）—— 前端按钮上显示的就是它
+  let needFill = 0;
+  for (const r of all) if (coverFillNeed(r, false)) needFill += 1;
+  return {
+    running: coverFill.running,
+    total: coverFill.total,
+    done: coverFill.done,
+    ok: coverFill.ok,
+    fail: coverFill.fail,
+    images: coverFill.images,
+    imgFail: coverFill.imgFail,
+    pending,
+    needFill,
+    percent: coverFill.total ? Math.round((Math.min(coverFill.done, coverFill.total) / coverFill.total) * 100) : 0,
+    etaSec: coverFill.running ? Math.round((pending * (coverFill.gapMs + 350)) / 1000) : 0,
+    gapMs: coverFill.gapMs,
+    startedAt: coverFill.startedAt,
+    finishedAt: coverFill.finishedAt,
+    abortReason: coverFill.abortReason,
+    lastErr: coverFill.lastErr,
+    picIdCount: withPic,
+    cachedImages,
+    libCount: all.length,
+    missing: all.length - withPic, // 还没拿到 picId 的条数（跑完还剩就是真搜不到）
+  };
+}
+
+/** 一首歌是否还需要处理：没 picId，或 picId 有但图片没落盘 */
+function coverFillNeed(rec, force) {
+  if (!rec.file) return false;
+  if (force || !rec.picId) return true;
+  try {
+    return !fs.existsSync(coverFileOf(rec.picId));
+  } catch {
+    return true;
+  }
+}
+
+function runCoverFill({ limit = 0, gapMs = 2500, force = false } = {}) {
+  if (coverFill.running) return coverFillStatus();
+  const gap = Math.max(0, Math.min(30000, Number(gapMs) || 2500));
+  const targets = [...LIB.values()].filter((r) => coverFillNeed(r, force)).slice(0, limit > 0 ? limit : undefined);
+
+  Object.assign(coverFill, {
+    running: targets.length > 0,
+    total: targets.length,
+    done: 0,
+    ok: 0,
+    fail: 0,
+    images: 0,
+    imgFail: 0,
+    gapMs: gap,
+    startedAt: Date.now(),
+    finishedAt: targets.length ? 0 : Date.now(),
+    stopFlag: false,
+    abortReason: '',
+    lastErr: '',
+  });
+  if (!targets.length) return coverFillStatus();
+
+  // 后台跑，立刻返回进度（800 首要跑半小时，不能占着请求）
+  (async () => {
+    let streakMiss = 0;
+    try {
+      for (const rec of targets) {
+        if (coverFill.stopFlag) {
+          coverFill.abortReason = '手动停止';
+          break;
+        }
+        // 风控冷却中还硬打只会把冷却续上，先等（最多等一轮 90s，超了就停）
+        const blockedLeft = QQG.blockedUntil - Date.now();
+        if (blockedLeft > 0) {
+          if (blockedLeft > 90000) {
+            coverFill.abortReason = `QQ 风控中（还要 ${Math.ceil(blockedLeft / 1000)}s），已暂停`;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, blockedLeft + 500));
+        }
+
+        try {
+          if (!rec.picId || force) {
+            const pid = await fetchCoverPicId(rec);
+            if (pid) {
+              rec.picId = pid;
+              coverFill.ok += 1;
+              streakMiss = 0;
+            } else {
+              coverFill.fail += 1;
+              streakMiss += 1;
+            }
+          } else {
+            coverFill.ok += 1;
+            streakMiss = 0;
+          }
+          if (rec.picId) {
+            const existed = !!(await readCoverCache(rec.picId));
+            const got = existed ? true : !!(await fetchQqCover(rec.picId, { timeoutMs: 15000 }));
+            if (got) {
+              if (!existed) coverFill.images += 1;
+            } else {
+              coverFill.imgFail += 1;
+            }
+          }
+        } catch (e) {
+          coverFill.fail += 1;
+          coverFill.lastErr = String((e && e.message) || e).slice(0, 120);
+          streakMiss += 1;
+        }
+
+        coverFill.done += 1;
+        if (coverFill.done % 20 === 0) saveLibraryIndex();
+
+        // 连续 6 首搜不到 → 大概率被限流，停下来别把整个曲库标记成"没封面"
+        if (streakMiss >= 6) {
+          coverFill.abortReason = `连续 ${streakMiss} 首没拿到封面，疑似被限流，已暂停（剩下的下次再补）`;
+          break;
+        }
+        if (coverFill.done < coverFill.total) await new Promise((r) => setTimeout(r, gap));
+      }
+    } catch (e) {
+      coverFill.lastErr = String((e && e.message) || e).slice(0, 120);
+    } finally {
+      saveLibraryIndex();
+      coverFill.running = false;
+      coverFill.finishedAt = Date.now();
+      log('info', `封面回填结束：处理 ${coverFill.done}/${coverFill.total}，拿到 ${coverFill.ok}，落盘 ${coverFill.images} 张图${coverFill.abortReason ? '，' + coverFill.abortReason : ''}`);
+    }
+  })();
+
+  return coverFillStatus();
+}
+
+/**
+ * 搜索结果「本地优先」装饰：
  *   ① 每首在线结果标注 cached（NAS 里已经有文件）
  *   ② 曲库里独有、在线源搜不到的（下架 / 限流）也一并列出来 —— 有 NAS 就还能点
  *   ③ 排序：本地独有 → 已缓存 → 在线，同组内保持音源原有顺序
@@ -1633,16 +2531,39 @@ function decorateWithLocal(kw, list) {
 }
 
 /** 曲库列表（给前端「NAS 曲库」面板用） */
-function libraryList({ q = '', limit = 200, offset = 0 } = {}) {
+/**
+ * 曲库列表的排序方式。
+ * ------------------------------------------------------------
+ * recent = 最近播放 / 最新加入优先（默认，也是历史行为）
+ * plays  = 按播放次数从多到少（同分再看谁最近播过）—— 用于「常听的歌」榜单
+ * added  = 按加入时间从新到旧
+ * name   = 按歌名（带拼音无关的简单字典序，方便找歌）
+ * 非法值一律回落到 recent，不报错（前端缓存了旧值也不会把面板打挂）。
+ */
+const LIB_SORTS = ['recent', 'plays', 'added', 'name'];
+
+function libraryList({ q = '', limit = 200, offset = 0, sort = 'recent' } = {}) {
   let items = [...LIB.values()];
   if (q) items = items.filter((r) => localMatchScore(r, q) > 0);
-  items.sort((a, b) => (b.lastPlayedAt || b.addedAt || 0) - (a.lastPlayedAt || a.addedAt || 0));
+  const s = LIB_SORTS.includes(sort) ? sort : 'recent';
+  if (s === 'plays') {
+    items.sort((a, b) => (b.plays || 0) - (a.plays || 0)
+      || (b.lastPlayedAt || 0) - (a.lastPlayedAt || 0)
+      || String(a.name).localeCompare(String(b.name), 'zh'));
+  } else if (s === 'added') {
+    items.sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  } else if (s === 'name') {
+    items.sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh'));
+  } else {
+    items.sort((a, b) => (b.lastPlayedAt || b.addedAt || 0) - (a.lastPlayedAt || a.addedAt || 0));
+  }
   const total = items.length;
   const page = items.slice(offset, offset + limit);
   return {
     total,
     count: page.length,
     offset,
+    sort: s,
     stats: libraryStats(),
     items: page.map((r) => ({
       ...localSongOf(r),
@@ -1710,7 +2631,7 @@ function makeRadioItem(song) {
     name: song.name,
     artist: song.artist || '',
     album: song.album || '',
-    picId: '',
+    picId: song.picId || '',
     localKey: song.localKey || '',
     requester: '随机电台',
     status: 'pending',
@@ -1776,6 +2697,41 @@ function sleepTimedOut() {
   return !!(s.until && Date.now() >= s.until && !state.sleepFiring);
 }
 
+/**
+ * 多时段定时（2026-11-04 用户要求：「中午 12 点和下午 18 点各关一次，可以循环」）。
+ * ats = ['12:00','18:00']；老数据只有 at，自动当成长度 1 的数组读。
+ */
+function normalizeAts(list) {
+  const out = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(raw == null ? '' : raw).trim());
+    if (!m) continue;
+    const hh = Number(m[1]);
+    const mi = Number(m[2]);
+    if (!(hh >= 0 && hh <= 23) || !(mi >= 0 && mi <= 59)) continue;
+    const v = `${String(hh).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+    if (!out.includes(v)) out.push(v);
+  }
+  return out.sort().slice(0, 4);
+}
+
+/** 这一串时段里当前该用的那个（最近的一次） */
+function sleepAts(s = state.sleep) {
+  if (Array.isArray(s.ats) && s.ats.length) return s.ats;
+  return s.at ? [s.at] : [];
+}
+
+/** 在多个时段里挑最近的一次；返回 { at, until }，都不合法就返回 null */
+function nextSlot(ats, from = Date.now()) {
+  let best = null;
+  for (const at of ats) {
+    const until = nextClockAt(at, from);
+    if (!until) continue;
+    if (!best || until < best.until) best = { at, until };
+  }
+  return best;
+}
+
 /** 定时关闭的对外快照（/api/state、/api/diag 共用；不含任何凭据） */
 function sleepSnapshot() {
   const s = state.sleep;
@@ -1786,6 +2742,8 @@ function sleepSnapshot() {
     mode: s.mode || '',
     minutes: s.minutes || 0,
     at: s.at || '',
+    /** 全部时段（1~4 个，升序）；只有一个时就是 [at] */
+    ats: sleepAts(s),
     repeat: !!s.repeat,
     setBy: s.setBy || '',
     setAt: s.setAt || 0,
@@ -1812,14 +2770,14 @@ function clearSleepHold(reason = '') {
 }
 
 /** 设定 / 取消定时关闭。返回快照；参数不合法就抛错（路由层转成 400） */
-async function setSleepTimer({ minutes, at, repeat, by, cancel } = {}) {
+async function setSleepTimer({ minutes, at, ats, repeat, by, cancel } = {}) {
   const s = state.sleep;
   const now = Date.now();
   const who = String(by || '').trim().slice(0, 24);
 
   if (cancel) {
     const had = !!s.until;
-    Object.assign(s, { until: 0, mode: '', minutes: 0, at: '', repeat: false, setBy: '', setAt: 0 });
+    Object.assign(s, { until: 0, mode: '', minutes: 0, at: '', ats: [], repeat: false, setBy: '', setAt: 0 });
     try {
       await saveRuntimeConfig({ sleepTimer: { mode: 'off', repeat: false } });
     } catch (e) {
@@ -1830,11 +2788,17 @@ async function setSleepTimer({ minutes, at, repeat, by, cancel } = {}) {
   }
 
   const maxMin = Math.max(1, Number(CONFIG.sleepMaxMin) || 720);
-  if (at != null && String(at).trim()) {
-    const until = nextClockAt(at, now);
-    if (!until) throw new Error('时间格式不对，要 24 小时制 HH:MM');
+  // 多时段：ats 数组优先；也兼容老的 at='18:00'，以及 '12:00,18:00' 这种写法
+  const rawList = Array.isArray(ats) && ats.length
+    ? ats
+    : String(at == null ? '' : at).split(/[,，、\s]+/).filter(Boolean);
+  const list = normalizeAts(rawList);
+  if (rawList.length && !list.length) throw new Error('时间格式不对，要 24 小时制 HH:MM');
+
+  if (list.length) {
+    const pick = nextSlot(list, now);
     Object.assign(s, {
-      until, mode: 'clock', at: String(at).trim(), repeat: !!repeat, minutes: 0,
+      until: pick.until, mode: 'clock', at: pick.at, ats: list, repeat: !!repeat, minutes: 0,
       setBy: who, setAt: now, firedAt: 0, firedAtUntil: 0,
     });
   } else {
@@ -1842,7 +2806,7 @@ async function setSleepTimer({ minutes, at, repeat, by, cancel } = {}) {
     if (!Number.isFinite(n) || n < 1) throw new Error('分钟数要填 1 以上的整数');
     if (n > maxMin) throw new Error(`最多只能设 ${maxMin} 分钟（${Math.round(maxMin / 6) / 10} 小时）`);
     Object.assign(s, {
-      until: now + n * 60000, mode: 'duration', minutes: n, at: '', repeat: false,
+      until: now + n * 60000, mode: 'duration', minutes: n, at: '', ats: [], repeat: false,
       setBy: who, setAt: now, firedAt: 0, firedAtUntil: 0,
     });
   }
@@ -1852,15 +2816,15 @@ async function setSleepTimer({ minutes, at, repeat, by, cancel } = {}) {
 
   // 「每天 / 到点」这类设定要能扛住容器重启，落到数据卷里的运行时配置
   try {
-    await saveRuntimeConfig({ sleepTimer: { mode: s.mode, at: s.at, repeat: s.repeat } });
+    await saveRuntimeConfig({ sleepTimer: { mode: s.mode, at: s.at, ats: s.ats || [], repeat: s.repeat } });
   } catch (e) {
     log('warn', `定时设置落盘失败（本次照常生效）：${e.message}`);
   }
 
   const when = s.mode === 'clock'
-    ? `${s.at}（${s.repeat ? '每天' : '仅一次'}）`
+    ? `${s.ats.join('、')}（${s.repeat ? '每天' : '仅一次'}）`
     : `${s.minutes} 分钟后`;
-  log('info', `⏱ 已设定定时关闭：${when}${who ? `｜${who}` : ''}｜到 ${new Date(s.until).toLocaleString('zh-CN', { hour12: false })}`);
+  log('info', `⏱ 已设定定时关闭：${when}${s.mode === 'clock' && s.ats.length > 1 ? `｜下次 ${s.at}` : ''}${who ? `｜${who}` : ''}｜到 ${new Date(s.until).toLocaleString('zh-CN', { hour12: false })}`);
   return { sleep: sleepSnapshot() };
 }
 
@@ -1900,8 +2864,10 @@ async function fireSleepTimer() {
 
   s.firedAt = Date.now();
   s.firedAtUntil = due;
-  // 每天模式：把目标挪到明天的同一时刻（否则下一个 tick 又会"到点"）
-  s.until = repeat ? nextClockAt(s.at, Date.now() + 1000) : 0;
+  // 每天模式：把目标挪到下一次（多时段就是在 ats 里挑最近的一个；否则下一个 tick 又会"到点"）
+  const nextPick = repeat ? nextSlot(sleepAts(s), Date.now() + 1000) : null;
+  s.until = nextPick ? nextPick.until : 0;
+  if (nextPick) s.at = nextPick.at;
 
   let how = '音箱本来就没在播';
   if (ENGINE) {
@@ -1913,7 +2879,7 @@ async function fireSleepTimer() {
   }
   persist();
   state.sleepFiring = false;
-  const when = s.mode === 'clock' ? `到点 ${s.at}` : `${s.minutes} 分钟到`;
+  const when = s.mode === 'clock' ? `到点 ${sleepAts(s).join('、') || s.at}` : `${s.minutes} 分钟到`;
   log(
     'info',
     `⏱ 定时关闭已执行（${when}）${cur ? `，掐断《${cur.name}》` : ''}｜停声=${how}` +
@@ -1925,16 +2891,18 @@ async function fireSleepTimer() {
 /** 启动时把「每天定时」接回来（运行期配置里存的；一次性定时没有意义，不恢复） */
 function restoreSleepSchedule() {
   const st = CONFIG && CONFIG.sleepTimer;
-  if (!st || st.mode !== 'clock' || !st.at) return false;
-  const until = nextClockAt(st.at, Date.now());
-  if (!until) return false;
+  if (!st || st.mode !== 'clock') return false;
+  const list = normalizeAts(Array.isArray(st.ats) && st.ats.length ? st.ats : [st.at]);
+  if (!list.length) return false;
+  const pick = nextSlot(list, Date.now());
+  if (!pick) return false;
   Object.assign(state.sleep, {
-    until, mode: 'clock', at: String(st.at), repeat: !!st.repeat, minutes: 0,
+    until: pick.until, mode: 'clock', at: pick.at, ats: list, repeat: !!st.repeat, minutes: 0,
     setBy: '', setAt: Date.now(), firedAt: 0, firedAtUntil: 0,
   });
   log(
     'info',
-    `⏱ 已恢复${st.repeat ? '每天' : ''}定时关闭：${st.at}｜下次 ${new Date(until).toLocaleString('zh-CN', { hour12: false })}`
+    `⏱ 已恢复${st.repeat ? '每天' : ''}定时关闭：${list.join('、')}｜下次 ${new Date(pick.until).toLocaleString('zh-CN', { hour12: false })}`
   );
   return true;
 }
@@ -1958,7 +2926,37 @@ async function deleteLocal(key) {
   return { ok: true, name: rec.name, freed: rec.size || 0 };
 }
 
+/**
+ * 同一首（同一 qid）正在下载时的合并表
+ * ------------------------------------------------------------
+ * 点歌会同时触发两条路径：`/api/enqueue` 里的 `prefetch()`、
+ * 以及 50ms 后的 `tick() → startPlaying()`。两者都调 `downloadToCache`，
+ * 于是同一首歌**被完整下载两遍**（CDN 流量翻倍），
+ * 而且会在 `rename(tmp → dest)` 上撞车报 `ENOENT: rename .part`。
+ *
+ * 修法：按 qid 把并发下载合并成**同一个 Promise**，后来者直接复用。
+ * （本机实测 2026-10-29 日志里 "开始下载/下载完成" 每首都成对出现，就是这个原因）
+ */
+const dlInflight = new Map(); // qid -> Promise
+
 async function downloadToCache(song, onProgress, opts = {}) {
+  const qid = song && song.qid ? String(song.qid) : '';
+  if (!qid) return downloadToCacheInner(song, onProgress, opts);
+  const running = dlInflight.get(qid);
+  if (running) {
+    log('debug', `《${song.name}》已在下载中，复用同一个任务（不再重复拉一遍）`);
+    return running;
+  }
+  const p = downloadToCacheInner(song, onProgress, opts);
+  dlInflight.set(qid, p);
+  p.then(
+    () => dlInflight.delete(qid),
+    () => dlInflight.delete(qid)
+  );
+  return p;
+}
+
+async function downloadToCacheInner(song, onProgress, opts = {}) {
   const countPlay = opts.countPlay !== false; // 预热命中不算"播过一次"
   // ① 本地命中（NAS 里已经有）—— 这应该是常规路径，命中就不再打扰音源
   if (CONFIG.preferCache !== false) {
@@ -2096,7 +3094,7 @@ class SongloftEngine {
     return this.token;
   }
 
-  async call(method, sub, { query, body, retry = 2 } = {}) {
+  async call(method, sub, { query, body, retry = 2, timeoutMs = 20000 } = {}) {
     for (let attempt = 0; attempt <= retry; attempt++) {
       const token = await this.ensureToken();
       let url = `${this.base}${this.prefix}${sub}`;
@@ -2109,7 +3107,7 @@ class SongloftEngine {
       const opt = {
         method,
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(timeoutMs),
       };
       if (body !== undefined) opt.body = JSON.stringify(body);
 
@@ -2136,8 +3134,8 @@ class SongloftEngine {
     throw new Error('songloft 请求失败');
   }
 
-  get(pathname, query) {
-    return this.call('GET', pathname, { query });
+  get(pathname, query, opt) {
+    return this.call('GET', pathname, { query, ...(opt || {}) });
   }
 
   post(pathname, body) {
@@ -2203,6 +3201,23 @@ class SongloftEngine {
     return this.get('/player/status', { account_id: dev.accountId, device_id: dev.deviceId });
   }
 
+  /**
+   * 备用状态通道：/mina/status 直读米家云，不走 /player/status 的播放器缓存。
+   * 2026-11-09 实测：插件每 ~5.7s 会把 /player/status 的内部缓存清空一次，
+   * 回 {state:"idle",position:0,duration:0}，而同一毫秒 /mina/status 仍是
+   * {state:"playing",position:...,is_playing:true} —— 音箱其实一直在播。
+   * 只在「/player/status 读到全零」或「连续 idle 要判尾」时调用，节流 + 短超时。
+   * 该通道不返回 duration，时长一律用本地实测值补。
+   */
+  async minaStatus() {
+    const dev = await this.ensureDevice();
+    return this.get(
+      '/mina/status',
+      { account_id: dev.accountId, device_id: dev.deviceId },
+      { retry: 0, timeoutMs: 4000 }
+    );
+  }
+
   async setVolume(volume) {
     const dev = await this.ensureDevice();
     return this.post('/mina/volume', {
@@ -2239,74 +3254,6 @@ class SongloftEngine {
       errs.push(`静音兜底→${e.message}`);
     }
     throw new Error(errs.join('；'));
-  }
-}
-
-class XiaomusicEngine {
-  constructor(cfg) {
-    this.cfg = cfg;
-    this.base = String(cfg.engine.base || '').replace(/\/+$/, '');
-    this.device = null;
-  }
-
-  get configured() {
-    return !!this.base;
-  }
-
-  async devices() {
-    const r = await fetch(`${this.base}/device_list`, { signal: AbortSignal.timeout(15000) });
-    if (!r.ok) throw new Error(`xiaomusic HTTP ${r.status}`);
-    const d = await r.json().catch(() => ({}));
-    const list = Array.isArray(d) ? d : d.data || d.devices || [];
-    return list.map((x) => ({
-      device_id: x.device_id || x.deviceID || x.miotDID || '',
-      name: x.name || x.device_name || '',
-      hardware: x.hardware || x.model || '',
-      managed: true,
-      presence: 'online',
-    }));
-  }
-
-  async ensureDevice() {
-    if (this.device && !this.cfg.engine.deviceId) return this.device;
-    const list = await this.devices();
-    if (!list.length) throw new Error('xiaomusic 未配置任何设备（需在其配置中绑定米家账号）');
-    let dev = this.cfg.engine.deviceId ? list.find((d) => d.device_id === this.cfg.engine.deviceId) : null;
-    if (!dev) dev = list.find((d) => /L17A/i.test(d.hardware)) || list[0];
-    this.device = dev;
-    return dev;
-  }
-
-  async playUrl(url) {
-    const dev = await this.ensureDevice();
-    const qs = new URLSearchParams({ url, device_id: dev.device_id }).toString();
-    const r = await fetch(`${this.base}/playurl?${qs}`, { method: 'POST', signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw new Error(`xiaomusic playurl HTTP ${r.status}`);
-    return r.json().catch(() => ({ ok: true }));
-  }
-
-  async status() {
-    const dev = await this.ensureDevice();
-    const qs = new URLSearchParams({ device_id: dev.device_id }).toString();
-    const r = await fetch(`${this.base}/getplayerstatus?${qs}`, { signal: AbortSignal.timeout(15000) });
-    if (!r.ok) throw new Error(`xiaomusic status HTTP ${r.status}`);
-    return r.json().catch(() => ({}));
-  }
-
-  async setVolume(volume) {
-    const dev = await this.ensureDevice();
-    const qs = new URLSearchParams({ volume: String(Math.round(volume)), device_id: dev.device_id }).toString();
-    const r = await fetch(`${this.base}/setvolume?${qs}`, { method: 'POST', signal: AbortSignal.timeout(15000) });
-    return r.json().catch(() => ({ ok: true }));
-  }
-
-  /** xiaomusic 的 /stop 是 GET（它自己的一键停止） */
-  async stop() {
-    const dev = await this.ensureDevice();
-    const qs = new URLSearchParams({ device_id: dev.device_id }).toString();
-    const r = await fetch(`${this.base}/stop?${qs}`, { method: 'GET', signal: AbortSignal.timeout(15000) });
-    if (!r.ok) throw new Error(`xiaomusic stop HTTP ${r.status}`);
-    return '/stop';
   }
 }
 
@@ -2377,6 +3324,31 @@ function resetPlaybackObservation() {
   state.disp = makeDisplayStatus();
   state.lastStatus = null;
   state.lastRaw = null;
+  // 2026-11-12 收敛：以下全局量过去从不跨曲清理。minaGuard.lastGoodPos / graceUntil
+  // 会把上一首的进度带进新曲（直接参与 guardIdleBlip 补回），expectedEnd 会在切歌后
+  // 继续指向旧曲的兜底时刻。统一在这里清，所有调用点（起播/停止/重推/队列空/切歌）自动生效。
+  // 注意：cur.stuckRetries / lastStallPushAt / stallPushPendingAt 属于重推状态，故意不清。
+  state.expectedEnd = 0;
+  state.lastVerdict = null;
+  state.statusLog = [];
+  minaGuard.lastGoodPos = 0;
+  minaGuard.lastGoodDur = 0;
+  minaGuard.lastGoodAt = 0;
+  minaGuard.graceUntil = 0;
+  // lastProbeAt（节流时钟）与 lastResult（诊断）不清：清掉会让起播后连续全零时
+  // 反复打米家云，也会抹掉「最后一次备用通道结果」这条排障线索。
+}
+
+/**
+ * 唯一的超时兜底算法（2026-11-12 收敛）：起播时刻 + 实测时长 + 宽限。
+ * 重推会重置 cur.startedAt，公式不变；以前 4 处各写一套，语义随场景漂移。
+ * 两个特例仍直接赋值（语义不同，不是「算时长」）：重推确认窗口、重推失败提前兜底。
+ */
+function expectedEndFor(cur) {
+  const dur = Number(cur && cur.duration) || 240;
+  const grace = Number(CONFIG.overtimeGraceSec) || 12;
+  const start = Number(cur && cur.startedAt) || Date.now();
+  return start + (dur + grace) * 1000;
 }
 
 /**
@@ -2499,7 +3471,7 @@ function smoothDisplayStatus(st, ctx) {
  * 所以现在的判定只认**正向证据**：
  *   ① 必须亲眼看到 position **向前推进**过（sawProgress），否则说明数据是残留/冻结的，一律不采信；
  *   ② 任何自动切歌都要等过 minPlayMs（新推的曲子不可能几秒就播完）；
- *   ③ 只有"进度走到尾部（接口时长或实测时长）"或"确实卡住/流已停止"才算结束。
+ *   ③ 只有「进度走到尾部（接口时长或实测时长）」或「确实卡住」才算结束。
  * 拿不到证据就不切，交给 expectedEnd（按真实时长算的超时兜底）。
  *
  * @returns {{ended:boolean, reason:string, obs:object}}
@@ -2513,11 +3485,26 @@ function decideEnd(st, ctx) {
     idleCount: prev.idleCount || 0,
     progPos: prev.progPos || 0, // 亲眼看到的最高进度
     polls: prev.polls || 0,
+    lastAdvanceMs: prev.lastAdvanceMs || 0, // 最后一次"进度真的往前走了"的挂钟时刻
   };
   const pos = Number(st.position) || 0;
   const dur = Number(st.duration) || 0;
   const elapsed = ctx.elapsedMs;
   const measured = Number(ctx.measuredSec) || 0;
+
+  // ---- 读数归属校验（2026-11-12 收敛）----
+  // 本曲才播了 elapsed 秒，进度不可能超过 elapsed + 起播缓冲。推流瞬间引擎会返回
+  // 上一首的残留进度（还会往前爬 1~2s），过去它被写进 progPos，把「已播到 85%」的
+  // 门槛从起播第 1 秒就顶满 —— 11-12《奔跑》194s 只播 54s 被切就是这么来的。
+  // 展示层早有同样的挂钟校准（smoothDisplayStatus），这里把它搬到判定层：搬家，不是新增层。
+  // 不可信的读数一律不写 sawProgress / progPos / lastAdvanceMs，也不允许任何判尾。
+  const lead = Number(ctx.leadSec) > 0 ? Number(ctx.leadSec) : 8;
+  if (pos > elapsed / 1000 + lead) {
+    obs.idleCount = 0;
+    // 别把残留高值留给下一帧做 delta 基准，否则切回真实进度时会被算成「没推进」
+    obs.lastPos = 0;
+    return { ended: false, reason: '', obs, pos, dur, measured, elapsedMs: elapsed, untrusted: true };
+  }
 
   // ---- 用"进度增量"判断这份状态是不是活的 ----
   const delta = obs.lastPos === null ? 0 : pos - obs.lastPos;
@@ -2526,6 +3513,12 @@ function decideEnd(st, ctx) {
     obs.sawProgress = true;
     obs.frozenCount = 0;
     obs.idleCount = 0;
+    /**
+     * 只有**刷新最高进度**才算"真的在往前走"。
+     * ⚠️ 结尾闪断是「0 → 250 → 0 → 250」的来回跳，从 0 回到 250 的 delta 是正的，
+     * 但那是回到旧位置、不是新进展 —— 按 delta 记会让"位置不再推进"永远判不出来。
+     */
+    if (pos > obs.progPos + 0.05) obs.lastAdvanceMs = elapsed;
     obs.progPos = Math.max(obs.progPos, pos);
   } else if (delta < -0.05) {
     // 大幅回退（换曲/流重置/残留值被清零）→ 重置基准，不算"停住"
@@ -2549,10 +3542,33 @@ function decideEnd(st, ctx) {
   if (ready) {
     if (durTrust && pos >= dur - 2) reasons.push('进度到接口时长的尾部');
     if (measured > 0 && pos >= measured - 2) reasons.push('进度到实测时长的尾部');
+    /**
+     * 挂钟判尾：推流到现在已经过了「真实时长 + 6s」，并且**位置已经停止推进 6 秒以上**。
+     * ------------------------------------------------------------
+     * 为什么需要这条：L17A 在曲子**最后几秒**常常读不到有效位置，状态在 playing/idle
+     * 之间交替（idleCount 每次被重置，攒不满 3 次），也就永远拿不到「位置到尾部」的证据
+     * → 只能干等 expectedEnd（实测时长 + 25s）兜底，用户感觉"放完了半天不切"。
+     * 三个反向约束保证它只在"确实该结束了"时才生效：
+     *   ① elapsed 过真实时长 +6s（起播缓冲留余量，真机推流到开播约 3s）
+     *   ② progPos 已经爬到尾部 8 秒以内（中段断流不算）
+     *   ③ 位置停止推进 ≥6s（还在正常走就绝不插手，否则会掐掉曲尾）
+     */
+    if (total > 0 && elapsed >= (total + 6) * 1000 && obs.progPos >= total - 8
+        && elapsed - obs.lastAdvanceMs >= 6000) {
+      reasons.push('挂钟已过真实时长，且位置不再推进');
+    }
     // 卡住不动：接口说"在播"却不动 → 8 秒就切；接口说"暂停" → 宽容到 40 秒再切（避免误伤手动暂停）
-    const frozenLimit = st.playing === true ? 4 : 20;
+    // 经 /mina/status 补回或按挂钟续算的读数不是设备实测值，不能套用 4 次的激进阈值
+    const frozenLimit = st.playing === true && !st.minaRecovered ? 4 : 20;
     if (obs.frozenCount >= frozenLimit && pos > 5) reasons.push(`连续 ${obs.frozenCount} 次进度不动`);
-    if (obs.idleCount >= 3 && total > 0 && obs.progPos >= total * 0.5) reasons.push('流已停止（连续 idle）');
+    /**
+     * 2026-11-12 收敛：删除「流已停止（连续 idle）」判尾分支。
+     * 它是历次提前切歌的唯一来源（11-12 当天 4 次触发、3 次误切：处处吻 -88s /
+     * 奔跑 -141s / 谪仙 -37s）。根因是它信任 progPos，而推流瞬间引擎返回的上一首
+     * 残留进度会把它顶到 85% 以上；10-29 把 50% 提到 85% 只调分母，治不了。
+     * 歌尾读不到状态由上面的挂钟判尾接住；中段断流交给 maybeRecoverStalled 重推
+     * 或 expectedEnd 超时兜底。idleCount 从此只服务「是否重推」，不再参与「是否播完」。
+     */
   }
   return { ended: reasons.length > 0, reason: reasons.join(' + '), obs, pos, dur, measured, elapsedMs: elapsed };
 }
@@ -2593,7 +3609,7 @@ const state = {
    * until = 目标时刻（ms）。0 表示没设定时。
    * mode: 'duration'（N 分钟后）| 'clock'（到 HH:MM）
    */
-  sleep: { until: 0, mode: '', minutes: 0, at: '', repeat: false, setBy: '', setAt: 0, firedAt: 0, firedAtUntil: 0 },
+  sleep: { until: 0, mode: '', minutes: 0, at: '', ats: [], repeat: false, setBy: '', setAt: 0, firedAt: 0, firedAtUntil: 0 },
   /** 定时关闭已经执行过 → 调度器不许再自动续播（有人点歌 / 点「继续播放」才解除） */
   sleepHold: false,
   /** 正在执行停声（防重入：tick 每 2 秒都会看到"到点了"） */
@@ -2646,6 +3662,15 @@ function queueSnapshot() {
           fromCache: !!state.current.fromCache,
           startedAt: state.current.startedAt || 0,
           duration: state.current.duration || 0, // 从文件里量出来的真实时长（秒）
+          /**
+           * 封面用的两个线索：
+           *   picId    = QQ 的 album.mid（在线结果才有）→ /api/cover?id=
+           *   localKey = 曲库里那条记录（本地缓存/曲库点播才有）→ /api/cover?local=
+           * 都没有时前端回落到占位图标。
+           */
+          picId: state.current.picId || '',
+          localKey: state.current.localKey || '',
+          album: state.current.album || '',
           /** 是随机电台自动挑的（没人点歌时兜底） */
           radio: !!state.current.radio,
         }
@@ -2692,10 +3717,13 @@ function queueSnapshot() {
     adminSource: adminSource(),
     publicBase: publicBase(),
     volume: state.cfg.volume,
-    // 给用户看的提示（限流 / 正在重试 / 最终失败）
+    // 给用户看的提示（正在重试 / 最终失败）
     notice: state.notice,
-    /** 音源冷却剩余秒数（>0 表示正在等音源解封） */
-    cooldownLeftSec: cooldownLeftSec(),
+    /**
+     * @deprecated GD 音源已移除（2026-10-29），冷却机制随之删除，此字段恒为 0。
+     * 保留是为了不打断旧前端（它用它判断要不要显示"限流中"横幅）。
+     */
+    cooldownLeftSec: 0,
     /** 队列里那首歌还要等几秒才会自动重试 */
     retryInSec: state.nextRetryAt > Date.now() ? Math.ceil((state.nextRetryAt - Date.now()) / 1000) : 0,
     /** 单曲最多尝试次数（前端用来显示"第 N/M 次"） */
@@ -2726,6 +3754,11 @@ function queueSnapshot() {
      */
     statusLeadSec: Math.max(0, Number(state.cfg.statusLeadSec) || 8),
     /**
+     * 超时兜底宽限（秒）：决定"放完了最晚多久一定切"。
+     * 10-30 从 25s 收到 12s（配合 decideEnd 的「挂钟判尾」），暴露出来便于线上核对版本。
+     */
+    overtimeGraceSec: Math.max(0, Number(state.cfg.overtimeGraceSec) || 12),
+    /**
      * 当前生效的音源（取链降级顺序 + 搜索并行源）。
      * 部署后可以直接看这里确认配置是否真的换过来了 —— 接口不支持的死源留在列表里
      * 只会白烧配额，所以这两项值得摆到明面上。
@@ -2743,6 +3776,9 @@ function queueSnapshot() {
     engineUser: state.cfg.engine.username || '',
     engineDeviceId: state.cfg.engine.deviceId || '',
     hasPassword: !!state.cfg.engine.password,
+
+    /** 歌手榜：按曲库播放次数聚合（top 30，前端默认只显示前 8） */
+    singers: singerRanking(),
   };
 }
 
@@ -2814,6 +3850,12 @@ function enqueue(song, requester) {
     artist: song.artist,
     album: song.album || '',
     picId: song.picId || '',
+    // ⚠️ 这个函数是**字段白名单**：漏一个字段就得多花一次搜索去重新定位。
+    //    `mediaMid` 是 QQ 取链的文件名用的那串（常常 ≠ songmid），漏了就
+    //    退回用 songmid 拼 `F000<mid>.mp3`，vkey 可能拿不到直链（result=104003）。
+    //    `duration` 漏了则"换可播版本"没法按时长筛，也影响前端显示。
+    mediaMid: song.mediaMid || song.media_mid || '',
+    duration: Number(song.duration) || 0,
     // 从「NAS 曲库」面板点进来的会带 key；带着它就不怕歌手/歌名对不上
     localKey: song.localKey || '',
     requester: requester || '匿名',
@@ -2912,6 +3954,7 @@ async function skip(reason = '手动跳过') {
   }
   state.playing = false;
   clearTimeout(playTimer);
+  resetPlaybackObservation(); // 2026-11-12：切歌当场清全局状态，不再等 300ms 后的 startPlaying
   resetVote(); // 歌都换了，针对上一首的切歌票自然作废
   persist();
   // 立即触发下一次调度
@@ -3458,31 +4501,18 @@ async function tick() {
     if (!state.current) {
       const next = state.queue.find((q) => q.status !== 'failed');
       // 关键：这首歌 NAS 曲库里已经有 → 压根不用碰音源，
-      // 冷却/重试窗口对它没有意义，直接播（这就是"缓存优先"的意义）
+      // 重试窗口对它没有意义，直接播（这就是"缓存优先"的意义）
       const nextCached = !!next && !!findLocal(next);
-      // ⚠️ 两个等待条件只在**队列里真有歌**时才成立：
-      // 队列空的时候不该陪着音源冷却干等，那首还没点的歌跟冷却毫无关系（随机电台要用这条）。
+      // 只在**队列里真有歌**时才可能等：队列空的时候不该陪着队列干等（随机电台要用这条）。
       const retryWait = !!next && !nextCached && state.nextRetryAt && Date.now() < state.nextRetryAt;
-      const cooling = !!next && !nextCached && cooldownLeftSec() > 0;
 
-      if (retryWait || cooling) {
+      if (retryWait) {
         // 队首在等音源，但队列后面可能有"NAS 里已经有"的歌 —— 别让整条队列陪着一起等
         const playable = state.queue.find((q) => q.status !== 'failed' && findLocal(q));
         if (playable && playable !== next) {
-          log('info', `音源冷却/重试等待中，先播 NAS 曲库里已有的《${playable.name}》（顺序不变，只借道）`);
+          log('info', `音源重试等待中，先播 NAS 曲库里已有的《${playable.name}》（顺序不变，只借道）`);
           await startPlaying(playable);
           return;
-        }
-        if (cooling) {
-          state.nextRetryAt = RATE.cooldownUntil + 1500;
-          // 有可能是预热阶段撞上的限流，这里补一条提示，别让队列"看起来卡住"
-          if (!state.notice) {
-            state.notice = {
-              level: 'warn',
-              text: `音源正在限流冷却（剩 ${cooldownLeftSec()} 秒），队列里的歌会自动重试，不用重新点。`,
-              at: Date.now(),
-            };
-          }
         }
         // 重试窗口内不要空转：否则每 2 秒就白打一次音源，还会把 tries 计数刷爆
         return;
@@ -3507,9 +4537,15 @@ async function tick() {
     }
 
     // 2) 有曲目在播 → 查状态判断是否结束
+    // 半开 TCP 不触发 close，每次 tick 清一次僵尸长连接（否则会被当成「有活流」拦住重推）
+    pruneLiveAudioStreams();
+    // 重推确认按音频长连接判定，与状态接口无关，所以必须在查状态之前、每次 tick 都跑
+    confirmStallRepush();
     let st = null;
     try {
       st = parseStatus(await ENGINE.status());
+      // 插件每 ~5.7s 会清空一次播放器缓存回 idle/0/0；读一次备用通道把假 idle 补回来
+      st = await guardIdleBlip(st, state.current);
       // 原始读数只作诊断留档：它含 idle 闪烁与上一首的残留值，**不发布给前端**
       state.lastRaw = {
         state: (st.raw && st.raw.state) || '',
@@ -3517,6 +4553,7 @@ async function tick() {
         position: Math.round(st.position * 10) / 10,
         duration: Math.round(st.duration * 10) / 10,
         volume: st.volume,
+        minaRecovered: !!st.minaRecovered, // 本次全零读数是否被 /mina/status 补回
         at: Date.now(),
       };
       state.engineOk = true;
@@ -3535,6 +4572,7 @@ async function tick() {
         elapsedMs: Date.now() - (cur.startedAt || Date.now()),
         measuredSec,
         minPlayMs: (CONFIG.minPlaySec || 12) * 1000,
+        leadSec: CONFIG.statusLeadSec, // 判定层与展示层共用同一个挂钟余量
       });
       state.obs = verdict.obs;
       state.lastVerdict = {
@@ -3545,6 +4583,7 @@ async function tick() {
         sawProgress: verdict.obs.sawProgress,
         frozen: verdict.obs.frozenCount,
         idle: verdict.obs.idleCount,
+        untrusted: !!verdict.untrusted, // 本轮读数被判定为上一首残留
         at: Date.now(),
       };
 
@@ -3597,6 +4636,9 @@ async function tick() {
         await skip('播放结束');
         return;
       }
+
+      // ---- 播放停滞自愈（2026-11-02 加）
+      if (await maybeRecoverStalled(cur, verdict, total)) return;
     }
 
     // 3) 时长兜底：即使状态接口不可用，也不至于卡死
@@ -3606,11 +4648,285 @@ async function tick() {
       return;
     }
 
-    // 4) 预热下载后续曲目（音源冷却期间不要白打请求）
-    if (cooldownLeftSec() === 0) prefetch();
+    // 4) 预热下载后续曲目
+    prefetch();
   } finally {
     state.tickBusy = false;
   }
+}
+
+/**
+ * 播放停滞自愈：连续读不到状态 → 主动重推一次
+ * ============================================================
+ * 为什么需要（2026-11-02 用户报「播放会卡顿」）：
+ *   小爱音箱是**长连接流式**拉流（实测一次 HTTP 连接持续 201 秒 = 整首歌），
+ *   连接一旦断掉，声音就停了；而引擎对「真停了」和「读不到」都只回 `idle/0/0`，
+ *   我们分不出差别 —— 原来的处理是干等「实测时长 + 12s」超时才切歌，
+ *   用户听到的就是"放一半没声了，等半天才换下一首"。
+ * 实测证据：16:07 那首 327s 的歌在 84s 处被误判播完，之后 4 分钟连续 64 次 idle。
+ *
+ * 判定条件（三个同时满足才动手，避免误伤）：
+ *   ① 连续 12 次（约 24 秒）全零读数  ② 已经真的播过 5 秒以上（不是起播失败）
+ *   ③ 离曲尾还有 20 秒以上（结尾读不到是 L17A 的老毛病，交给正常判定）
+ * 同一首歌最多重推 2 次，防止设备真离线时无限重试。
+ */
+const STALL_MAX_RETRIES = 2;
+/** 重推后 60s 内不再重推，防止「推一次 → 状态没恢复 → 马上又推」把一首歌切成好几段。 */
+const STALL_REPUSH_COOLDOWN_MS = 60000;
+/** 重推发出后，给它 20s 等音箱重新来拉流；等不到就判失败，别空转一整首。 */
+const STALL_CONFIRM_MS = 20000;
+let lastStallSkipLogAt = 0;   // 活流拦截的日志节流
+let lastBlindSkipLogAt = 0;   // 状态盲区拦截的日志节流（两条路径互不遮蔽）
+
+// ---------------------------------------------------------------- 假 idle 复核（2026-11-09）
+/**
+ * /player/status 是插件的「播放器缓存」，实测每 ~5.7 秒被清空一次，回 idle/0/0；
+ * 同一毫秒 /mina/status 直读米家云仍是 playing。老代码把这种假 idle 当成
+ * 「流已停止」，攒够 3 次就提前切歌（11-09《晴天》270s 在 197s 被切掉）。
+ * 这里做两道交叉验证：平时补回读数、判尾前再确认一次。
+ */
+/** 三个阈值可用 env 覆盖，便于端到端测试快跑；生产走默认值 */
+function minaCfg(name, fallback) {
+  const v = Number(process.env['JB_MINA_' + name]);
+  return Number.isFinite(v) && v >= 0 ? v : fallback;
+}
+const minaGuard = {
+  lastProbeAt: 0, lastLogAt: 0, lastGoodPos: 0, lastGoodDur: 0, lastGoodAt: 0,
+  graceUntil: 0, hits: 0, held: 0, lastResult: '',
+};
+
+/** 全零读数（缓存清空与真停都长这样） */
+function isZeroRead(st) {
+  return !!st && (Number(st.position) || 0) <= 0.5 && (Number(st.duration) || 0) <= 0.5;
+}
+
+/** 备用通道读数可信吗？三个反向约束挡住「上一首残留 / 播完后的缓存」 */
+function minaSaysPlaying(m, cur, lastGoodPos) {
+  if (!m || !m.playing) return false;
+  const pos = Number(m.position) || 0;
+  if (pos <= 0.5) return false;
+  const total = Number(cur && cur.duration) || 0;
+  if (total > 0 && pos > total + 3) return false;
+  if (lastGoodPos > 0 && pos < lastGoodPos - 5) return false;
+  return true;
+}
+
+/** 用 /mina/status 补回被清空的播放状态；该通道不返回 duration，用本地实测时长补 */
+function mergeMinaRead(st, m, cur, lastGood) {
+  if (!minaSaysPlaying(m, cur, lastGood && lastGood.pos)) return st;
+  const g = lastGood || {};
+  return {
+    playing: true,
+    position: Number(m.position) || 0,
+    duration: Number(cur && cur.duration) || Number(g.dur) || 0,
+    volume: Number(m.volume) || (st && st.volume) || 0,
+    playMode: (st && st.playMode) || '',
+    raw: { ...((st && st.raw) || {}), state: 'playing', minaRecovered: true },
+    minaRecovered: true,
+  };
+}
+
+/** 调一次备用通道（节流 6s，仍受 4s 超时保护） */
+async function probeMina() {
+  const now = Date.now();
+  if (now - minaGuard.lastProbeAt < minaCfg('PROBE_MIN_MS', 6000)) return null;
+  minaGuard.lastProbeAt = now;
+  if (typeof ENGINE.minaStatus !== 'function') return null; // 非 songloft 引擎保持原行为
+  try {
+    const m = parseStatus(await ENGINE.minaStatus());
+    minaGuard.lastResult = `playing=${m.playing} pos=${Math.round(m.position)}`;
+    return m;
+  } catch (e) {
+    minaGuard.lastResult = 'error: ' + e.message;
+    log('debug', `mina/status 复核失败：${e.message}`);
+    return null;
+  }
+}
+
+/** 每次 tick 读到全零时，问一次备用通道；确认在播就把读数补回，idleCount 不再累积 */
+async function guardIdleBlip(st, cur) {
+  if (!isZeroRead(st)) {
+    minaGuard.lastGoodPos = st.position;
+    minaGuard.lastGoodAt = Date.now();
+    minaGuard.graceUntil = 0; // 拿到真实读数了，宽限期结束
+    if (st.duration > 0) minaGuard.lastGoodDur = st.duration;
+    return st;
+  }
+  if (!cur || !state.playing) return st;
+  const playedMs = Date.now() - (cur.startedAt || Date.now());
+  // 2026-11-12：跨曲清理后 lastGoodPos 会归零，不能再拿它当「是否见过真实读数」的判据
+  // （否则起播后连续全零时永远不 probe）。起播 8s + minaSaysPlaying 的时长约束已经够。
+  if (playedMs < minaCfg('MIN_PLAY_MS', 8000)) return st;
+
+  // 刚确认过「假 idle」→ 宽限期内不再打米家云，按挂钟把进度续上。
+  // 真停最多延后一个宽限期（默认 8s），之后会重新复核，不会永远卡住。
+  if (Date.now() < minaGuard.graceUntil) {
+    const dt = Math.max(0, (Date.now() - minaGuard.lastGoodAt) / 1000);
+    const total = Number(cur.duration) || minaGuard.lastGoodDur || 0;
+    const pos = Math.min(minaGuard.lastGoodPos + dt, total || Infinity);
+    if (pos > 0.5) {
+      minaGuard.held += 1;
+      return {
+        playing: true, position: pos, duration: total || minaGuard.lastGoodDur,
+        volume: st.volume, playMode: st.playMode,
+        raw: { ...((st && st.raw) || {}), state: 'playing', minaHeld: true },
+        minaRecovered: true,
+      };
+    }
+  }
+
+  const m = await probeMina();
+  const fixed = mergeMinaRead(st, m, cur, { pos: minaGuard.lastGoodPos, dur: minaGuard.lastGoodDur });
+  if (fixed === st) return st;
+  minaGuard.hits += 1;
+  minaGuard.lastGoodPos = fixed.position;
+  minaGuard.lastGoodAt = Date.now();
+  minaGuard.graceUntil = Date.now() + minaCfg('GRACE_MS', 8000);
+  if (fixed.duration > 0) minaGuard.lastGoodDur = fixed.duration;
+  if (Date.now() - minaGuard.lastLogAt > 30000) {
+    minaGuard.lastLogAt = Date.now();
+    log('info', `《${cur.name}》/player/status 假 idle 已用 /mina/status 补回（${Math.round(fixed.position)}s）`);
+  }
+  return fixed;
+}
+
+/**
+ * 重推结果确认：以「音箱有没有重新拉流」为准，不以引擎返回值或状态读数为准。
+ * 必须每次 tick 都跑（状态接口报错时也要跑），所以独立于 maybeRecoverStalled。
+ */
+function confirmStallRepush() {
+  const cur = state.current;
+  if (!cur || !state.playing || !cur.stallPushPendingAt) return;
+  const age = Date.now() - cur.stallPushPendingAt;
+  const fresh = hasLiveAudioStream(cur.streamKey, cur.stallPushPendingAt, true);
+  if (fresh) {
+    cur.stallPushPendingAt = 0;
+    state.expectedEnd = expectedEndFor(cur);
+    log('info', `《${cur.name}》重推已生效（音箱重新拉流 ${Math.round(fresh.bytesSent / 1024)} KB），按整首时长重设超时兜底`);
+  } else if (age > STALL_CONFIRM_MS) {
+    cur.stallPushPendingAt = 0;
+    cur.lastStallPushAt = 0; // 失败不占冷却，允许立刻再试（仍受 stuckRetries 上限约束）
+    log('warn', `《${cur.name}》重推后 ${Math.round(age / 1000)}s 没等到音箱拉流 → 判失败，不延长超时兜底`);
+  }
+}
+
+/**
+ * 已推给音箱的比例（bytesSent / contentLength）。
+ * 小爱音箱经常一次性把整首歌拉完就关连接（线上实录 9.5MB / 70ms，
+ * res 标记 aborted=true 只是「客户端先关」，字节其实发完了），
+ * 所以「没有活流」不能证明音频停了，只能用推流比例来判断。
+ */
+function pullDeliveredRatio(rec) {
+  if (!rec) return 0;
+  const total = Number(rec.contentLength) || 0;
+  const sent = Number(rec.bytesSent) || 0;
+  if (total <= 100000 || sent <= 0) return 0; // 128B 尾部探测不算
+  return Math.min(1, sent / total);
+}
+
+/** 最近一次给这个文件推流的记录（audioLog 只留 20 条，同一首歌的连接都在里面） */
+function lastAudioPullFor(file) {
+  if (!file) return null;
+  for (let i = audioLog.length - 1; i >= 0; i--) {
+    const r = audioLog[i];
+    if (r && r.file === file && pullDeliveredRatio(r) > 0) return r;
+  }
+  return null;
+}
+
+async function maybeRecoverStalled(cur, verdict, total) {
+  const obs0 = verdict.obs || {};
+  if (process.env.JB_STALL_DEBUG) {
+    log(
+      'warn',
+      `[stall debug] playing=${state.playing} hasKey=${!!(cur && cur.streamKey)} idle=${obs0.idleCount} limit=${CONFIG.stallIdlePolls} prog=${obs0.progPos} played=${cur && cur.startedAt ? Math.round((Date.now() - cur.startedAt) / 1000) : 'noStartedAt'} total=${total} curDur=${cur && cur.duration} retries=${cur && cur.stuckRetries}`
+    );
+  }
+  if (!state.playing || !cur || !cur.streamKey) return false;
+  const limit = Number(CONFIG.stallIdlePolls);
+  if (!limit || limit <= 0) return false; // 0 = 关闭自愈
+  const obs = verdict.obs || {};
+  if ((obs.idleCount || 0) < limit) return false;
+
+  // ① 治本：音频长连接还活着 = 只是引擎读不到状态，不是真断流。
+  //    以前不看这条就重推，playUrl 没有断点续播，等于把歌从 0 再放一遍。
+  const live = hasLiveAudioStream(cur.streamKey);
+  if (live) {
+    if (Date.now() - lastStallSkipLogAt > 30000) {
+      lastStallSkipLogAt = Date.now();
+      log('info', `《${cur.name}》状态读取中断 ${Math.round((obs.idleCount * (CONFIG.pollIntervalMs || 2000)) / 1000)}s，但音频长连接仍在（已推 ${Math.round(live.bytesSent / 1024)} KB / ${Math.round((Date.now() - live.at) / 1000)}s）→ 不重推，等状态自恢复`);
+    }
+    return false;
+  }
+
+  /**
+   * ② 状态盲区 ≠ 掉线（2026-11-16 修）。
+   * 线上实录：音箱把整首歌拉完就关连接，此时 /player/status 又恰好全零，
+   * 老规则「idle 攒够 + 没有活流」就重推 —— playUrl 没有断点续播，歌从 0 重放，
+   * 用户听到的就是「断一下又重复一遍」（11-16《我们的爱》287s 播到 232s 被拉回 0，
+   * 4 分钟后又来一次，最后超时切歌）。只要这次已经给音箱推过一半以上字节，
+   * 就说明音频早已完整到手，关连接只是收尾 —— 交给挂钟判尾，绝不重推。
+   */
+  const pull = lastAudioPullFor(cur.streamKey);
+  const delivered = pullDeliveredRatio(pull);
+  if (delivered >= 0.5) {
+    if (Date.now() - lastBlindSkipLogAt > 30000) {
+      lastBlindSkipLogAt = Date.now();
+      log('info', `《${cur.name}》状态读取中断 ${Math.round((obs.idleCount * (CONFIG.pollIntervalMs || 2000)) / 1000)}s，但本曲已推给音箱 ${Math.round(delivered * 100)}%（${Math.round(pull.bytesSent / 1024)} KB / ${Math.round(pull.contentLength / 1024)} KB）→ 判为状态盲区，不重推，等挂钟判尾`);
+    }
+    return false;
+  }
+
+  // ③ 重推会 resetPlaybackObservation()，之后 progPos 恒为 0；
+  //    老代码在这里卡死，二次重推永远不触发，只能空等超时（11-05/11-09 实录静音 3~4.5 分钟）。
+  //    「已经推过一次」本身就是播过的证据，放行；首次起播失败仍按原门槛拦住。
+  if ((obs.progPos || 0) < 5 && !cur.lastStallPushAt) return false;
+  /**
+   * 曲尾保护：离结束只剩 20 秒时，读不到状态是 L17A 的**常态**（A 面最后几秒常全零），
+   * 交给正常结束判定，别在这时候重推。
+   * ⚠️ 必须写成"剩余秒数"，不能用 `elapsed >= total - 20` —— 时长很短（或没量出来）时
+   * 那个表达式会变成负数恒成立，导致永远不重推（2026-11-02 测试踩到）。
+   */
+  const dur = Number(cur.duration) || Number(total) || 0;
+  const playedSec = Math.round((Date.now() - (cur.startedAt || Date.now())) / 1000);
+  if (dur > 20 && dur - playedSec <= 20) return false;
+  if ((cur.stuckRetries || 0) >= STALL_MAX_RETRIES) return false;
+  // ④ 冷却：一次重推后至少给 60s，别让连续几次 idle 把一首歌切成好几段
+  if (cur.lastStallPushAt && Date.now() - cur.lastStallPushAt < STALL_REPUSH_COOLDOWN_MS) return false;
+
+  cur.stuckRetries = (cur.stuckRetries || 0) + 1;
+  const idleSec = Math.round((obs.idleCount * (CONFIG.pollIntervalMs || 2000)) / 1000);
+  log(
+    'warn',
+    `《${cur.name}》播放停滞 ${idleSec}s（已播到 ${Math.round(obs.progPos)}s），自动重推第 ${cur.stuckRetries} 次`
+  );
+  // 重推前再确认一次：这中间用户可能已经点了别的歌 / 按了停止
+  if (state.current !== cur || !state.playing) return false;
+  try {
+    if (CONFIG.forceVolume) await ENGINE.setVolume(CONFIG.volume).catch(() => {});
+    await ENGINE.playUrl(`${publicBase()}/audio/${cur.streamKey}`);
+  } catch (e) {
+    // ⑤ 失败要回滚：以前先自增再调用，两次失败就把 2 次额度耗光（11-09《天龙八部之宿敌》实录）
+    cur.stuckRetries = Math.max(0, cur.stuckRetries - 1);
+    cur.lastStallPushAt = 0;
+    // 别再空等一整首：把兜底提前到 30s，让队列能继续往下走（特例：失败后提前兜底）
+    state.expectedEnd = Math.min(state.expectedEnd || Infinity, Date.now() + 30000);
+    log('warn', `自动重推失败（${e.message}），回滚重试额度并把超时兜底提前到 30s`);
+    return false;
+  }
+  if (state.current !== cur) return true; // 重推期间被切歌/停止
+  resetPlaybackObservation(); // 重推是从 0 开始，旧进度与判定观测都必须清掉
+  cur.startedAt = Date.now();
+  state.startedAt = cur.startedAt;
+  state.playing = true;
+  cur.lastStallPushAt = cur.startedAt;
+  cur.stallPushPendingAt = cur.startedAt;
+  // ⑥ 不再无条件顺延整首：先只给「确认窗口」，等 confirmStallRepush() 看到音箱
+  //    真的重新拉流，才按整首时长重设；重推失败就 25s 内切歌，不再空转 4~5 分钟。
+  //    特例：确认窗口是临时兜底，不是「算整首时长」，所以不走 expectedEndFor()。
+  state.expectedEnd = Date.now() + STALL_CONFIRM_MS + 5000;
+  log('info', `已重推《${cur.name}》（从 0 重新开始），等待音箱重新拉流确认`);
+  return true;
 }
 
 async function startPlaying(item) {
@@ -3634,6 +4950,8 @@ async function startPlaying(item) {
     // 部分音箱的 HTTP 栈对 URL 里的百分号编码处理不可靠，用哈希可彻底规避。
     const ext = (path.extname(r.file).slice(1) || 'mp3').toLowerCase();
     const streamName = `${r.key}.${ext}`;
+    // 记住推流名：播放停滞时要靠它原样重推（不能重新算 key，否则可能换文件）
+    item.streamKey = streamName;
     const url = `${publicBase()}/audio/${streamName}`;
     log('info', `推流 → ${url}${r.fromCache ? '（本地缓存命中）' : ''}`);
 
@@ -3688,7 +5006,7 @@ async function startPlaying(item) {
       r.duration || estimateDurationSec(r.bytes, r.br || CONFIG.br) || 0;
     const fallbackSec = item.duration || 240;
     if (!item.duration) log('warn', `《${item.name}》测不出真实时长，兜底按 ${fallbackSec}s 处理`);
-    state.expectedEnd = Date.now() + (fallbackSec + CONFIG.overtimeGraceSec) * 1000;
+    state.expectedEnd = expectedEndFor(item);
     log('info', `已推流，时长 ${item.duration ? Math.round(item.duration) + 's（实测）' : fallbackSec + 's（兜底）'}，超时宽限 ${CONFIG.overtimeGraceSec}s`);
 
     item.progress = 100;
@@ -3703,7 +5021,7 @@ async function startPlaying(item) {
  * ------------------------------------------------------------
  * 用户报的「加了歌，队列却还是空的」就出在这里：原先任何失败都会
  * ①把曲目从队列里永久移除 ②只往 history 里塞一条"失败"，
- * 而限流冷却恰好是**必然会发生**的常态（GD Studio 挂在 Cloudflare 后，
+ * 而取链失败恰好是**必然会发生**的常态（网络抖动、会员权益临时不可用、
  * 密集请求就 503 → 60 秒冷却）。结果就是点一首没一首，界面上什么都看不见。
  *
  * 现在：限流/网络这类"可恢复"错误 → 曲目**放回队首**，等冷却结束自动重试；
@@ -3772,9 +5090,9 @@ function handleStartFailure(item, e) {
     // 放回队首（原样保留点歌人，队列顺序不乱）
     if (!state.queue.some((q) => q.qid === item.qid)) state.queue.unshift(item);
 
-    // 限流冷却 → 等冷却结束再来；其他错误 → 稍等一会儿再试
-    const coolMs = cooldownLeftSec() * 1000;
-    const waitMs = Math.max(3000, coolMs + 1500);
+    // 可恢复错误 → 稍等一下重试（GD 移除后没有"冷却周期"了，只有固定退避）
+    // 退避随重试次数递增，避免网络抖动时 3 秒一次地连打 QQ。
+    const waitMs = Math.max(3000, 2000 * Math.max(1, tries));
     state.nextRetryAt = Date.now() + waitMs;
     const waitSec = Math.round(waitMs / 1000);
     state.notice = {
@@ -3821,6 +5139,10 @@ function prefetch() {
     if (q.status !== 'pending') continue;
     // 已经反复失败的先别预热（等正式起播时再走重试逻辑，别浪费重试预算）
     if ((q.tries || 0) >= (Number(CONFIG.maxTries) || 5)) continue;
+    // 预热刚失败过的先歇一会儿。
+    // ⚠️ 预热失败**不占用** tries（见下面 catch），所以没有这条就会每轮轮询重试一次，
+    //    变成打 QQ 接口的死循环。
+    if (q.prefetchFailedAt && Date.now() - q.prefetchFailedAt < PREFETCH_BACKOFF_MS) continue;
     if (inflight.has(q.qid)) {
       n++;
       continue;
@@ -3841,6 +5163,8 @@ function prefetch() {
         // 预热只是为了"快一点"，失败了不能占用正式起播的重试次数
         q.status = 'pending';
         q.lastError = e.message;
+        // 记一个退避时间戳：否则每轮轮询都会重打一次音源（见上面 prefetch 里的判定）
+        q.prefetchFailedAt = Date.now();
         log('debug', `预热失败《${q.name}》：${e.message}`);
       } finally {
         inflight.delete(q.qid);
@@ -3862,18 +5186,15 @@ function startScheduler() {
 // ---------------------------------------------------------------- 播放引擎初始化
 
 async function initEngine() {
-  ENGINE = CONFIG.engine.type === 'xiaomusic' ? new XiaomusicEngine(CONFIG) : new SongloftEngine(CONFIG);
+  ENGINE = new SongloftEngine(CONFIG);
   if (!ENGINE.configured) {
     state.engineOk = false;
-    state.engineErr =
-      CONFIG.engine.type === 'songloft'
-        ? '未配置 songloft 账号密码（config.json → engine.username/password）'
-        : '未配置 xiaomusic 地址';
+    state.engineErr = '未配置 songloft 账号密码（config.json → engine.username/password）';
     log('warn', state.engineErr);
     return false;
   }
   try {
-    if (ENGINE instanceof SongloftEngine) await ENGINE.ensureToken();
+    await ENGINE.ensureToken();
     const list = await ENGINE.devices();
     state.devices = list.map((d) => ({
       id: deviceIdOf(d),
@@ -3955,10 +5276,119 @@ async function serveStatic(res, filePath) {
   }
 }
 
+/**
+ * 音频拉流日志（专门用来查"播放卡顿"）
+ * ============================================================
+ * 为什么需要：音箱是黑盒，卡顿时既不能登 NAS 看 docker logs，也看不到音箱在干什么。
+ * 唯一能观测的就是「它向我们拉了多少、拉完没有、什么时候断开」。
+ * 只留最近 40 条，随 `/api/diag` 返回（不落盘、不占内存）。
+ */
+const audioLog = [];
+function pushAudioLog(rec) {
+  audioLog.push(rec);
+  if (audioLog.length > 40) audioLog.shift();
+}
+
+/**
+ * 正在向音箱推流的长连接（rec → ReadStream）。
+ * ------------------------------------------------------------------
+ * 2026-11-09 排障结论：音箱用一条 HTTP 长连接按播放速率把整首歌拉走
+ * （实测一条连接能活 27s / 94s / 167s），连接**没关**就说明音频还在流。
+ * 而引擎的 MIoT 状态通道会间歇性读不到设备（回 idle/0/0），这不是断流。
+ * 以前把「读不到状态」当成「音频断了」就重推 playUrl —— 那个接口没有
+ * 断点续播，重推 = 从 0 开始，用户听到的就是「断一下又从头重复一遍」。
+ * 所以重推之前先看这里：只要还有活着的长连接，就绝不重推。
+ */
+const liveAudioStreams = new Map();
+
+/**
+ * 半开 TCP 不触发 res.on('close')，探测请求会留下「只推了 64KB 就再无写入」的僵尸连接
+ * （11-09 线上实录挂了 6 条，最长 995 秒）。僵尸会被当成「有活流」，该重推时反而被拦住。
+ * 所以每次查询前先按「最后一次写入时间」清一遍。
+ */
+function liveStreamTtlMs() {
+  const envSec = Number(process.env.JB_LIVE_STREAM_TTL_SEC);
+  const sec = Number.isFinite(envSec) && envSec > 0
+    ? envSec
+    : (Number(CONFIG.liveStreamTtlSec) || 60);
+  return Math.max(5000, sec * 1000);
+}
+
+function pruneLiveAudioStreams() {
+  const ttl = liveStreamTtlMs();
+  const now = Date.now();
+  let removed = 0;
+  for (const rec of liveAudioStreams.keys()) {
+    if (now - (rec.lastWriteAt || rec.at) > ttl) {
+      rec.ended = true;
+      liveAudioStreams.delete(rec);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+function trackAudioStream(rec, src) {
+  liveAudioStreams.set(rec, src);
+  src.on('data', (chunk) => {
+    // 客户端关连接后读流还会继续吐数据（pipe 被 unpiped 但没 destroy），
+    // 不设这道闸，bytesSent 会一路涨到文件总长，把「服务器读完了」误报成「已经发货」。
+    if (rec.ended || rec.aborted) return;
+    rec.bytesSent += chunk.length;
+    rec.lastWriteAt = Date.now();
+  });
+  src.on('error', () => liveAudioStreams.delete(rec));
+  return src;
+}
+
+/** 有没有还在流的音频长连接？since>0 只认「这之后新开的」；largeOnly 过滤 128B 尾部探测。 */
+function hasLiveAudioStream(file, since = 0, largeOnly = false) {
+  pruneLiveAudioStreams();
+  for (const rec of liveAudioStreams.keys()) {
+    if (file && rec.file !== file) continue;
+    if (rec.ended || rec.aborted || !(rec.bytesSent > 0)) continue;
+    if (rec.at < since) continue;
+    if (largeOnly && !(rec.contentLength > 100000)) continue;
+    return rec;
+  }
+  return null;
+}
+
 /** 音频服务（支持 Range，音箱 seek 需要） */
 async function serveAudio(req, res, fileName) {
   const decoded = decodeURIComponent(fileName);
   const base = path.basename(decoded);
+  const t0 = Date.now();
+  const rec = {
+    at: t0,
+    file: base,
+    method: req.method,
+    ua: String(req.headers['user-agent'] || '').slice(0, 48),
+    range: String(req.headers.range || '').slice(0, 40),
+    status: 0,
+    contentLength: 0,
+    ms: 0,
+    closedMs: 0,
+    aborted: false,
+    bytesSent: 0,
+    lastWriteAt: t0,
+    ended: false,
+  };
+  pushAudioLog(rec);
+  res.on('finish', () => {
+    rec.status = res.statusCode;
+    rec.ms = Date.now() - t0;
+  });
+  res.on('close', () => {
+    rec.closedMs = Date.now() - t0;
+    rec.ended = true; // 先标记，后面的 data 事件不再计入 bytesSent
+    const src = liveAudioStreams.get(rec);
+    liveAudioStreams.delete(rec);
+    if (src && typeof src.destroy === 'function') {
+      try { src.destroy(); } catch {} // 客户端走了就别再把整首歌读完
+    }
+    if (!res.writableFinished) rec.aborted = true;
+  });
 
   // 内置静音（「停止」的兜底音源）：现场生成，不落盘
   if (base === SILENCE_NAME) {
@@ -4008,7 +5438,8 @@ async function serveAudio(req, res, fileName) {
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'public, max-age=86400',
     });
-    fs.createReadStream(full, { start, end }).pipe(res);
+    rec.contentLength = end - start + 1;
+    trackAudioStream(rec, fs.createReadStream(full, { start, end })).pipe(res);
     return;
   }
 
@@ -4018,7 +5449,8 @@ async function serveAudio(req, res, fileName) {
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'public, max-age=86400',
   });
-  fs.createReadStream(full).pipe(res);
+  rec.contentLength = st.size;
+  trackAudioStream(rec, fs.createReadStream(full)).pipe(res);
 }
 
 async function handle(req, res) {
@@ -4033,21 +5465,29 @@ async function handle(req, res) {
   }
 
   // ---- 封面代理（同源，避免前端跨域）
+  // GD 移除后只走 QQ 自己的封面 CDN：`T002R300x300M000<album.mid>.jpg`。
+  // 拿不到就 404，前端会自动退化成 🎵 占位，不影响任何功能。
+  // ---- 封面：QQ CDN 或 NAS 文件内嵌的专辑图 ----
   if (p === '/api/cover') {
+    const localKey = u.searchParams.get('local') || '';
+    if (localKey) return serveLocalCover(res, localKey, u.searchParams.get('backfill') === '1');
     const id = u.searchParams.get('id') || '';
-    const source = u.searchParams.get('source') || 'netease';
     if (!id) return send(res, 400, { error: 'missing id' });
-    try {
-      const r = await fetch(`${gdApi()}?types=pic&source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}&size=300`, {
-        headers: { 'User-Agent': CONFIG.userAgent },
-        signal: AbortSignal.timeout(12000),
-      });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const buf = Buffer.from(await r.arrayBuffer());
-      return send(res, 200, buf, { 'Content-Type': r.headers.get('content-type') || 'image/jpeg', 'Cache-Control': 'public,max-age=86400' });
-    } catch {
-      return send(res, 404, { error: 'no cover' });
-    }
+    return proxyQqCover(res, id);
+  }
+
+  // ---- 歌手头像（歌手榜用，同源代理 + 磁盘缓存）
+  if (p === '/api/singer/avatar') {
+    let mid = (u.searchParams.get('mid') || '').trim();
+    const name = (u.searchParams.get('name') || '').trim();
+    if (!mid && name) mid = await resolveSingerMid(name);
+    if (!mid) return send(res, 404, { error: 'no singer' });
+    const buf = await fetchSingerAvatar(mid);
+    if (!buf) return send(res, 404, { error: 'no avatar' });
+    return send(res, 200, buf, {
+      'Content-Type': 'image/jpeg',
+      'Cache-Control': 'public,max-age=2592000',
+    });
   }
 
   // ---- API
@@ -4071,16 +5511,15 @@ async function handle(req, res) {
       // 本地优先：已缓存的置顶并打标，曲库里独有的（在线源搜不到/已下架）也一并列出来
       const list = decorateWithLocal(kw, online);
       state.runtime.searchCount += 1;
-      // 音源在限流冷却时会静默返回空 —— 明确告诉前端"这不是没有，是查不到"
-      const cooling = cooldownLeftSec();
       return send(res, 200, {
         q: kw,
         count: list.length,
         localCount: list.filter((x) => x.cached).length,
         onlineCount: online.length,
-        warning: !online.length && cooling > 0
-          ? `音源正在限流（剩 ${cooling} 秒），下面只显示 NAS 曲库里的结果`
+        warning: !online.length
+          ? 'QQ 音源这次没返回结果（多半是短暂限流），已自动重试；稍后再点一次搜索即可。下面只显示 NAS 曲库里的结果'
           : undefined,
+        retryable: !online.length && qqUsable(),
         results: list,
         stats: libraryStats(),
       });
@@ -4103,43 +5542,85 @@ async function handle(req, res) {
     }
   }
 
-  // ---- 排行榜（QQ 音乐榜单）：只读，带缓存；点歌仍走 /api/enqueue
-  //   GET /api/toplist                      → 榜单列表（30 个）
-  //   GET /api/toplist?topId=26&n=50        → 某个榜的曲目
-  //   加 &force=1 可强制刷新（前端「刷新」按钮）
-  if (p === '/api/toplist' && (req.method === 'GET' || req.method === 'POST')) {
+  // ---- 搜索建议（点歌框边打字边给候选）
+  //   GET /api/suggest?q=周杰
+  //   免签名免登录，所以我们不校验 QQ 凭据；失败一律回空列表 ——
+  //   建议是"锦上添花"，它挂了绝不能把用户的搜索框搞成报错。
+  if (p === '/api/suggest' && req.method === 'GET') {
+    const q = (u.searchParams.get('q') || '').trim();
+    if (!q) return send(res, 200, { q: '', items: [] });
+    try {
+      const items = await qqSuggest(q);
+      return send(res, 200, { q, count: items.length, items });
+    } catch (e) {
+      log('debug', `搜索建议失败（${e.message}）`);
+      return send(res, 200, { q, count: 0, items: [], warning: e.message });
+    }
+  }
+
+  // ---- 歌手热歌（按歌手听）
+  //   GET /api/singer/songs?mid=<歌手mid>&n=10
+  //   mid 来自搜索结果里的 `singerMid`，或搜索建议里的 singer 项
+  if (p === '/api/singer/songs' && (req.method === 'GET' || req.method === 'POST')) {
     const b = req.method === 'POST' ? await readBody(req) : {};
     const pick = (k) => (b[k] != null && b[k] !== '' ? b[k] : u.searchParams.get(k));
-    const rawId = pick('topId');
-    const force = /^(1|true|yes)$/i.test(String(pick('force') || ''));
+    let mid = String(pick('mid') || '').trim();
+    // 只给名字也能查（打榜卡片点头像那条路可能还没有 mid）：服务端反查一次
+    if (!mid) {
+      const nm = String(pick('name') || '').trim();
+      if (nm) mid = (await resolveSingerMid(primarySinger(nm))) || '';
+    }
+    if (!mid) return send(res, 400, { error: '没查到这位歌手的 mid，换个写法搜一下' });
     if (!qqConfigured()) {
       return send(res, 503, { error: '还没配 QQ 音乐账号（点 🔒 → 🎵 QQ 会员音源，填 qm_keyst 和 QQ 号）' });
     }
     try {
-      if (rawId == null || rawId === '') {
-        const r = await qqToplists({ force });
-        return send(res, 200, { ok: true, ...r });
-      }
-      const r = await qqToplist(rawId, pick('n'), { force });
-      // 标出"NAS 里已经有"的曲目：点下去秒播、不占音源额度（缓存里存的是干净数据，这里现算）
-      const songs = r.songs.map((x) => ({ ...x, cached: !!findLocal(x) }));
-      return send(res, 200, { ok: true, topId: Number(rawId), ttlMin: Math.round(toplistTtlMs() / 60000), ...r, songs });
+      const songs = await qqSingerSongs(mid, pick('n'));
+      // 标出"NAS 里已经有"的：点下去秒播、不占音源额度
+      return send(res, 200, {
+        ok: true,
+        mid,
+        name: String(pick('name') || ''),
+        count: songs.length,
+        songs: songs.map((x) => ({ ...x, cached: !!findLocal(x) })),
+      });
     } catch (e) {
-      return send(res, 502, { error: `榜单拉取失败：${e.message}` });
+      return send(res, 502, { error: `歌手热歌拉取失败：${e.message}` });
     }
   }
+
 
   // ---- NAS 曲库：列表 / 重扫 / 删除 / 单曲直链
   if (p === '/api/library' && req.method === 'GET') {
     const q = (u.searchParams.get('q') || '').trim();
     const limit = Math.max(1, Math.min(500, Number(u.searchParams.get('limit')) || 200));
     const offset = Math.max(0, Number(u.searchParams.get('offset')) || 0);
-    return send(res, 200, libraryList({ q, limit, offset }));
+    const sort = (u.searchParams.get('sort') || 'recent').trim().toLowerCase();
+    return send(res, 200, libraryList({ q, limit, offset, sort }));
   }
 
   if (p === '/api/library/rescan' && req.method === 'POST') {
     const n = await scanLocalLibrary();
     return send(res, 200, { ok: true, count: n, stats: libraryStats() });
+  }
+
+  if (p === '/api/library/covers/status' && req.method === 'GET') {
+    return send(res, 200, coverFillStatus());
+  }
+
+  // 批量补封面：一次把整库的 album.mid 和图片都缓存下来（体量大，必须后台跑）
+  if (p === '/api/library/covers/backfill' && req.method === 'POST') {
+    const b = await readBody(req);
+    return send(
+      res,
+      200,
+      runCoverFill({ limit: Number(b.limit) || 0, gapMs: Number(b.gapMs) || 2500, force: !!b.force })
+    );
+  }
+
+  if (p === '/api/library/covers/stop' && req.method === 'POST') {
+    coverFill.stopFlag = true;
+    return send(res, 200, { ...coverFillStatus(), stopping: coverFill.running });
   }
 
   if (p === '/api/library/delete' && req.method === 'POST') {
@@ -4166,25 +5647,10 @@ async function handle(req, res) {
     // 上一次「定时关闭」按住的调度器也一起松开 —— 人都来点歌了，当然是要听
     if (state.sleepHold) clearSleepHold(`有人点歌：${item.requester || '匿名'}`);
     const cached = !!findLocal(item);
-    // NAS 曲库已有 → 不用碰音源，冷却也不影响，立刻播
-    if (cached || cooldownLeftSec() === 0) {
-      prefetch();
-      setTimeout(() => tick(), 50);
-    } else {
-      const waitSec = cooldownLeftSec();
-      // 队首要是这首"已缓存"的，tick 会无视冷却直接播，提示里就别乱说等 60 秒
-      state.nextRetryAt = RATE.cooldownUntil + 1500;
-      const headCached = !!findLocal(state.queue.find((q) => q.status !== 'failed') || {});
-      state.notice = {
-        level: 'warn',
-        text: `音源正在限流冷却中，《${item.name}》已排进队列，约 ${waitSec} 秒后自动开始播放。`,
-        at: Date.now(),
-      };
-      log('warn', `音源冷却中（剩 ${waitSec}s），《${item.name}》已入队等待自动重试`);
-      persist();
-      if (!headCached) setTimeout(() => tick().catch(() => {}), waitSec * 1000 + 1500);
-      else setTimeout(() => tick(), 50);
-    }
+    // GD 移除后不再有"音源冷却"这回事：点了就立刻调度。
+    // 取不到链会走 startPlaying 的可恢复重试（退避 + 放回队首），不用在这里预判。
+    prefetch();
+    setTimeout(() => tick(), 50);
     // 聊天室里播报一句，让大家知道谁点了什么（也让聊天室有"场上的上下文"）
     sysChat(`${item.requester} 点了一首《${item.name}》`);
     return send(res, 200, {
@@ -4192,7 +5658,7 @@ async function handle(req, res) {
       item: { qid: item.qid, name: item.name, artist: item.artist, cached },
       queueLength: state.queue.length,
       cached,
-      cooldownLeftSec: cached ? 0 : cooldownLeftSec(),
+      cooldownLeftSec: 0, // @deprecated 恒为 0（GD 冷却机制已删除），保留字段兼容旧前端
     });
   }
 
@@ -4312,6 +5778,7 @@ async function handle(req, res) {
    *   { minutes: 30 }                 → 30 分钟后关
    *   { at: '23:30', repeat: false }  → 到点关（今天已过就顺延到明天）
    *   { at: '23:30', repeat: true }   → 每天都关
+   *   { ats: ['12:00','18:00'], repeat: true } → 每天关两次（多时段，最多 4 个；自动挑最近的一个）
    *   { cancel: true }                → 取消定时
    *   { resume: true }                → 已经关过了，接着放（队列里还有歌就续上）
    *   {}                              → 只查询
@@ -4327,6 +5794,7 @@ async function handle(req, res) {
       const r = await setSleepTimer({
         minutes: b.minutes,
         at: b.at,
+        ats: b.ats,
         repeat: b.repeat,
         by: b.by || b.requester,
         cancel: !!b.cancel,
@@ -4406,7 +5874,7 @@ async function handle(req, res) {
   /**
    * 管理员：写入 / 更新 / 清除 QQ 音乐凭据，并当场自测。
    * body { pin, key?, uin?, quality?, clear?, test? }
-   *   key / uin 留空 = 不改；clear=true = 清掉回落 GD；test 默认 true
+   *   key / uin 留空 = 不改；clear=true = 清掉凭据（之后只剩 NAS 曲库可播）；test 默认 true
    * 凭据只落 <dataDir>/runtime-config.json，不回显、不进日志。
    */
   if (p === '/api/admin/qq' && req.method === 'POST') {
@@ -4428,7 +5896,7 @@ async function handle(req, res) {
       CONFIG.qq = { ...DEFAULT_CONFIG.qq };
       deadSources.delete('qq');
       QQG.lastErr = '';
-      log('warn', 'QQ 音乐凭据已清除，音源回落到 GD');
+      log('warn', 'QQ 音乐凭据已清除 —— 之后只能播 NAS 曲库里已有的歌');
       return send(res, 200, { ok: true, cleared: true, qq: qqStatus() });
     }
 
@@ -4466,6 +5934,38 @@ async function handle(req, res) {
     if (!requireAdmin(req, res, b)) return;
     const test = await qqSelfTest(String(b.q || '').trim() || undefined);
     return send(res, 200, { ok: test.ok, qq: qqStatus(), test });
+  }
+
+  // ---- 扫码登录：`qm_keyst` 约 24h 失效，扫码是唯一的无痛续期方式
+  //   POST /api/admin/qq/qr        → { ok, id, image(dataURL), expiresInSec }
+  //   GET  /api/admin/qq/qr/poll?id=&（x-admin-pin 头）→ { state, ... }
+  //   state: waiting / scanned / expired / ok / error
+  if (p === '/api/admin/qq/qr' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+    try {
+      const r = await qqLoginStart();
+      log('info', '已生成 QQ 登录二维码（等手机扫码）');
+      return send(res, 200, { ok: true, ...r });
+    } catch (e) {
+      log('warn', `生成登录二维码失败：${e.message}`);
+      return send(res, 502, { error: `二维码生成失败：${e.message}` });
+    }
+  }
+  if (p === '/api/admin/qq/qr/poll' && req.method === 'GET') {
+    // GET 没有 body，口令从 x-admin-pin 头取
+    if (!requireAdmin(req, res, null)) return;
+    const id = String(u.searchParams.get('id') || '');
+    if (!id) return send(res, 400, { error: '缺少 id' });
+    try {
+      const r = await qqLoginPoll(id);
+      // 成功时把最新状态一起带上，前端不用再拉一次
+      if (r.state === 'ok') return send(res, 200, { ...r, qq: qqStatus() });
+      return send(res, 200, r);
+    } catch (e) {
+      log('warn', `扫码轮询失败：${e.message}`);
+      return send(res, 502, { state: 'error', error: e.message });
+    }
   }
 
   // 管理员：看当前昵称被谁占着
@@ -4538,9 +6038,18 @@ async function handle(req, res) {
     return send(res, 200, { ...r, by: nick });
   }
 
+  /**
+   * 清空待播队列 —— **仅限管理员**（2026-11-04 用户要求收回）。
+   * 之前谁都能点，一个人手滑就把全场排的歌全清了；现在必须带口令。
+   * 普通人想「别放了」仍可走 /api/stop（那条本来就是全员可用）。
+   */
   if (p === '/api/clear' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+    const n = state.queue.length;
     clearQueue();
-    return send(res, 200, { ok: true });
+    if (n) log('info', `管理员清空了待播队列（${n} 首）`);
+    return send(res, 200, { ok: true, cleared: n });
   }
 
   /**
@@ -4648,6 +6157,121 @@ async function handle(req, res) {
   }
 
   // ---- 诊断：把引擎的原始状态透传出来（默认只回看缓存，不打扰正在播放的流）
+  // ---- 排障：QQ 账号权益体检（只读，不下发凭据）
+  //   GET /api/diag/qq[?mid=&mediaMid=&quality=320k]
+  //
+  //   「会员歌放不了」有两种完全不同的原因，长得一模一样，必须分开判：
+  //     ① `qm_keyst` 过期（约 24h）→ 免费歌照样出链，会员歌一律 104003
+  //     ② key 有效但账号没有对应权益（绿钻 / 付费音乐包是两个会员）
+  //   这里一次问三件事：
+  //     A. `music.UserInfo.userInfoServer` → 已登录吗、什么等级、到期时间（未登录回 code 1000）
+  //     B. 目标曲目取链，**只带 body 里的 authst**（= 现在线上就是这样）
+  //     C. 同一首歌，**额外带上 Cookie 头** —— 如果 B 失败而 C 成功，说明缺的是 Cookie
+  if (p === '/api/diag/qq' && req.method === 'GET') {
+    const c = qqCfg();
+    if (!qqConfigured()) return send(res, 503, { error: '还没配 QQ 音乐账号' });
+    const mid = String(u.searchParams.get('mid') || '002qU5aY3Qu24y'); // 默认《青花瓷》：pay_play=1
+    const mediaMid = String(u.searchParams.get('mediaMid') || '0015zR8B3gjJLl');
+    const spec = QQ_Q[String(u.searchParams.get('quality') || qqQuality())] || QQ_Q['320k'];
+    const cookie = `uin=o${c.uin}; qm_keyst=${c.key}`;
+    const base = String(process.env.JB_QQ_API || 'https://u.y.qq.com').replace(/\/+$/, '');
+
+    // A) 账号信息：三种送法都试（cookie / body / both）
+    let account = null;
+    try {
+      const probe = await qqProbeAccount();
+      const anyOk = ['cookie', 'body', 'both'].some((k) => probe[k] && probe[k].loggedIn);
+      account = {
+        // 兼容旧字段：取最能代表结论的那一个
+        code: probe.both && probe.both.code != null ? probe.both.code : probe.cookie && probe.cookie.code,
+        loggedIn: anyOk,
+        nick: (probe.both && probe.both.nick) || '',
+        vip: (probe.both && probe.both.vip) || null,
+        variants: probe,
+        verdict: anyOk
+          ? 'key 有效（QQ 认这把 key）'
+          : 'key 不被 QQ 承认（三种带法都是未登录）→ key 已过期，或这根本不是 QQ 音乐的 key',
+      };
+    } catch (e) {
+      account = { error: e.message };
+    }
+
+    // B / C) 取链对照（带不带 Cookie）
+    const vkeyOnce = async (withCookie) => {
+      const body = JSON.stringify({
+        req_0: {
+          module: 'vkey.GetVkeyServer',
+          method: 'CgiGetVkey',
+          param: {
+            filename: [spec.prefix + mediaMid + spec.ext],
+            guid: qqGuid(),
+            songmid: [mid],
+            songtype: [0],
+            uin: String(c.uin),
+            loginflag: 1,
+            platform: '20',
+          },
+        },
+        comm: { qq: String(c.uin), authst: String(c.key), ct: '26', cv: '2010101', v: '2010101' },
+      });
+      const headers = { 'User-Agent': CONFIG.userAgent, 'Content-Type': 'application/json' };
+      if (withCookie) headers.Cookie = cookie;
+      const r = await fetch(`${base}/cgi-bin/musics.fcg?format=json&sign=${qqSign(body)}`, {
+        method: 'POST',
+        headers,
+        body,
+        signal: AbortSignal.timeout(12000),
+      });
+      const j = JSON.parse(await r.text());
+      if (j.code !== 0) return { code: j.code, purl: '', result: '', err: '接口 code 非 0' };
+      const info = j?.req_0?.data?.midurlinfo?.[0] || {};
+      const purl = String(info.purl || '');
+      return {
+        code: j.code,
+        purl: purl ? '有' : '空',
+        result: String(info.result ?? ''),
+        errMsg: String(info.errtype || info.msg || ''),
+        filename: spec.prefix + mediaMid + spec.ext,
+      };
+    };
+
+    let plain = null;
+    let withCookie = null;
+    try {
+      plain = await vkeyOnce(false);
+    } catch (e) {
+      plain = { error: e.message };
+    }
+    try {
+      withCookie = await vkeyOnce(true);
+    } catch (e) {
+      withCookie = { error: e.message };
+    }
+
+    return send(res, 200, {
+      ok: true,
+      uin: qqMaskUin(c.uin),
+      quality: String(u.searchParams.get('quality') || qqQuality()),
+      song: { mid, mediaMid, filename: spec.prefix + mediaMid + spec.ext },
+      account,
+      vkey: {
+        /** 现在的线上行为：只把 authst 放在 body 里 */
+        bodyOnly: plain,
+        /** 额外带 Cookie: uin=o<uin>; qm_keyst=<key> */
+        withCookie,
+      },
+      hint:
+        plain && plain.purl === '空' && withCookie && withCookie.purl === '有'
+          ? '★ 缺的是 Cookie 头：body 里的 authst 不够，取链要带 Cookie'
+          : plain && plain.purl === '有'
+            ? '这条曲目现在就能取到链'
+            : account && account.loggedIn === false
+              ? '★ 这把 key 不被 QQ 音乐承认（三种带法都是未登录）：要么已过期，要么不是音乐侧的 key。' +
+                '手填从 y.qq.com cookie 复制的 qm_keyst 是目前唯一确认可行的方式；扫码拿到的 graph 域 p_skey 实测不可用'
+              : 'key 有效但这条曲目取不到链 —— 多半是账号缺对应权益（绿钻 / 付费音乐包是两个会员）',
+    });
+  }
+
   if (p === '/api/diag' && req.method === 'GET') {
     const live = u.searchParams.get('live') === '1';
     let raw = null;
@@ -4662,7 +6286,7 @@ async function handle(req, res) {
     return send(res, 200, {
       device: state.deviceInfo,
       current: state.current
-        ? { name: state.current.name, status: state.current.status, measuredSec: state.current.duration || 0, startedAt: state.current.startedAt || 0 }
+        ? { name: state.current.name, status: state.current.status, measuredSec: state.current.duration || 0, startedAt: state.current.startedAt || 0, streamKey: state.current.streamKey || '' }
         : null,
       expectedEndInSec: state.expectedEnd ? Math.round((state.expectedEnd - Date.now()) / 1000) : null,
       obs: state.obs,
@@ -4670,6 +6294,20 @@ async function handle(req, res) {
       lastStatus: state.lastStatus,
       lastRaw: state.lastRaw,
       statusLog: state.statusLog.slice(0, 30),
+      /** 音箱/浏览器最近的拉流记录 —— 卡顿时看它判断是"没拉到"还是"拉完了但播放停住" */
+      audioLog: audioLog.slice(-20),
+      /** 当前仍在流的音频长连接（重推拦截的依据）；idleSec 大的是半开僵尸，会被 TTL 清掉 */
+      liveAudio: [...liveAudioStreams.keys()].map((r) => ({
+        file: r.file, at: r.at, bytes: r.bytesSent,
+        length: r.contentLength, sec: Math.round((Date.now() - r.at) / 1000),
+        idleSec: Math.round((Date.now() - (r.lastWriteAt || r.at)) / 1000),
+      })),
+      /** /player/status 假 idle 的补回统计（hits=补回次数；判尾复核已于 11-12 删除） */
+      minaGuard: {
+        hits: minaGuard.hits,
+        lastResult: minaGuard.lastResult, lastGoodPos: Math.round(minaGuard.lastGoodPos),
+        lastProbeAt: minaGuard.lastProbeAt,
+      },
       parsed: raw ? parseStatus(raw) : null,
       raw,
       err,
@@ -4679,14 +6317,19 @@ async function handle(req, res) {
       sleep: sleepSnapshot(),
       /** 最近一次「停止」是谁按的（排障：明明没人点歌为什么安静） */
       stop: state.lastStop ? { by: state.lastStop.by, at: state.lastStop.at, cleared: state.lastStop.cleared } : null,
-      /** 排行榜：缓存了哪些榜、多久过期、最近一次错误 */
-      toplist: toplistStatus(),
-      /** 音源侧现状：QQ 是否在岗、GD 是否在冷却、哪些源被熔断 */
+      /** 音源侧现状：只剩自建 QQ 源（GD 已于 2026-10-29 移除） */
       sources: {
         qq: qqStatus(),
-        gdCooldownLeftSec: cooldownLeftSec(),
+        /** 被熔断的源（现在只可能是 qq —— 凭据被彻底吊销时会熔断 1 小时） */
         dead: [...deadSources.keys()],
-        config: { sources: CONFIG.sources, searchSources: CONFIG.searchSources },
+        config: {
+          sources: CONFIG.sources,
+          searchSources: CONFIG.searchSources,
+          /** 切歌相关阈值：排查"放完了不切/切早了"时先看这三个数 */
+          overtimeGraceSec: CONFIG.overtimeGraceSec,
+          minPlaySec: CONFIG.minPlaySec,
+          statusBlipHold: CONFIG.statusBlipHold,
+        },
       },
       hint: live ? undefined : '原始状态请加 ?live=1（默认不打扰播放中的流）',
     });
@@ -4780,6 +6423,12 @@ async function handle(req, res) {
 
 let CONFIG;
 
+/**
+ * 凭据文件最后写入时间（ms）。`qm_keyst` 约 24h 失效，靠它提前提示"该重新扫码了"。
+ * 必须在 loadConfig()（main 里调用）之前就有定义，否则 TDZ 会炸。
+ */
+let qqKeySavedAt = 0;
+
 async function main() {
   CONFIG = loadConfig();
   CONFIG.musicDir = resolveDir(CONFIG.musicDir);
@@ -4792,7 +6441,6 @@ async function main() {
   await scanLocalLibrary();
   await restore();
   await restoreChat();
-  loadToplistCache();
   restoreSleepSchedule(); // 「每天 23:30 关」这类设定：容器重建后自动接回来
 
   const server = http.createServer((req, res) => {
@@ -4844,7 +6492,13 @@ if (require.main === module) {
 // 供单元测试引用（避免测试时必须起一个真服务）
 module.exports = {
   decideEnd,
+  // 推流比例：区分「状态读不到」与「确实没推出去」
+  pullDeliveredRatio,
   parseStatus,
+  // 假 idle 复核（纯函数，单测用）
+  isZeroRead,
+  minaSaysPlaying,
+  mergeMinaRead,
   // 进度条防跳（展示层平滑）
   makeDisplayStatus,
   smoothDisplayStatus,
@@ -4853,11 +6507,16 @@ module.exports = {
   flacDurationSec,
   wavDurationSec,
   estimateDurationSec,
+  // 时长自愈：索引里的时长和文件大小对不上就重测
+  plausibleDuration,
   // 曲库相关纯函数
   songKey,
   safeFileName,
   localMatchScore,
   sniffAudio,
+  // 内嵌封面（FLAC PICTURE / MP3 ID3 APIC）
+  readEmbeddedCover,
+  parseApicFrame,
   // 聊天室 / 昵称 / 投票切歌相关纯函数
   normNick,
   votePassed,
@@ -4875,12 +6534,19 @@ module.exports = {
   nextClockAt,
   // QQ 自建音源（签名是纯函数，可离线校验；取链/搜索走网络）
   qqSign,
-  mapTopSong,
-  toplistStatus,
   qqConfigured,
   qqQuality,
   qqStatus,
   qqSearch,
+  qqSearchUnsigned,
+  qqSuggest,
+  qqSingerSongs,
+  // 扫码登录（hash33 是纯函数，可离线校验 token 算法）
+  qqHash33,
+  qqLoginStart,
+  qqLoginPoll,
+  qqLoginExchange,
+  qrSessions,
   qqResolve,
   qqSelfTest,
 };

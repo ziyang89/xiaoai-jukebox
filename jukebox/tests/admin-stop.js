@@ -21,7 +21,7 @@ const NODE = process.execPath;
 const ROOT = path.join(__dirname, '..');
 const APP_PORT = 58188;
 const MOCK_PORT = 58087; // 播放引擎 mock（带 stop/pause + __nostop 开关）
-const MOCK_SRC_PORT = 58086; // 音源 mock
+const MOCK_QQ_PORT = 58086; // 音源 mock
 const RUN_DIR = path.join(__dirname, '.run-admin');
 const MUSIC_DIR = path.join(RUN_DIR, 'music');
 const DATA_DIR = path.join(RUN_DIR, 'data');
@@ -91,6 +91,12 @@ async function cleanup() {
 }
 
 async function main() {
+  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
+  process.env.JB_QQ_UIN = '1000100000';
+  process.env.JB_QQ_QUALITY = '320k';
+  process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
+  process.env.JB_QQ_C_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
   console.log('\n===== 管理员「停止播放」端到端测试 =====\n');
 
   fs.rmSync(RUN_DIR, { recursive: true, force: true });
@@ -109,9 +115,8 @@ async function main() {
       username: 'admin',
       password: 'mock-pass',
     },
-    searchSources: ['netease'],
-    sources: ['netease'],
-    gdApi: `http://127.0.0.1:${MOCK_SRC_PORT}/`,
+    searchSources: ['qq'],
+    sources: ['qq'],
     retry: 1,
     volume: 0,
     pollIntervalMs: 400,
@@ -127,16 +132,16 @@ async function main() {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  srcProc = spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-    env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
+  srcProc = spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
+    env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await waitFor(async () => (await fetch(`${MOCK}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_SRC_PORT}/?types=search&name=x&count=1`)).ok, {
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok, {
     label: 'mock 音源就绪',
     timeout: 10000,
   });
-  check('mock 引擎 + mock 音源启动', true, `:${MOCK_PORT} / :${MOCK_SRC_PORT}`);
+  check('mock 引擎 + mock 音源启动', true, `:${MOCK_PORT} / :${MOCK_QQ_PORT}`);
 
   appProc = spawn(NODE, [path.join(ROOT, 'server.js')], {
     env: { ...process.env, JB_CONFIG: path.join(RUN_DIR, 'config.json') },
@@ -168,6 +173,12 @@ async function main() {
     pubStop0.status === 200 && pubStop0.data.ok === true,
     `HTTP ${pubStop0.status} / ${JSON.stringify(pubStop0.data).slice(0, 90)}`);
 
+  // 「清空待播」2026-11-04 收回成管理员操作：没口令一律拒绝
+  const clr0 = await postJson(`${APP}/api/clear`, {});
+  check('★ 清空队列不带口令被拒（/api/clear → 403）',
+    clr0.status === 403 && clr0.data.needSetup === true,
+    `HTTP ${clr0.status} / ${clr0.data.error}`);
+
   // ---------- ② 设置口令 ----------
   const shortPin = await postJson(`${APP}/api/admin/setup`, { pin: '123' });
   check('口令太短被拒（至少 4 位）', shortPin.status === 400, `HTTP ${shortPin.status}`);
@@ -198,6 +209,14 @@ async function main() {
   check('空口令解锁失败（403）', vEmpty.status === 403, `HTTP ${vEmpty.status}`);
   const vOk = await postJson(`${APP}/api/admin/verify`, { pin: PIN });
   check('正确口令解锁成功', vOk.status === 200 && vOk.data.ok === true);
+
+  // 清空队列：错口令拒绝，对口令放行（2026-11-04 收回成管理员操作）
+  const clrBad = await postJson(`${APP}/api/clear`, { pin: 'wrongpass' });
+  check('★ 清空队列：口令不对被拒（403）', clrBad.status === 403, `HTTP ${clrBad.status} / ${clrBad.data.error}`);
+  const clrOk = await postJson(`${APP}/api/clear`, { pin: PIN });
+  check('★ 清空队列：管理员口令放行（200）',
+    clrOk.status === 200 && clrOk.data.ok === true && clrOk.data.cleared === 0,
+    `HTTP ${clrOk.status} / cleared=${clrOk.data.cleared}`);
 
   // ---------- ④ 停止：掐断 + 清队列 ----------
   const search = await j(`${APP}/api/search?q=` + encodeURIComponent('晴天'));

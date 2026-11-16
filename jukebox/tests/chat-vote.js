@@ -22,7 +22,7 @@ const NODE = process.execPath;
 const ROOT = path.join(__dirname, '..');
 const APP_PORT = 58187;
 const MOCK_PORT = 58086;
-const MOCK_SRC_PORT = 58085;
+const MOCK_QQ_PORT = 58085;
 const RUN_DIR = path.join(__dirname, '.run-chatvote');
 const MUSIC_DIR = path.join(RUN_DIR, 'music');
 const DATA_DIR = path.join(RUN_DIR, 'data');
@@ -106,6 +106,12 @@ async function cleanup() {
 }
 
 async function main() {
+  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
+  process.env.JB_QQ_UIN = '1000100000';
+  process.env.JB_QQ_QUALITY = '320k';
+  process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
+  process.env.JB_QQ_C_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
   console.log('\n===== 聊天室 / 昵称唯一性 / 投票切歌 端到端测试 =====\n');
 
   fs.rmSync(RUN_DIR, { recursive: true, force: true });
@@ -124,9 +130,8 @@ async function main() {
       username: 'admin',
       password: 'mock-pass',
     },
-    searchSources: ['netease', 'kugou'],
-    sources: ['netease', 'kugou'],
-    gdApi: `http://127.0.0.1:${MOCK_SRC_PORT}/`,
+    searchSources: ['qq'],
+    sources: ['qq'],
     retry: 1,
     volume: 0,
     pollIntervalMs: 500,
@@ -149,17 +154,17 @@ async function main() {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  srcProc = spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-    env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
+  srcProc = spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
+    env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_SRC_PORT}/?types=search&name=x&count=1`)).ok, {
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok, {
     label: 'mock 音源就绪', timeout: 10000,
   });
 
   await startApp();
-  check('mock 引擎 + mock 音源 + 点歌台 全部启动', true, `:${MOCK_PORT} / :${MOCK_SRC_PORT} / :${APP_PORT}`);
+  check('mock 引擎 + mock 音源 + 点歌台 全部启动', true, `:${MOCK_PORT} / :${MOCK_QQ_PORT} / :${APP_PORT}`);
 
   // ============================================================ ① 昵称唯一性
   console.log('\n--- ① 昵称唯一性 ---');

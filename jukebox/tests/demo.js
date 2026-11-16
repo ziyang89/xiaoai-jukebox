@@ -30,9 +30,8 @@ const cfg = {
     username: 'admin',
     password: 'demo',
   },
-  searchSources: ['netease', 'kugou'],
-  sources: ['netease'],
-  gdApi: `http://127.0.0.1:${SRC_PORT}/`,
+  searchSources: ['qq'],
+  sources: ['qq'],
   volume: 15,
   pollIntervalMs: 1500,
   prefetchCount: 2,
@@ -55,7 +54,7 @@ function start(args, env, tag) {
 }
 
 start([path.join(__dirname, 'mock-songloft.js')], { MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '180', MOCK_SPEED: '1' }, 'engine');
-start([path.join(__dirname, 'mock-source.js')], { MOCK_SRC_PORT: String(SRC_PORT) }, 'source');
+start([path.join(__dirname, 'mock-qq.js')], { MOCK_QQ_PORT: String(SRC_PORT) }, 'source');
 setTimeout(() => {
   start([path.join(ROOT, 'server.js')], { JB_CONFIG: cfgPath }, 'jukebox');
   setTimeout(() => {

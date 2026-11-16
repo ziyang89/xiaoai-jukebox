@@ -19,8 +19,7 @@ const OUT = path.join(__dirname, '.preview');
 const APP_DIR = path.join(OUT, 'app');
 const APP_PORT = 58200;
 const MOCK_PORT = 58201;
-const MOCK_SRC_PORT = 58202;
-const MOCK_QQ_PORT = 58203; // 排行榜要配 QQ，用 mock 顶上
+const MOCK_QQ_PORT = 58202; // 音源只有自建 QQ 源，mock 顶上
 
 const EDGE = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -120,6 +119,15 @@ if (location.search.includes('toppop')) {
   }, 120);
   setTimeout(() => clearInterval(t), 8000);
 }
+// [PREVIEW ONLY] ?libplays=1 → 曲库按「播放最多」排序并自动展开（验排序条/名次布局）
+// 注意：必须在脚本读取 libSort 之前写 localStorage，所以放在这个锚点上
+if (location.search.includes('libplays')) {
+  localStorage.setItem('libSort', 'plays');
+  setTimeout(() => {
+    const b = document.getElementById('btnLibToggle');
+    if (b && document.getElementById('libBody').style.display === 'none') b.click();
+  }, 2200);
+}
 // [PREVIEW ONLY] 截图用：固定成脚本里已经占好坑的那个 clientId
 if (location.search.includes('preview')) {
   CID = 'preview-a';
@@ -183,7 +191,7 @@ if (location.search.includes('measure')) {
       'card=' + w('.card'),
       'hd=' + w('.hd'),
       'chatcard=' + w('.chatcard'),
-      'dock=' + w('.dock .in'),
+      'volbtn=' + w('#btnVol') + '  底栏(已移除，应为-1)=' + w('.dock .in'),
       'OUT: ' + (over.join(', ') || 'none'),
     ].join('\\n');
     // 同步写进 <title>，这样用 --dump-dom 就能把这段文字捞出来（省得靠看图数像素）
@@ -210,9 +218,8 @@ if (location.search.includes('measure')) {
       username: 'admin',
       password: 'mock-pass',
     },
-    searchSources: ['netease', 'kugou'],
-    sources: ['netease', 'kugou'],
-    gdApi: `http://127.0.0.1:${MOCK_SRC_PORT}/`,
+    searchSources: ['qq'],
+    sources: ['qq'],
     retry: 1,
     volume: 15,
     pollIntervalMs: 2000,
@@ -227,21 +234,11 @@ if (location.search.includes('measure')) {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
     stdio: 'ignore',
   }));
-  procs.push(spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-    env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
-    stdio: 'ignore',
-  }));
-  procs.push(spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
-    env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
-    stdio: 'ignore',
-  }));
   procs.push(spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
     env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: 'ignore',
   }));
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: 'mock 引擎' });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_SRC_PORT}/?types=search&name=x&count=1`)).ok, { label: 'mock 音源' });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok, { label: 'mock QQ' });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok, { label: 'mock QQ' });
   procs.push(spawn(NODE, [path.join(APP_DIR, 'server.js')], {
     env: {
@@ -251,7 +248,7 @@ if (location.search.includes('measure')) {
       JB_QQ_KEY: 'Q_H_L_PREVIEWKEY_0123456789abcdefghijklmnopqrstuvwxyz',
       JB_QQ_UIN: '100200300',
       JB_QQ_QUALITY: '320k',
-      JB_QQ_API: `http://127.0.0.1:${MOCK_QQ_PORT}`,
+      JB_QQ_API: `http://127.0.0.1:${MOCK_QQ_PORT}`, JB_QQ_C_API: `http://127.0.0.1:${MOCK_QQ_PORT}`,
     },
     stdio: 'ignore',
   }));
@@ -326,6 +323,9 @@ if (location.search.includes('measure')) {
     }
   }
   await shot('top-narrow', '492,1200', '?preview=1&top=1');
+  // 曲库面板：排序条 + 名次列（按「播放最多」排）—— 只有真渲染才能看出换行/挤压
+  await shot('lib-plays', '1440,1300', '?preview=1&libplays=1');
+  await shot('lib-plays-narrow', '492,1300', '?preview=1&libplays=1');
 
   // ---- 5. 几何量测（文字版，不用数像素）----
   const m1 = measureText('1440,900');

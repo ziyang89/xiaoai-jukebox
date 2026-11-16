@@ -21,7 +21,7 @@ const path = require('path');
 
 const NODE = process.execPath;
 const MOCK_PORT = 58221; // 播放引擎
-const MOCK_SRC_PORT = 58222; // 音源
+const MOCK_QQ_PORT = 58222; // 音源
 const APP_PORT = 58220;
 const RUN_DIR = path.join(__dirname, '.run-queue-top');
 const PIN = '2468';
@@ -108,6 +108,12 @@ async function queueNames() {
 }
 
 async function main() {
+  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
+  process.env.JB_QQ_UIN = '1000100000';
+  process.env.JB_QQ_QUALITY = '320k';
+  process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
+  process.env.JB_QQ_C_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
   console.log('\n===== 队列点赞前挪（need=3）+ 删除下线 =====\n');
 
   fs.rmSync(RUN_DIR, { recursive: true, force: true });
@@ -126,9 +132,8 @@ async function main() {
       username: 'admin',
       password: 'mock-pass',
     },
-    gdApi: `http://127.0.0.1:${MOCK_SRC_PORT}/`,
-    searchSources: ['netease'],
-    sources: ['netease'],
+    searchSources: ['qq'],
+    sources: ['qq'],
     adminPin: PIN,
     queueTopNeed: 3,
     retry: 1,
@@ -142,9 +147,24 @@ async function main() {
 
   console.log('[1/5] 起 mock + 点歌台…');
   start('mock', 'mock-songloft.js', { MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' });
-  start('src', 'mock-source.js', { MOCK_SRC_PORT: String(MOCK_SRC_PORT) });
+  start('src', 'mock-qq.js', { MOCK_QQ_PORT: String(MOCK_QQ_PORT) });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: 'mock 引擎', timeout: 12000 });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_SRC_PORT}/?types=search&name=x&count=1`)).ok, { label: 'mock 音源', timeout: 12000 });
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok, { label: 'mock 音源', timeout: 12000 });
+  // mock-qq 默认只按关键词生成 3 首；这里要"1 首在播 + 4 首待播"，注入 5 首固定曲目
+  await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__mode`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      clear: true,
+      songs: [1, 2, 3, 4, 5].map((i) => ({
+        name: `测试${i}`,
+        artist: '测试歌手',
+        mid: `qt${i}`,
+        mediaMid: `qtmedia${i}`,
+        duration: 600,
+      })),
+    }),
+  });
   start('app', '../server.js', { JB_CONFIG: cfgPath, JB_PORT: String(APP_PORT) });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${APP_PORT}/api/health`)).ok, { label: '点歌台就绪', timeout: 20000 });
   check('环境就绪', true, `:${APP_PORT}`);

@@ -23,11 +23,11 @@ const path = require('path');
 const NODE = process.execPath;
 const APP_PORT = 58194;
 const MOCK_PORT = 58094;
-const MOCK_SRC_PORT = 58093; // 音源 mock：电台绝不该碰它，最后用它验"零请求"
+const MOCK_QQ_PORT = 58093; // 音源 mock：电台绝不该碰它，最后用它验"零请求"
 const RUN_DIR = path.join(__dirname, '.run-radio');
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`;
-const MOCK_SRC = `http://127.0.0.1:${MOCK_SRC_PORT}`;
+const MOCK_SRC = `http://127.0.0.1:${MOCK_QQ_PORT}`;
 const PIN = 'radio-pin-2468';
 
 const results = [];
@@ -109,6 +109,12 @@ async function currentTrack() {
 }
 
 async function main() {
+  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
+  process.env.JB_QQ_UIN = '1000100000';
+  process.env.JB_QQ_QUALITY = '320k';
+  process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
+  process.env.JB_QQ_C_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
   console.log('\n===== 随机电台（队列空 → 自动放本地曲库）端到端测试 =====\n');
 
   fs.rmSync(RUN_DIR, { recursive: true, force: true });
@@ -129,9 +135,8 @@ async function main() {
       password: 'mock-pass',
     },
     // 只留一个"假"公共源：电台如果偷偷回音源，mock 的 __stats 会立刻显形
-    sources: ['netease'],
-    searchSources: ['netease'],
-    gdApi: MOCK_SRC,
+    sources: ['qq'],
+    searchSources: ['qq'],
     autoRadio: true,
     radioRecentMax: 5,
     minPlaySec: 1,
@@ -154,8 +159,8 @@ async function main() {
   await waitFor(async () => (await fetch(`${MOCK}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
 
   console.log('[2/5] 启动 mock 音源（电台不该访问它）…');
-  srcProc = spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-    env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
+  srcProc = spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
+    env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   srcProc.stdout.on('data', () => {});

@@ -28,7 +28,7 @@ const NODE = process.execPath;
 const ROOT = path.join(__dirname, '..');
 const APP_PORT = 58188;
 const MOCK_PORT = 58086; // 播放引擎 mock
-const MOCK_SRC_PORT = 58085; // 音源 mock
+const MOCK_QQ_PORT = 58085; // 音源 mock
 const RUN_DIR = path.join(__dirname, '.run-status');
 const APP = `http://127.0.0.1:${APP_PORT}`;
 const MOCK = `http://127.0.0.1:${MOCK_PORT}`;
@@ -167,6 +167,12 @@ function regressions(list) {
 }
 
 async function main() {
+  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
+  process.env.JB_QQ_UIN = '1000100000';
+  process.env.JB_QQ_QUALITY = '320k';
+  process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
+  process.env.JB_QQ_C_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
   console.log('\n===== 进度条「来回跳 + 时间不动」端到端测试（mock 模拟真机脏数据）=====\n');
 
   fs.rmSync(RUN_DIR, { recursive: true, force: true });
@@ -187,9 +193,8 @@ async function main() {
       username: 'admin',
       password: 'mock-pass',
     },
-    searchSources: ['netease'],
-    sources: ['netease'],
-    gdApi: `http://127.0.0.1:${MOCK_SRC_PORT}/`,
+    searchSources: ['qq'],
+    sources: ['qq'],
     retry: 2,
     volume: 0, // 测试不打扰音箱
     pollIntervalMs: 500, // 轮询快一点，短时间能抓到多次闪烁
@@ -213,13 +218,13 @@ async function main() {
   await waitFor(async () => (await fetch(`${MOCK}/__log`)).ok, { label: 'mock 就绪', timeout: 10000 });
 
   console.log('[2/4] 启动 mock 音源…');
-  srcProc = spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-    env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
+  srcProc = spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
+    env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   srcProc.stdout.on('data', () => {});
   srcProc.stderr.on('data', () => {});
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_SRC_PORT}/?types=search&name=x&count=1`)).ok,
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok,
     { label: 'mock 音源就绪', timeout: 10000 });
 
   console.log('[3/4] 启动点歌台…');

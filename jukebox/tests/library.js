@@ -20,7 +20,7 @@ const NODE = process.execPath;
 const ROOT = path.join(__dirname, '..');
 const APP_PORT = 58186;
 const MOCK_PORT = 58084; // 播放引擎 mock
-const MOCK_SRC_PORT = 58083; // 音源 mock（可注入故障）
+const MOCK_QQ_PORT = 58083; // 音源 mock（可注入故障）
 const RUN_DIR = path.join(__dirname, '.run-library');
 const MUSIC_DIR = path.join(RUN_DIR, 'music');
 const DATA_DIR = path.join(RUN_DIR, 'data');
@@ -75,6 +75,13 @@ async function cleanup() {
 }
 
 async function main() {
+  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
+  process.env.JB_QQ_UIN = '1000100000';
+  process.env.JB_QQ_QUALITY = '320k';
+  process.env.JB_ADMIN_PIN = 'lib-pin'; // /api/clear 现在是管理员操作
+  process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
+  process.env.JB_QQ_C_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;
   console.log('\n===== NAS 曲库缓存 / 本地优先 端到端测试 =====\n');
 
   fs.rmSync(RUN_DIR, { recursive: true, force: true });
@@ -93,9 +100,8 @@ async function main() {
       username: 'admin',
       password: 'mock-pass',
     },
-    searchSources: ['netease', 'kugou'],
-    sources: ['netease', 'kugou'],
-    gdApi: `http://127.0.0.1:${MOCK_SRC_PORT}/`,
+    searchSources: ['qq'],
+    sources: ['qq'],
     retry: 1,
     volume: 0,
     pollIntervalMs: 500,
@@ -113,16 +119,16 @@ async function main() {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '20', MOCK_SPEED: '8' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  srcProc = spawn(NODE, [path.join(__dirname, 'mock-source.js')], {
-    env: { ...process.env, MOCK_SRC_PORT: String(MOCK_SRC_PORT) },
+  srcProc = spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
+    env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_SRC_PORT}/?types=search&name=x&count=1`)).ok, {
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok, {
     label: 'mock 音源就绪',
     timeout: 10000,
   });
-  check('mock 引擎 + mock 音源启动', true, `:${MOCK_PORT} / :${MOCK_SRC_PORT}`);
+  check('mock 引擎 + mock 音源启动', true, `:${MOCK_PORT} / :${MOCK_QQ_PORT}`);
 
   appProc = spawn(NODE, [path.join(ROOT, 'server.js')], {
     env: { ...process.env, JB_CONFIG: path.join(RUN_DIR, 'config.json') },
@@ -146,7 +152,7 @@ async function main() {
     `${s1.results.length} 条 / localCount=${s1.localCount}`);
 
   // ---------- ② 第一次播放 → 自动落库 ----------
-  const songA = s1.results.find((x) => x.name === '晴天' && x.source === 'netease') || s1.results[0];
+  const songA = s1.results.find((x) => x.name === '晴天' && x.source === 'qq') || s1.results[0];
   const e1 = await post(`${APP}/api/enqueue`, { song: songA, requester: '测试甲' });
   check('首次点歌：未命中缓存', e1.cached === false, `cached=${e1.cached}`);
 
@@ -189,7 +195,7 @@ async function main() {
 
   // ---------- ③ 再搜一次 → 标记 + 置顶 ----------
   const s2 = await j(`${APP}/api/search?q=` + encodeURIComponent('晴天'));
-  const hit2 = s2.results.find((x) => x.name === '晴天' && x.source === 'netease');
+  const hit2 = s2.results.find((x) => x.name === '晴天' && x.source === 'qq');
   check('再次搜索：命中标记 cached', !!hit2 && hit2.cached === true, hit2 ? `duration=${hit2.duration}` : '未找到');
   check('已缓存的排在未缓存的之前',
     s2.results.findIndex((x) => x.cached) < s2.results.findIndex((x) => !x.cached),
@@ -199,33 +205,38 @@ async function main() {
   check('只搜本地（不联音源）', sLocal.localOnly === true && sLocal.results.every((x) => x.source === 'local'),
     `${sLocal.count} 条`);
 
-  // ---------- ④ 注入限流 → 缓存曲目照样能搜能播 ----------
-  await post(`http://127.0.0.1:${MOCK_SRC_PORT}/__fault`, { url503Ms: 30000 });
+  // ---------- ④ 音源取不到链 → 缓存曲目照样能搜能播 ----------
+  // 以前这里是给 GD 注入 503 制造"冷却"；GD 移除后改成让 QQ 取链全部返回空 purl
+  // （= 所有版本都要会员），语义一样：新歌取不到，但 NAS 里已有的一点不受影响。
+  await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__mode`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clear: true, emptyPurl: true }),
+  });
   const songB = s1.results.find((x) => x.name === '七里香') || s1.results[1];
   await post(`${APP}/api/enqueue`, { song: songB, requester: '测试乙' });
   const stCool = await waitFor(async () => {
     const st = await state();
-    return st.cooldownLeftSec > 0 ? st : null;
-  }, { label: '进入音源冷却', timeout: 20000 });
-  check('未缓存的歌撞上限流 → 留在队列里等重试（不消失）',
-    stCool.queue.length >= 1 && stCool.queue.some((q) => q.name === songB.name) && !!stCool.notice,
-    `队列 ${stCool.queue.length} 首，冷却 ${stCool.cooldownLeftSec}s`);
+    return st.queue.some((q) => q.name === songB.name) && !!st.notice ? st : null;
+  }, { label: '未缓存曲目留在队列等重试', timeout: 25000 });
+  check('未缓存的歌取不到链 → 留在队列里等重试（不消失）',
+    stCool.queue.some((q) => q.name === songB.name),
+    `队列 ${stCool.queue.length} 首：${stCool.queue.map((q) => q.name).join(' / ')}`);
 
   const s3 = await j(`${APP}/api/search?q=` + encodeURIComponent('晴天'));
-  check('冷却期搜索：仍然返回 NAS 里已缓存的那首',
+  check('取链失败时搜索：仍然返回 NAS 里已缓存的那首',
     s3.results.some((x) => x.name === '晴天' && x.cached === true),
     `onlineCount=${s3.onlineCount}, localCount=${s3.localCount}${s3.warning ? ' / ' + s3.warning : ''}`);
 
-  // 点这首已缓存的 → 应当无视冷却直接播
+  // 点这首已缓存的 → 不碰音源，直接播
   const e2 = await post(`${APP}/api/enqueue`, { song: hit2, requester: '测试丙' });
-  check('点已缓存的歌：接口直接回 cached（不排队等冷却）', e2.cached === true && e2.cooldownLeftSec === 0,
-    `cached=${e2.cached}, cooldown=${e2.cooldownLeftSec}`);
+  check('点已缓存的歌：接口直接回 cached', e2.cached === true, `cached=${e2.cached}`);
 
   const stPlaying = await waitFor(async () => {
     const st = await state();
     return st.current && st.current.name === '晴天' ? st : null;
   }, { label: '缓存曲目起播', timeout: 20000 });
-  check('冷却期已缓存曲目照常播放（绕过音源冷却）', stPlaying.current.fromCache === true,
+  check('音源取不到链时，已缓存曲目照常播放', stPlaying.current.fromCache === true,
     `fromCache=${stPlaying.current.fromCache}, 队列里还压着 ${stPlaying.queue.length} 首`);
   check('队列里那首没被丢（顺序不乱）', stPlaying.queue.some((q) => q.name === songB.name),
     stPlaying.queue.map((q) => `${q.name}${q.cached ? '(已缓存)' : ''}`).join(' | '));
@@ -248,8 +259,14 @@ async function main() {
     !!itemM && itemM.artist === '五月天' && itemM.origin === 'scanned' && itemM.duration > 0,
     itemM ? `${itemM.artist} - ${itemM.name} / ${itemM.origin} / ${itemM.duration}s` : '未找到');
 
+  // 让 QQ 搜索也报错，模拟"音源整体不可用" → 接口应降级为只返回 NAS 曲库
+  await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__mode`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clear: true, searchCode: 2000 }),
+  });
   const s4 = await j(`${APP}/api/search?q=` + encodeURIComponent('倔强'));
-  check('音源还在冷却时，搜索仍能列出 NAS 里的本地曲目',
+  check('音源搜索不可用时，仍能列出 NAS 里的本地曲目',
     s4.results.some((x) => x.name === '倔强' && x.local === true),
     `onlineCount=${s4.onlineCount}, count=${s4.count}${s4.warning ? ' / ' + s4.warning : ''}`);
 
@@ -264,19 +281,58 @@ async function main() {
   check('纯本地曲目直接播放（音源挂着也能放）',
     stLocal.current.fromCache === true && e3.cached === true, `fromCache=${stLocal.current.fromCache}`);
 
-  // 冷却解除，队列里那首最后也要能播完（不能因为缓存插队就丢歌）
-  await post(`http://127.0.0.1:${MOCK_SRC_PORT}/__fault`, { clear: true });
+  // 音源恢复，队列里那首最后也要能播完（不能因为缓存插队就丢歌）
+  await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__mode`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ clear: true }),
+  });
   const stTail = await waitFor(async () => {
     const st = await state();
     return st.queue.length === 0 && st.current === null ? st : null;
-  }, { label: '队列清空（含冷却后自动重试的那首）', timeout: 60000 });
+  }, { label: '队列清空（含音源恢复后自动重试的那首）', timeout: 60000 });
   const histNames = (await state()).history.map((x) => x.name);
-  check('限流那首最终也播完了（缓存插队没有导致丢歌）',
+  check('取不到链的那首最终也播完了（缓存插队没有导致丢歌）',
     histNames.includes(songB.name) && stTail.queue.length === 0,
     histNames.slice(0, 5).join(' → '));
 
+  // ---------- ⑤b 按播放次数排序 ----------
+  // 再播一遍《晴天》，制造播放次数差异：旧的默认排序按"最近播放"，会把它排到后面。
+  await post(`${APP}/api/clear`, { pin: 'lib-pin' });
+  const beforeSort = await lib();
+  const sunny = beforeSort.items.find((x) => x.name === '晴天');
+  const jian = beforeSort.items.find((x) => x.name === '倔强');
+  await post(`${APP}/api/enqueue`, {
+    song: { source: 'local', localKey: sunny.key, id: sunny.id, name: sunny.name, artist: sunny.artist },
+    requester: '排序测试',
+  });
+  await waitFor(async () => {
+    const st = await state();
+    return st.current && st.current.name === '晴天' ? st : null;
+  }, { label: '排序测试：晴天起播', timeout: 20000 });
+  await waitFor(async () => {
+    const st = await state();
+    return st.current === null ? st : null;
+  }, { label: '排序测试：晴天播完', timeout: 30000 });
+
+  const sp = await j(`${APP}/api/library?sort=plays`);
+  check('sort=plays 参数被接受并回显', sp.sort === 'plays', `sort=${sp.sort}`);
+  check('按播放次数降序排列',
+    sp.items.every((x, i, a) => i === 0 || (a[i - 1].plays || 0) >= (x.plays || 0)),
+    sp.items.map((x) => `${x.name}:${x.plays}`).join(' | '));
+  check('播得多的排第一（默认排序会把它排到后面）',
+    sp.items[0].name === '晴天' && (sp.items[0].plays || 0) > (jian.plays || 0),
+    `${sp.items[0].name}:${sp.items[0].plays} vs 倔强:${jian.plays}`);
+  const defSort = await lib();
+  check('默认排序保持原样（不传 sort 仍是最近播放/最新加入）',
+    !defSort.sort || defSort.sort === 'recent', `sort=${defSort.sort}`);
+  const badSort = await j(`${APP}/api/library?sort=nonsense`);
+  check('非法 sort 回落到默认，不报错',
+    badSort.sort === 'recent' && Array.isArray(badSort.items), `sort=${badSort.sort}`);
+  await post(`${APP}/api/clear`, { pin: 'lib-pin' });
+
   // ---------- ⑥ 删除 ----------
-  await post(`${APP}/api/clear`);
+  await post(`${APP}/api/clear`, { pin: 'lib-pin' });
   const l3 = await lib();
   const keys = Object.fromEntries(l3.items.map((x) => [x.name, x.key]));
   const del = await post(`${APP}/api/library/delete`, { key: keys['晴天'] });

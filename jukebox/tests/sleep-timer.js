@@ -86,6 +86,14 @@ function nextClockStr() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/** 从现在起第 n 个整分钟（多时段测试要一个"更晚"的时刻） */
+function clockStrPlus(n) {
+  const d = new Date();
+  d.setSeconds(0, 0);
+  d.setMinutes(d.getMinutes() + n);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 /**
  * 造"假 mp3"：曲库扫描只认大小（>8KB），本地播放不解码。
  * 单文件给到 1MB —— 按 320kbps 估算也有 26 秒，足够撑过"到点前那几秒"，
@@ -321,6 +329,46 @@ async function main() {
     } else {
       console.log('  （跳过重启测试）');
     }
+
+    // ---------- ⑦ 多时段：一天关两次（中午 12 点 + 晚上 18 点这种）
+    console.log('\n[6/6] ④ 多时段：一天关两次，关完自动排下一次');
+    const atA = nextClockStr();
+    const atB = clockStrPlus(3);
+    const multi = await post(`${APP}/api/sleep`, { ats: [atB, atA], repeat: true, by: '小明' });
+    check('★ 两个时段都记下了（自动按时间排序）',
+      JSON.stringify(multi.sleep.ats) === JSON.stringify([atA, atB].sort()),
+      JSON.stringify(multi.sleep.ats));
+    check('★ 目标先落在最近的那个时段上', multi.sleep.at === atA, `at=${multi.sleep.at}（传 ${atB}, ${atA}）`);
+    check('多时段也是 repeat=true', multi.sleep.repeat === true);
+
+    const dup = await post(`${APP}/api/sleep`, { ats: ['12:00', '12:00', '18:00'], repeat: true });
+    check('重复的时间自动去重', JSON.stringify(dup.sleep.ats) === JSON.stringify(['12:00', '18:00']),
+      JSON.stringify(dup.sleep.ats));
+    const badMulti = await postRaw({ ats: ['25:00', 'abc'] });
+    check('时段非法 → 400', badMulti.status === 400, `${badMulti.status} ${badMulti.error}`);
+    const comma = await post(`${APP}/api/sleep`, { at: '12:00,18:00', repeat: true });
+    check('也吃 at="12:00,18:00" 这种写法', JSON.stringify(comma.sleep.ats) === JSON.stringify(['12:00', '18:00']),
+      JSON.stringify(comma.sleep.ats));
+
+    // 真跑一次：第一个时段关完 → 应自动排到第二个，而不是直接跳明天
+    const near1 = nextClockStr();
+    const near2 = clockStrPlus(3);
+    const run = await post(`${APP}/api/sleep`, { ats: [near1, near2], repeat: true, by: '小明' });
+    const firedMulti = await waitFor(async () => {
+      const s = await sleepState();
+      return s.hold === true && s.at === near2 ? s : null;
+    }, { label: '多时段第一次到点', timeout: (run.sleep.until - Date.now()) + 30000 });
+    check('★ 第一次关完自动排到第二个时段（不是明天）',
+      firedMulti.active === true && firedMulti.at === near2
+        && firedMulti.until - Date.now() < 5 * 60000,
+      `at=${firedMulti.at} 距下次 ${((firedMulti.until - Date.now()) / 60000).toFixed(1)} 分钟`);
+    check('★ 两个时段都还在快照里（关完不丢）',
+      JSON.stringify(firedMulti.ats) === JSON.stringify([near1, near2].sort()), JSON.stringify(firedMulti.ats));
+    await post(`${APP}/api/sleep`, { resume: true });
+    const cleared = await post(`${APP}/api/sleep`, { cancel: true });
+    check('取消后 ats 也清空', cleared.cancelled === true
+      && Array.isArray(cleared.sleep.ats) && cleared.sleep.ats.length === 0,
+      JSON.stringify(cleared.sleep.ats));
 
     // ---------- 诊断接口
     const diag = await j(`${APP}/api/diag`);
