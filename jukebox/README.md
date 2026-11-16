@@ -216,8 +216,7 @@ trim-cli docker container create \
 | GET | `/api/search?q=关键词` | 搜索（多源归并 90s 缓存 + **NAS 曲库合并**，已缓存的置顶并打 `cached:true`；加 `&local=1` 只搜本地不联网）。签名通道坏了会**自动切到免签名接口**（见「搜索兜底」一节） |
 | GET | `/api/suggest?q=周杰` | **搜索建议**（点歌框输入提示）：返回 `{items:[{type:'song'\|'singer', mid, name, artist?}]}`。60s 缓存；**失败一律回 200 + 空列表**，绝不把搜索框搞成报错 |
 | GET | `/api/singer/songs?mid=&n=10` | **歌手热歌**（按歌手听）：`mid` 用搜索结果里的 `singerMid`；返回 `songs[]`（结构与搜索结果一致，可直接 POST `/api/enqueue`），并标 `cached`。未配 QQ → 503，取不到 → 502 |
-| GET | `/api/toplist` | **QQ 榜单列表**（30 个榜，带 `group` 分组；缓存 6 小时）。**不需要口令** |
-| GET | `/api/toplist?topId=26&n=50` | **某个榜的曲目**（默认 50，最多 100）。缓存 `toplistTtlMin`（默认 30 分钟），`&force=1` 强刷；QQ 挂了自动回退旧缓存并标 `stale:true` |
+| GET | `/api/singer/avatar?mid=` | **歌手头像**（打榜卡的圆头像）：取到就落盘 `covers/singers/<mid>.jpg`，之后直接读盘；取不到退化成首字色块 |
 | POST | `/api/enqueue` | `{song, requester}` 点歌入队，返回 `queueLength` / `cooldownLeftSec` / **`cached`**（true = 直接读 NAS 秒播） |
 | GET | `/api/library?q=&limit=&offset=` | **NAS 曲库列表**（含时长/体积/播放次数/直链）+ 占用统计 |
 | POST | `/api/library/rescan` | 重新扫描曲库目录（人工丢进去的文件也能入库） |
@@ -813,23 +812,24 @@ duration: Number(song.duration) || 0,
 - `POST /api/top` 返回 `{voted, votes, need, moved, index, first}`；`/api/state.queue[].tops = {votes, voters}`，
   页面顶层给 `queueTopNeed`（前端显示 `👍 2/3`）。
 
-## 四·七、排行榜（QQ 榜单）
+## 四·七、点歌打榜（按播放次数聚合歌手）
 
-左栏「点歌」下面那张 **🏆 排行榜**（可折叠，默认收起）。数据来自 QQ 的
-`musicToplist.ToplistInfoServer`（和搜索同一个 `musics.fcg`，不用新凭据）。
+左栏「点歌」和「NAS 曲库」之间那张 **🎤 点歌打榜**。榜单不来自任何在线榜单接口，
+是**自己曲库的播放记录**：谁被播得多，谁排前面。
 
-- **30 个榜**：飙升、热歌、新歌、流行指数、内地/香港/台湾/欧美/韩国/日本、MV…
-  前端按 `group` 分 `<optgroup>`，默认停在**热歌榜(26)**，选择记在 `localStorage`。
-- **曲目来源**：`GetDetail` 一次要 100 首（QQ 上限 100，榜单总量 300）。名次用数组下标 + 1。
-- 🔑 曲目在 `req_1.data.songInfoList`；`req_1.data.data` 是**榜单元信息**（标题/`updateTime`/`totalNum`）——
-  这两个位置搞反就会"榜单是空的"。
-- **缓存**：内存 + `<dataDir>/toplist.json`，TTL `toplistTtlMin`（默认 30 分钟，榜单是日更）；
-  命中缓存**不碰网络**，重启后直接从文件恢复。QQ 报错但有旧缓存 → 照常返回并标 `stale:true`。
-- **点歌复用现有链路**：榜单曲目和搜索结果同构（`source:'qq'` + `id/urlId=mid` + `mediaMid`），
-  直接丢给 `/api/enqueue` → `qqResolve` 取链 → 下载落 NAS → 推流。**不新增音源风险面**。
-  已缓存的曲目会在接口里标 `cached:true`，前端显示「已在 NAS · 秒播」。
-- **限制**：数字专辑（榜里约 1~3%）即使会员也拿不到直链，会和普通点歌一样降级/回落；
-  未配 QQ（`/api/toplist` 回 503）时卡片只显示引导文案，不影响点歌。
+- **数据来源**：`library.json` 里每条曲目的 `plays`，按 `artist` 求和（`singerRanking()`）。
+  只统计 `plays > 0` 的，也就是"真的被播过"的歌手；同一歌手多首歌的播放次数相加、曲目数另外给。
+- **排序**：`plays` 降序 → 曲目数降序 → 名字（`localeCompare('zh')`），取前 30（`SINGER_RANK_LIMIT`）。
+- **缓存 3 秒**：`/api/state` 每 2 秒被多个客户端各拉一次，没必要每次都重排全库。
+- **头像**：`singerMidCached(name)` 拿 QQ 歌手 mid，`GET /api/singer/avatar?mid=` 取图并落盘
+  （`covers/singers/<mid>.jpg`），失败 30 分钟内不重试 —— 头像挂了不影响榜单本身，
+  前端退化成"姓氏首字"色块。
+- **点一下 = 连着点歌**：点头像 → `loadSinger(mid, name)` → `GET /api/singer/songs?mid=&n=`
+  把这个歌手的热歌拉出来，直接进点歌列表，和搜出来的结果完全同构，可一键入队。
+- **为什么不接 QQ 榜单**：早期版本做过 30 个官方榜单（`musicToplist` + `GetDetail` 两跳），
+  后来删掉了 —— 榜单每天变、缓存和兜底逻辑一大套，而"我们这群人到底爱听谁"这件事，
+  曲库里的 `plays` 比官方榜单诚实得多。相关接口与配置项已整体移除，老配置里的
+  `toplistCount` / `toplistTtlMin` 会被忽略、不影响启动。
 
 ## 四·八、聊天室 / 昵称唯一性 / 投票切歌
 
@@ -837,9 +837,9 @@ duration: Number(song.duration) || 0,
 
 | 列 | 内容 |
 |---|---|
-| 左（4 份） | 🔍 点歌（搜索框 + 热词 + 结果、点歌、NAS 秒播标记）· 往下是 💾 NAS 曲库 |
+| 左（4 份） | 🔍 点歌（搜索框 + 热词 + 结果、点歌、NAS 秒播标记）· 🎤 点歌打榜（按播放次数排的歌手，点头像听这个歌手）· 💾 NAS 曲库 |
 | 中（4 份） | 🔊 **正在播放**（封面 / 进度 / **切歌投票条**）+ 📋 **待播放**（置顶 / 删除 / 清空） |
-| 右（3 份） | 💬 聊天室（在线名单 + 消息流 + 输入框） |
+| 右（3 份） | ⏱ 离下班倒计时 + 💬 聊天室（在线名单 + 消息流 + 输入框） |
 
 - 列宽用 `grid-template-columns:minmax(0,4fr) minmax(0,4fr) minmax(260px,3fr)` —— 严格 4:4:3，
   但聊天室**不低于 260px**（≤1180px 时 220px），窄屏挤压时先让左边两列收。
