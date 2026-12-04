@@ -414,6 +414,20 @@
   .offcard.done .offfill{background:linear-gradient(90deg,var(--pri),var(--pri2))}
   .offcard.done .offnum{color:var(--tx2)}
   .offcard.rest .offnum,.offcard.before .offnum{color:var(--tx2)}
+  /* 设置面板 → ⏰ 下班倒计时：开关 + 两个时间输入 */
+  .offrow{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .offrow .sw{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 13px;border-radius:14px;
+    border:1px solid var(--line);background:rgba(255,255,255,.05);font-size:13.5px;color:var(--tx2);cursor:pointer;
+    transition:border-color .15s,color .15s,background .15s;flex:0 0 auto}
+  .offrow .sw:hover{border-color:var(--line2);color:var(--tx)}
+  .offrow .sw input{width:15px;height:15px;margin:0;accent-color:var(--acc);cursor:pointer}
+  .offrow input[type=time]{flex:0 0 112px;height:44px;padding:0 11px;border-radius:13px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);color:var(--tx);font-size:14px;font-variant-numeric:tabular-nums;
+    color-scheme:dark}
+  .offrow input[type=time]:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .offrow input[type=time]:disabled{opacity:.45}
+  .offrow .arrow{color:var(--tx3);font-size:13px;flex:0 0 auto}
+  .offrow .btn{flex:0 0 auto;height:44px}
 
   /* ---------- 聊天室 ---------- */
   .chatcard{
@@ -893,6 +907,21 @@
       <button class="btn ghost sm adm" id="btnAdmin" title="管理员">🔒 解锁管理员</button>
       <span id="amStat">未解锁</span>
     </div>
+
+    <div class="secthr"></div>
+    <div class="secttl">⏰ 下班倒计时</div>
+    <div class="desc">
+      右栏那张「离下班」卡片只在这面大屏上有意义：设好上下班时间，倒计时和进度条就按它走（午休照常计入，不冻不跳）。<br>
+      用不上就取消勾选，整张卡会消失、右栏把位置让给聊天室。<b>改这里要先解锁管理员</b>。
+    </div>
+    <div class="offrow">
+      <label class="sw"><input type="checkbox" id="offOn"> 显示这张卡</label>
+      <input type="time" id="offStart" value="09:00" aria-label="上班时间" step="60">
+      <span class="arrow">→</span>
+      <input type="time" id="offEnd" value="18:00" aria-label="下班时间" step="60">
+      <button class="btn sm" id="offSave" type="button">保存</button>
+    </div>
+    <div class="msg" id="offMsg"></div>
   </div>
 </div>
 
@@ -2046,9 +2075,40 @@ function showSetup(on){
 }
 $('btnSetup').onclick = () => {
   showSetup(!setupOpen);
-  if (setupOpen && LAST) fillSetup(LAST);
+  if (setupOpen && LAST) { fillSetup(LAST); fillCommute(); }
   if (setupOpen) $('setupCard').scrollIntoView({behavior:'smooth', block:'nearest'});
 };
+// ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------
+function fillCommute(){
+  const c = (LAST && LAST.commute) || { enabled: true, start: '09:00', end: '18:00' };
+  $('offOn').checked = c.enabled !== false;
+  $('offStart').value = c.start || '09:00';
+  $('offEnd').value = c.end || '18:00';
+  $('offMsg').textContent = '';
+}
+$('offSave').onclick = async () => {
+  const msg = $('offMsg');
+  if (!adminPin) { msg.innerHTML = '<span style="color:var(--err)">先解锁管理员（上面 🔒）</span>'; openAdminModal().catch(() => {}); return; }
+  const start = $('offStart').value, end = $('offEnd').value;
+  if (!start || !end) { msg.innerHTML = '<span style="color:var(--err)">上班和下班时间都要填</span>'; return; }
+  if (end <= start) { msg.innerHTML = '<span style="color:var(--err)">下班时间要晚于上班时间</span>'; return; }
+  const btn = $('offSave');
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+  msg.textContent = '保存中…';
+  try {
+    const r = await post('/api/admin/commute', { pin: adminPin, enabled: $('offOn').checked, start, end });
+    if (r && r.commute && LAST) LAST.commute = r.commute;
+    msg.innerHTML = '<span style="color:var(--ok)">✅ ' + ($('offOn').checked
+      ? '已保存：' + esc(start) + ' → ' + esc(end)
+      : '已关闭，右栏不再显示这张卡') + '</span>';
+    toast('下班倒计时已更新', 'ok');
+  } catch (e) {
+    msg.innerHTML = '<span style="color:var(--err)">❌ ' + esc(e.message || '保存失败') + '</span>';
+  } finally {
+    btn.disabled = false; btn.textContent = '保存';
+  }
+};
+
 $('suGo').onclick = async () => {
   const msg = $('suMsg');
   const base = $('suBase').value.trim();
@@ -2702,16 +2762,50 @@ $('slResume').onclick = async () => {
 // 本地倒计时：每 400ms 走一次（秒数跳得准，也不费电）
 setInterval(paintSleep, 400);
 
-// ---------- 下班倒计时（纯前端，本地时钟，服务端零参与） ----------
+// ---------- 下班倒计时（前端本地时钟算，上下班时间来自 /api/state 的 commute） ----------
+//
+// 时间是可配的（设置面板 → ⏰ 下班倒计时），所以这里不能在闭包里写死 9:00 / 18:00。
+// 每 2 秒的 state 刷新都会走一次 readCfg()，但只有配置真的变了才重算（字符串比对）。
 (function () {
   const card = $('offCard'); if (!card) return;
-  const ST = 9 * 60, LA = 12 * 60, LB = 13 * 60 + 30, EN = 18 * 60;   // 分钟
-  // 午休也计入工时（用户要求）：分母直接用 09:00→18:00 的 540 分钟，
-  // 倒计时一条直线走到 18:00，不再"先倒数到 13:30 再跳到 3:00"。
-  const SPAN = EN - ST;
   const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const p2 = (n) => (n < 10 ? '0' + n : '' + n);
   let fakeAt = null;   // 仅自测/截图用：window.__offAt('2026-11-04T17:12:00')
+
+  // 服务端配置还没回来时先按默认画（毫秒级，肉眼看不到），拿到之后覆盖
+  let ST = 9 * 60, EN = 18 * 60, SPAN = 540, STXT = '09:00', ETXT = '18:00';
+  const LA = 12 * 60, LB = 13 * 60 + 30;   // 午休示意区间（只用来出「午休中」这个标签）
+  let HAS_LUNCH = true;
+  let cfgSig = '';
+
+  const toMin = (s) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || ''));
+    return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+  };
+
+  /** 读配置；返回 false = 这张卡被关掉了，不用画 */
+  function readCfg() {
+    const c = LAST && LAST.commute;
+    if (!c) return true;
+    const sig = (c.enabled !== false) + '|' + c.start + '|' + c.end;
+    if (sig !== cfgSig) {
+      cfgSig = sig;
+      const off = c.enabled === false;
+      card.style.display = off ? 'none' : '';   // 关掉就是整张卡消失，右栏让位给聊天室
+      if (!off) {
+        let s = toMin(c.start), e = toMin(c.end);
+        if (s < 0 || e < 0 || e <= s) { s = 9 * 60; e = 18 * 60; }   // 服务端已校验过，这里只是兜底
+        ST = s; EN = e;
+        // 午休也计入工时（用户要求）：分母直接用上班→下班的整段，一条直线走到下班
+        SPAN = Math.max(1, EN - ST);
+        STXT = p2(Math.floor(ST / 60)) + ':' + p2(ST % 60);
+        ETXT = p2(Math.floor(EN / 60)) + ':' + p2(EN % 60);
+        // 只有时段真的盖住 12:00–13:30 才提「午休中」，否则改成 10:00–19:00 会一直显示午休
+        HAS_LUNCH = ST <= LA && EN >= LB;
+      }
+    }
+    return card.style.display !== 'none';
+  }
 
   const hms = (sec) => {
     sec = Math.max(0, Math.round(sec));
@@ -2725,33 +2819,33 @@ setInterval(paintSleep, 400);
     let cls = 'offcard', lbl, num, txt = false, side, a, b, pct = 0;
 
     if (day === 0 || day === 6) {                       // 周六 / 周日
-      const left = ((8 - day) % 7) * 1440 + ST - m;     // 到周一 9:00 还有多少分钟
+      const left = ((8 - day) % 7) * 1440 + ST - m;     // 到下一个工作日上班还有多少分钟
       cls += ' rest';
       lbl = '周末'; num = '今天不上班'; txt = true;
-      side = '周一 9:00';
+      side = '周一 ' + STXT;
       a = day === 6 ? '周六 · 休息' : '周日 · 休息';
-      b = '距周一 9:00 还有 ' + dur(left);
-    } else if (m < ST) {                                // 工作日 9:00 前
+      b = '距周一 ' + STXT + ' 还有 ' + dur(left);
+    } else if (m < ST) {                                // 工作日 上班前
       cls += ' before';
       lbl = '离上班'; num = hms((ST - m) * 60);
-      side = '今天 9:00';
-      a = '还没开工'; b = '09:00 上班';
+      side = '今天 ' + STXT;
+      a = '还没开工'; b = STXT + ' 上班';
     } else if (m < EN) {                                // 上班中（含午休：午休照常走，不冻不跳）
-      const lunch = m >= LA && m < LB;
-      const left = EN - m;                              // 一条直线到 18:00
+      const lunch = HAS_LUNCH && m >= LA && m < LB;
+      const left = EN - m;                              // 一条直线到下班
       pct = Math.min(100, (m - ST) / SPAN * 100);
       lbl = lunch ? '午休中' : '离下班';
       num = hms(left * 60);
       side = '已过 ' + Math.round(pct) + '%';
-      a = '09:00 上班';
-      b = '18:00 下班';
+      a = STXT + ' 上班';
+      b = ETXT + ' 下班';
       if (lunch) cls += ' lunch';
       if (left <= 60) cls += ' gold';                   // 最后 1 小时转金
     } else {                                            // 已下班
       cls += ' done'; pct = 100;
       lbl = '已下班'; num = hms((m - EN) * 60);
       side = '今天辛苦啦';
-      a = '18:00 下班'; b = '明天 9:00 见';
+      a = ETXT + ' 下班'; b = '明天 ' + STXT + ' 见';
     }
 
     if (card.className !== cls) card.className = cls;
@@ -2774,7 +2868,10 @@ setInterval(paintSleep, 400);
     $('offSide').style.paddingBottom = txt ? '6px' : '9px';
   }
 
-  function tick() { paint(fakeAt ? new Date(fakeAt) : new Date()); }
+  function tick() {
+    if (!readCfg()) return;                            // 卡被关了：连 DOM 都不碰
+    paint(fakeAt ? new Date(fakeAt) : new Date());
+  }
   window.__offAt = (ts) => { fakeAt = ts; tick(); };    // 传 null 恢复真实时钟
   tick();
   setInterval(tick, 1000);

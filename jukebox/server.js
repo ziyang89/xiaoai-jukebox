@@ -182,6 +182,15 @@ const DEFAULT_CONFIG = {
    */
   sleepMaxMin: 720,
 
+  /**
+   * 右栏「下班倒计时」卡片（纯展示，不参与任何调度）。
+   *
+   * 上下班时间每个公司都不一样，所以做成配置项：设置面板里改 → 落 runtime-config.json；
+   * `enabled=false` 时整张卡从前端隐藏（家里用不上这套作息）。
+   * 只走工作日（周一~周五），周末固定显示"今天不上班"。
+   */
+  commute: { enabled: true, start: '09:00', end: '18:00' },
+
   /** 推流前统一设置的音量（0-100） */
   volume: 15,
   /** 是否在推流前强制设置音量 */
@@ -329,6 +338,13 @@ function loadConfig() {
     cfg.nickTtlSec = Number(process.env.JB_NICK_TTL_SEC);
   if (process.env.JB_ONLINE_WINDOW_MS) cfg.onlineWindowMs = Number(process.env.JB_ONLINE_WINDOW_MS);
   if (process.env.JB_SKIP_VOTE) cfg.skipVoteEnabled = !/^(0|false|no|off)$/i.test(process.env.JB_SKIP_VOTE);
+  // 下班倒计时（右栏展示用）：JB_COMMUTE_OFF=1 关掉这张卡，时间都是 HH:MM
+  if (process.env.JB_COMMUTE_OFF)
+    cfg.commute = { ...(cfg.commute || {}), enabled: !/^(1|true|yes|on)$/i.test(process.env.JB_COMMUTE_OFF) };
+  if (process.env.JB_COMMUTE_START)
+    cfg.commute = { ...(cfg.commute || {}), start: process.env.JB_COMMUTE_START };
+  if (process.env.JB_COMMUTE_END)
+    cfg.commute = { ...(cfg.commute || {}), end: process.env.JB_COMMUTE_END };
   if (process.env.JB_QUEUE_TOP_NEED) cfg.queueTopNeed = Number(process.env.JB_QUEUE_TOP_NEED);
   // QQ 自建源（凭据也可以走 env，容器里更省事）
   if (process.env.JB_QQ_KEY) cfg.qq.key = process.env.JB_QQ_KEY;
@@ -2664,6 +2680,45 @@ function radioStatus() {
   };
 }
 
+// ---------------------------------------------------------------- 下班倒计时（右栏展示）
+//
+// 右栏那张卡只对"这面大屏"有意义，上下班时间各公司不同 → 做成配置项，可在设置面板里
+// 改时间或整张关掉。这里只负责把配置**规整成前端能直接用的形状**：
+//   · 认不出 / 反了（下班早于上班）一律退回默认，绝不让页面算出负数倒计时；
+//   · 倒计时本身仍由前端本地时钟算（服务端零参与），所以断网也不影响显示。
+
+/** 'HH:MM' / 'H:MM' / '9:00' → 'HH:MM'；认不出来返回 '' */
+function normHHMM(v) {
+  const m = /^(\d{1,2}):(\d{1,2})$/.exec(String(v == null ? '' : v).trim());
+  if (!m) return '';
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (h > 23 || mi > 59) return '';
+  return String(h).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
+}
+
+/** 'HH:MM' → 当天第几分钟（调用前已 normHHMM 校验过） */
+function hhmmMin(s) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(s || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+}
+
+/** 倒计时卡片当前生效的配置（含兜底），state.commute 与 /api/admin/commute 共用 */
+function commuteCfg() {
+  // 正常运行走 state.cfg；被 require 进单测（没走 start）时退回 CONFIG / 现读配置，
+  // 否则 JB_COMMUTE_* 这类环境变量覆盖在离线测试里读不到。
+  const src = state.cfg || CONFIG || loadConfig();
+  const c = (src && src.commute) || {};
+  const dflt = DEFAULT_CONFIG.commute;
+  let start = normHHMM(c.start) || dflt.start;
+  let end = normHHMM(c.end) || dflt.end;
+  if (hhmmMin(end) <= hhmmMin(start)) {
+    start = dflt.start;
+    end = dflt.end;
+  }
+  return { enabled: c.enabled !== false, start, end, spanMin: hhmmMin(end) - hhmmMin(start) };
+}
+
 // ---------------------------------------------------------------- 定时关闭（睡眠定时器）
 //
 // 需求原话：「做个定时功能，定时关闭」。
@@ -3711,6 +3766,8 @@ function queueSnapshot() {
     stop: state.lastStop ? { by: state.lastStop.by, at: state.lastStop.at, cleared: state.lastStop.cleared } : null,
     /** 缓存优先开关（默认开） */
     preferCache: state.cfg.preferCache !== false,
+    /** 右栏「下班倒计时」：enabled=false 时前端整张卡不渲染；start/end 是本地 'HH:MM' */
+    commute: commuteCfg(),
     /** 管理员口令是否已设置（前端据此决定"引导设置"还是"输入口令"）。
      *  只给布尔值与来源，绝不下发口令本身。 */
     adminConfigured: adminConfigured(),
@@ -5872,6 +5929,39 @@ async function handle(req, res) {
   }
 
   /**
+   * 管理员：改右栏「下班倒计时」的上下班时间，或整张关掉。
+   * body { pin, enabled?, start?, end? } —— 只改传上来的字段。
+   * 存 runtime-config.json（容器重建不丢），当场生效不用重启。
+   */
+  if (p === '/api/admin/commute' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+
+    const cur = commuteCfg();
+    const next = { enabled: cur.enabled, start: cur.start, end: cur.end };
+    if (typeof b.enabled === 'boolean') next.enabled = b.enabled;
+    if (b.start != null && b.start !== '') {
+      const v = normHHMM(b.start);
+      if (!v) return send(res, 400, { error: '上班时间格式不对，要 HH:MM' });
+      next.start = v;
+    }
+    if (b.end != null && b.end !== '') {
+      const v = normHHMM(b.end);
+      if (!v) return send(res, 400, { error: '下班时间格式不对，要 HH:MM' });
+      next.end = v;
+    }
+    // 下班必须晚于上班：本卡是「离下班还有多久」，反了就是负数，不猜用户想干嘛
+    if (hhmmMin(next.end) <= hhmmMin(next.start)) {
+      return send(res, 400, { error: '下班时间要晚于上班时间' });
+    }
+
+    await saveRuntimeConfig({ commute: next });
+    state.cfg.commute = next;      // 立即生效，不必重启
+    log('info', `下班倒计时：${next.enabled ? next.start + ' → ' + next.end : '已关闭'}`);
+    return send(res, 200, { ok: true, commute: commuteCfg() });
+  }
+
+  /**
    * 管理员：写入 / 更新 / 清除 QQ 音乐凭据，并当场自测。
    * body { pin, key?, uin?, quality?, clear?, test? }
    *   key / uin 留空 = 不改；clear=true = 清掉凭据（之后只剩 NAS 曲库可播）；test 默认 true
@@ -6532,6 +6622,10 @@ module.exports = {
   DEAD_SOURCE_TTL_MS,
   // 定时关闭（纯函数，可离线校验"到点"换算）
   nextClockAt,
+  // 下班倒计时：时间规整 + 配置兜底（纯函数，可离线校验乱填会不会炸）
+  normHHMM,
+  hhmmMin,
+  commuteCfg,
   // QQ 自建音源（签名是纯函数，可离线校验；取链/搜索走网络）
   qqSign,
   qqConfigured,

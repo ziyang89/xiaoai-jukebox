@@ -102,11 +102,13 @@ push('「清空待播」收回成管理员专用（按钮默认藏起来 + 提�
 // 下班倒计时：纯前端跑本地时钟，任何一次改成服务端接口都是倒退
 push('下班倒计时在右栏第一位（聊天室上方）',
   /<div class="col col-r">\s*(<!--[^>]*-->\s*)*<div class="offcard" id="offCard">/.test(html));
-push('下班倒计时：周一到周五 09:00–18:00，周六日不上班',
-  /const ST = 9 \* 60, LA = 12 \* 60, LB = 13 \* 60 \+ 30, EN = 18 \* 60;/.test(js)
+push('下班倒计时：时间可配（默认 09:00–18:00 只作兜底，实际读 state.commute），周六日不上班',
+  /let ST = 9 \* 60, EN = 18 \* 60/.test(js)                    // 服务端配置还没回来时的默认值
+  && /const c = LAST && LAST\.commute;/.test(js)                 // 真正的时间来自 state
+  && /STXT = p2\(Math\.floor\(ST \/ 60\)\)/.test(js)           // 上下班文案跟着配置走
   && /if \(day === 0 \|\| day === 6\)/.test(js));
-push('下班倒计时：午休也计入工时（09:00–18:00 一条直线，13:30 不跳）',
-  /const SPAN = EN - ST;/.test(js)
+push('下班倒计时：午休也计入工时（上班→下班一条直线，13:30 不跳）',
+  /SPAN = Math\.max\(1, EN - ST\);/.test(js)
   && /const left = EN - m;/.test(js)
   && /pct = Math\.min\(100, \(m - ST\) \/ SPAN \* 100\)/.test(js)
   && !/worked\(m\)/.test(js) && !/const NET = /.test(js));
