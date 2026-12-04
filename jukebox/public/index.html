@@ -3,534 +3,610 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0d0b1a">
+<meta name="theme-color" content="#05060b">
 <title>小爱点歌台</title>
 <style>
   :root{
-    --bg:#0d0b1a; --bg2:#151228; --card:rgba(255,255,255,.055);
-    --card-br:rgba(255,255,255,.09);
-    --tx:#f0eefb; --tx2:#a49fc4; --tx3:#6f6a92;
-    --pri:#8b5cf6; --pri2:#a78bfa; --acc:#22d3ee;
+    /* 氛围灯：--amb1/--amb2 由 JS 从当前封面取色后写入，默认青/紫 */
+    --amb1:#5eead4; --amb2:#7c5cff;
+    --bg:#05060b; --panel:rgba(255,255,255,.038); --panel2:rgba(255,255,255,.055);
+    --line:rgba(255,255,255,.085); --line2:rgba(255,255,255,.14);
+    --tx:#eef1fb; --tx2:#a3adc8; --tx3:#6a7594;
+    --pri:#7c5cff; --pri2:#a78bfa; --acc:#5eead4; --acc2:#38bdf8;
     --ok:#34d399; --warn:#fbbf24; --err:#f87171;
-    --r:16px;
+    --r:22px; --r2:14px; --r3:10px;
+    --shadow:0 30px 80px -30px rgba(0,0,0,.9);
   }
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;padding:0}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
   body{
+    background:var(--bg); color:var(--tx);
+    font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    height:100vh; overflow:hidden; display:flex; flex-direction:column;
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+    position:relative;
+  }
+  button,input,select,textarea{font-family:inherit;color:inherit}
+  button{cursor:pointer}
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.11);border-radius:9px;border:2px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.24);border:2px solid transparent;background-clip:content-box}
+
+  /* ---------- 氛围灯：两层大光晕，颜色跟着封面走（渐变不用 filter，零重绘） ---------- */
+  .amb{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+  .amb i{position:absolute;border-radius:50%;display:block}
+  .amb i.a{left:-16vw;top:-24vh;width:78vw;height:78vw;max-width:1100px;max-height:1100px;
+    background:radial-gradient(circle,var(--amb1) 0%,transparent 66%);opacity:.42}
+  .amb i.b{right:-18vw;bottom:-30vh;width:72vw;height:72vw;max-width:1000px;max-height:1000px;
+    background:radial-gradient(circle,var(--amb2) 0%,transparent 66%);opacity:.36}
+  .amb::after{content:"";position:absolute;inset:0;
     background:
-      radial-gradient(1100px 520px at 12% -8%, rgba(139,92,246,.30), transparent 60%),
-      radial-gradient(900px 460px at 96% 4%, rgba(34,211,238,.16), transparent 58%),
-      var(--bg);
-    color:var(--tx);
-    font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-    height:100vh;overflow:hidden;display:flex;flex-direction:column;
+      radial-gradient(ellipse 80% 70% at 50% 45%,transparent 38%,rgba(4,5,10,.72) 100%),
+      linear-gradient(180deg,rgba(5,6,11,.30) 0%,rgba(5,6,11,.62) 100%)}
+  .amb::before{content:"";position:absolute;inset:0;opacity:.5;
+    background-image:linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);
+    background-size:56px 56px;
+    -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.9),transparent 70%);
+            mask-image:linear-gradient(180deg,rgba(0,0,0,.9),transparent 70%)}
+  @keyframes ambIn{from{opacity:.35}to{opacity:1}}
+  .amb.flash{animation:ambIn .9s ease-out}
+
+  header,main{position:relative;z-index:1}
+
+  /* ================= 顶栏 ================= */
+  header{position:relative;z-index:30;flex:0 0 auto}
+  .hd{display:flex;align-items:center;gap:12px;padding:13px 18px 0}
+  .logo{
+    width:38px;height:38px;flex:0 0 38px;border-radius:13px;display:grid;place-items:center;font-size:19px;
+    background:linear-gradient(140deg,var(--amb1),var(--amb2));box-shadow:0 8px 24px -8px var(--amb1);
+  }
+  .ttl{min-width:0}
+  h1{margin:0;font-size:16px;font-weight:700;letter-spacing:.3px;white-space:nowrap}
+  .sub{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34vw}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--warn);flex:0 0 7px}
+  .dot.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+  .dot.off{background:var(--err);box-shadow:0 0 10px var(--err)}
+  .grow{flex:1 1 auto}
+
+  /* 搜索入口：点歌台最常用的动作，做成一条明显的「命令条」 */
+  .omni{
+    flex:0 1 430px;min-width:0;display:flex;align-items:center;gap:10px;height:42px;padding:0 12px 0 15px;
+    border-radius:21px;border:1px solid var(--line);background:var(--panel);
+    font-size:13.5px;color:var(--tx2);text-align:left;
+    transition:background .18s,border-color .18s,transform .12s,box-shadow .18s;
+  }
+  .omni:hover{background:var(--panel2);border-color:var(--line2);color:var(--tx);box-shadow:0 0 0 4px rgba(94,234,212,.08)}
+  .omni:active{transform:scale(.985)}
+  .omni .ico{font-size:15px;flex:0 0 auto}
+  .omni .ph{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  kbd{
+    font:600 11px/1 ui-monospace,SFMono-Regular,Consolas,monospace;padding:4px 7px;border-radius:7px;
+    background:rgba(255,255,255,.07);border:1px solid var(--line);color:var(--tx2);flex:0 0 auto;
   }
 
-  /* ---------- 顶栏 ---------- */
-  header{
-    flex:none;position:relative;z-index:30;   /* 必须有 position：窄屏 body 变 block 后 flex item 的 z-index 会失效，音量下拉就被卡片盖住 */
-    /* 不用 backdrop-filter：header 里有个每秒跳的定时秒表，模糊层每秒重算 = GPU 合成层整条重绘，
-       在真实显示器上就是「顶部一闪一闪」。背景本来就在纯色渐变上，模糊没有任何视觉效果。 */
-    background:rgba(13,11,26,.94); border-bottom:1px solid var(--card-br);
-    padding:calc(10px + env(safe-area-inset-top)) 0 10px;
-  }
-  .hd{max-width:1440px;margin:0 auto;padding:0 14px;display:flex;align-items:center;gap:10px}
-  .logo{
-    width:36px;height:36px;border-radius:12px;flex:0 0 36px;
-    background:linear-gradient(135deg,var(--pri),var(--acc));
-    display:grid;place-items:center;font-size:19px;
-    box-shadow:0 6px 20px rgba(139,92,246,.42);
-  }
-  h1{font-size:16px;margin:0;font-weight:650;letter-spacing:.3px}
-  .sub{font-size:11.5px;color:var(--tx2);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:44vw}
-  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--tx3);margin-right:5px;vertical-align:1px}
-  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
-  .dot.off{background:var(--err);box-shadow:0 0 8px var(--err)}
-  .grow{flex:1;min-width:6px}
   .online{
-    display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--tx2);
-    background:var(--card);border:1px solid var(--card-br);border-radius:20px;padding:5px 11px;flex:none;
+    display:flex;align-items:center;gap:5px;padding:8px 12px;border-radius:13px;background:var(--panel);
+    border:1px solid var(--line);font-size:12.5px;color:var(--tx2);white-space:nowrap;
   }
-  .me{
-    display:flex;align-items:center;gap:7px;background:var(--card);border:1px solid var(--card-br);
-    border-radius:20px;padding:4px 5px 4px 11px;flex:none;
-  }
+  .online b{color:var(--tx);font-variant-numeric:tabular-nums}
+  .me{display:flex;align-items:center;gap:6px;padding:5px 5px 5px 12px;border-radius:13px;background:var(--panel);border:1px solid var(--line)}
   .me .nick{font-size:13px;font-weight:600;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .me button{
-    width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.09);color:var(--tx2);font-size:13px;
+    width:27px;height:27px;border-radius:9px;border:0;background:rgba(255,255,255,.07);font-size:12px;
+    display:grid;place-items:center;transition:background .15s,transform .12s;
   }
-  .me button:hover{background:var(--pri);color:#fff}
+  .me button:hover{background:rgba(94,234,212,.22)}
+  .me button:active{transform:scale(.92)}
 
-  /* ---------- 布局：三列 4 : 4 : 3（点歌 / 正在播放+待播 / 聊天室） ---------- */
-  .cols{
-    flex:1;min-height:0;display:grid;
-    grid-template-columns:minmax(0,4fr) minmax(0,4fr) minmax(260px,3fr);
-    gap:14px;max-width:1440px;width:100%;margin:0 auto;
-    padding:14px 14px 12px;
-    overflow:hidden;
-  }
-  /* 列内间距一律走 gap（卡片自带的 margin-top 在下方 .card 之后被清零，
-     顺序不能反：.col > * 与 .card 同权重，必须写在后面才生效）*/
-  .col{min-height:0;min-width:0;display:flex;flex-direction:column;gap:14px}
-  /* 空的通知条要整个不占位：flex gap 是插在「所有参与布局的子元素」之间的，
-     哪怕它高 0 也会多顶出一个 14px 的缝 → 左列首卡就比中列低 14px（三列不齐平）。*/
-  #banner:empty{display:none}
-  .col-l{overflow-y:auto;overflow-x:hidden;padding-right:3px}
-  .col-l::-webkit-scrollbar,.col-m::-webkit-scrollbar,.chatscroll::-webkit-scrollbar,.list::-webkit-scrollbar,#queue::-webkit-scrollbar{width:7px}
-  .col-l::-webkit-scrollbar-thumb,.col-m::-webkit-scrollbar-thumb,.chatscroll::-webkit-scrollbar-thumb,#queue::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:4px}
-  .col-m{overflow:hidden}
-  .col-r{overflow:hidden}
-
-  /* ---------- 卡片 ---------- */
-  /* 卡片不再用 backdrop-filter：背后是 body 的纯色渐变，模糊看不出效果，
-     却让每张卡都变成独立合成层 —— 卡里任何内容重绘（秒表、进度条）都要重算背景模糊，
-     在真实显示器上就是卡片整体闪一下。 */
-  .card{
-    background:var(--card);border:1px solid var(--card-br);border-radius:var(--r);
-    padding:14px;margin-top:14px;
-    flex:none;
-  }
-  .card:first-child{margin-top:0}
-  /* 列内间距统一交给 .col 的 gap：卡片自带的 margin-top 全清零。
-     左列首个子元素是空 #banner（＋ display:none 的 #setupCard），真正的首卡不满足
-     :first-child，靠 .card:first-child 清不掉 → 会凭空下坠 14px，三列顶部就不齐平。
-     必须写在这里（.card 之后）：.col > * 与 .card 同权重，靠源码顺序取胜。*/
-  .col > *{margin-top:0}
-  .card h2{font-size:13px;margin:0 0 11px;color:var(--tx2);font-weight:600;letter-spacing:.6px;display:flex;align-items:center;gap:7px}
-  .card h2 .n{background:rgba(139,92,246,.2);color:var(--pri2);border-radius:6px;padding:1px 7px;font-size:11px}
-  /* 副标题兼「打榜说明」按钮：点开一个小浮层讲规则（⚠️ 不许加 backdrop-filter，会整卡闪） */
-  .card h2 .hsub{
-    font-family:inherit;font:inherit;font-size:11.5px;font-weight:500;letter-spacing:.2px;
-    color:var(--tx3);background:none;border:none;padding:0 0 1px;cursor:pointer;
-    white-space:nowrap;display:inline-flex;align-items:center;gap:3px;
-    border-bottom:1px dashed rgba(255,255,255,.2);transition:color .15s,border-color .15s;
-  }
-  .card h2 .hsub:hover{color:var(--pri2);border-bottom-color:rgba(139,92,246,.65)}
-  .card h2 .hsub:active{transform:none}
-  .card h2 .hsub .qi{font-style:normal;font-size:10.5px;opacity:.7}
-  #singerCard{position:relative}
-  .hintpop{
-    position:absolute;left:14px;top:40px;z-index:70;display:none;
-    width:min(322px,calc(100% - 28px));padding:12px 14px 13px;
-    background:#181322;border:1px solid rgba(255,255,255,.14);border-radius:13px;
-    box-shadow:0 20px 46px rgba(0,0,0,.62);
-    font-size:12.5px;line-height:1.72;color:var(--tx2);
-  }
-  .hintpop.show{display:block}
-  .hintpop .hp-h{display:flex;align-items:center;gap:6px;color:var(--tx);font-size:12.5px;
-    font-weight:600;letter-spacing:.3px;margin-bottom:7px}
-  .hintpop ul{margin:0;padding-left:15px}
-  .hintpop li{margin:3px 0}
-  .hintpop b{color:var(--pri2);font-weight:600}
-  .hintpop .hp-f{display:flex;align-items:center;justify-content:space-between;gap:8px;
-    margin-top:9px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08);
-    font-size:11.5px;color:var(--tx3)}
-  .hintpop .hp-f button{font-size:11.5px;color:var(--pri2);background:none;border:none;padding:0}
-  .hintpop .hp-f button:hover{text-decoration:underline}
-
-  /* ---------- 搜索 ---------- */
-  .searchbar{display:flex;gap:8px;position:relative}
-  .searchbar input{
-    flex:1;background:rgba(0,0,0,.3);border:1px solid var(--card-br);color:var(--tx);
-    border-radius:12px;padding:12px 14px;font-size:15px;min-width:0;
-  }
-  .searchbar input:focus{outline:none;border-color:var(--pri);background:rgba(0,0,0,.42)}
-  .searchbar input::placeholder{color:var(--tx3)}
-  /* 只过渡颜色与 transform（合成层，不触发布局）。
-     原来写的是 `transition:.15s` = all，凡是按钮内容/宽度一变（顶栏秒表每秒变），
-     浏览器就会给宽度和位置做 0.15s 平滑动画 → 每秒抖一次 = 肉眼「闪」。 */
-  button{font-family:inherit;cursor:pointer;border:none;
-    transition:background-color .15s,border-color .15s,color .15s,opacity .15s,box-shadow .15s,transform .15s}
-  button:active{transform:scale(.96)}
+  /* 通用按钮 */
   .btn{
-    background:linear-gradient(135deg,var(--pri),#7c3aed);color:#fff;border-radius:12px;
-    padding:12px 20px;font-size:15px;font-weight:600;box-shadow:0 5px 18px rgba(139,92,246,.35);
-    white-space:nowrap;
+    border:1px solid var(--line);background:var(--panel2);color:var(--tx);border-radius:13px;
+    padding:10px 16px;font-size:13.5px;font-weight:600;white-space:nowrap;
+    transition:background .16s,border-color .16s,color .16s,transform .12s,box-shadow .16s;
   }
-  .btn.ghost{background:var(--card);border:1px solid var(--card-br);color:var(--tx2);box-shadow:none;font-weight:500}
-  .btn.sm{padding:8px 13px;font-size:13px;border-radius:10px}
+  .btn:hover{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.4);box-shadow:0 0 22px -6px var(--acc)}
+  .btn:active{transform:scale(.96)}
+  .btn.ghost{background:transparent}
+  .btn.sm{padding:8px 12px;font-size:12.5px;border-radius:11px}
+  .btn:disabled{opacity:.45;cursor:default;transform:none;box-shadow:none}
+  .btn:focus-visible,.omni:focus-visible,.mini:focus-visible,.add:focus-visible,.schip:focus-visible,.vbtn:focus-visible{
+    outline:2px solid var(--acc);outline-offset:2px;
+  }
 
-  /* 搜索建议面板 */
-  .sugpop{
-    position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:60;display:none;
-    max-height:300px;overflow:auto;overscroll-behavior:contain;padding:6px;
-    background:#181322;border:1px solid rgba(255,255,255,.14);border-radius:13px;
-    box-shadow:0 20px 46px rgba(0,0,0,.62);scrollbar-width:thin;
-    scrollbar-color:rgba(255,255,255,.22) transparent;
+  /* ---------- 音量下拉 ---------- */
+  .volwrap{position:relative;flex:0 0 auto}
+  .volbtn{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+  .volbtn .vp{min-width:20px;text-align:right}
+  .volbtn.open{background:rgba(94,234,212,.18);border-color:rgba(94,234,212,.45)}
+  .volpop{
+    display:none;position:absolute;right:0;top:calc(100% + 9px);width:236px;z-index:40;
+    padding:14px 15px 12px;border-radius:18px;background:#0d111d;border:1px solid var(--line2);
+    box-shadow:var(--shadow);
   }
-  .sugpop.on{display:block}
-  .sugpop .sg{
-    display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;
-    font-size:13.5px;color:var(--tx);cursor:pointer;
+  .volpop.show{display:block}
+  .volph{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--tx2)}
+  .volph b{color:var(--tx);font-size:15px;font-variant-numeric:tabular-nums}
+  .vrow{margin-top:11px}
+  .vrow input[type=range]{
+    -webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;margin:0;cursor:pointer;
   }
-  .sugpop .sg:hover,.sugpop .sg.on{background:rgba(124,58,237,.3)}
-  .sugpop .sg .ico{flex:none;width:16px;text-align:center;font-size:12px;opacity:.85}
-  .sugpop .sg .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .sugpop .sg em{font-style:normal;color:var(--tx2);font-size:12px}
-  /* 歌手名可点：虚线下划线，别把整行弄成链接蓝 */
-  .arLink{
-    color:inherit;cursor:pointer;border-bottom:1px dashed rgba(255,255,255,.24);
-    transition:color .15s,border-color .15s;
+  .vrow input[type=range]::-webkit-slider-runnable-track{
+    height:6px;border-radius:6px;background:linear-gradient(90deg,var(--acc) var(--vp,15%),rgba(255,255,255,.12) var(--vp,15%));
   }
-  .arLink:hover{color:var(--pri2);border-bottom-color:var(--pri2)}
-  .singerHead{
-    display:flex;align-items:center;gap:10px;justify-content:space-between;
-    font-size:12.5px;color:var(--tx2);margin:2px 2px 8px;
+  .vrow input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;appearance:none;width:18px;height:18px;border-radius:50%;margin-top:-6px;
+    background:#fff;box-shadow:0 0 0 4px rgba(94,234,212,.25),0 4px 12px rgba(0,0,0,.6);
   }
-  .rk{
-    width:24px;flex:none;text-align:right;font-size:12px;color:var(--tx3);
+  .vrow input[type=range]::-moz-range-track{height:6px;border-radius:6px;background:rgba(255,255,255,.12)}
+  .vrow input[type=range]::-moz-range-progress{height:6px;border-radius:6px;background:var(--acc)}
+  .vrow input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#fff}
+  .vtip{margin-top:8px;font-size:11.5px;color:var(--tx3)}
+
+  /* 定时关闭徽标 */
+  .slbtn{display:flex;align-items:center;gap:5px;flex:0 0 auto;font-size:13px;font-variant-numeric:tabular-nums;padding:8px 11px}
+  .slbtn.on{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.45);color:var(--warn)}
+  .slbtn.hold{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.42);color:var(--err)}
+  .slbtn #slTop:empty{display:none}
+  .slbtn #slTop{margin-left:1px;display:inline-block;min-width:44px;text-align:center}
+
+  /* ================= 主舞台 ================= */
+  .stage{
+    flex:1 1 auto;min-height:0;display:grid;gap:14px;padding:14px 18px 18px;
+    grid-template-columns:minmax(0,4.4fr) minmax(0,3.5fr) minmax(0,3fr);
+    max-width:1640px;width:100%;margin:0 auto;
+  }
+  .col{display:flex;flex-direction:column;gap:14px;min-height:0;min-width:0}
+  .card{
+    position:relative;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);
+    padding:16px 18px;min-height:0;
+  }
+  .card h2{
+    margin:0 0 12px;font-size:13px;font-weight:700;color:var(--tx2);letter-spacing:.4px;
+    display:flex;align-items:center;gap:8px;white-space:nowrap;
+  }
+  .card h2 .n{
+    font-size:11px;font-weight:700;padding:2px 8px;border-radius:8px;background:rgba(94,234,212,.13);
+    color:var(--acc);font-variant-numeric:tabular-nums;
+  }
+
+  /* ---------- 舞台：正在播放 ---------- */
+  .hero{
+    position:relative;border-radius:26px;border:1px solid var(--line);overflow:hidden;
+    background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+    padding:20px 26px 22px;display:flex;flex-direction:column;min-height:0;
+    box-shadow:0 40px 90px -50px var(--amb1);
+  }
+  .hero::before{  /* 顶部一条极细的氛围光带 */
+    content:"";position:absolute;left:0;right:0;top:0;height:2px;
+    background:linear-gradient(90deg,transparent,var(--amb1),var(--amb2),transparent);opacity:.75;
+  }
+  .hero > *{position:relative;z-index:1}
+  #nowLive{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+  .hero-top{display:flex;align-items:center;gap:10px;flex:0 0 auto}
+  .livepill{
+    display:none;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:1.4px;
+    padding:4px 10px;border-radius:9px;color:#04110d;background:var(--acc);
+    box-shadow:0 0 22px -4px var(--acc);
+  }
+  .hero.playing .livepill{display:inline-flex}
+  .livepill::before{content:"";width:6px;height:6px;border-radius:50%;background:#04110d;animation:blip 1.4s ease-in-out infinite}
+  @keyframes blip{0%,100%{opacity:1}50%{opacity:.25}}
+  .eq{display:inline-flex;align-items:flex-end;gap:3px;height:18px;margin-left:auto}
+  .eq i{display:block;width:3px;height:100%;border-radius:2px;background:var(--amb1);transform-origin:50% 100%;
+    transform:scaleY(.25);animation:eq 1.2s ease-in-out infinite}
+  .eq i:nth-child(2){animation-delay:-.35s}
+  .eq i:nth-child(3){animation-delay:-.7s}
+  .eq i:nth-child(4){animation-delay:-.15s}
+  .eq i:nth-child(5){animation-delay:-.55s}
+  @keyframes eq{0%,100%{transform:scaleY(.22)}50%{transform:scaleY(1)}}
+  .hero:not(.playing) .eq i{animation-play-state:paused}
+
+  /* 黑胶：封面在中间慢慢转 */
+  .discwrap{flex:1 1 auto;min-height:0;display:grid;place-items:center;padding:18px 0 14px}
+  .disc{
+    position:relative;width:min(380px,40vh,46vw);aspect-ratio:1/1;border-radius:50%;display:grid;place-items:center;
+    background:
+      repeating-radial-gradient(circle at 50% 50%,rgba(255,255,255,.055) 0 1px,transparent 1px 6px),
+      radial-gradient(circle at 50% 50%,#141826 0%,#080a12 72%);
+    box-shadow:0 0 0 1px rgba(255,255,255,.09),0 40px 90px -30px var(--amb1),inset 0 0 60px rgba(0,0,0,.85);
+    animation:spin 26s linear infinite;animation-play-state:paused;
+  }
+  .hero.playing .disc{animation-play-state:running}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .disc .cov{
+    width:62%;height:62%;border-radius:50%;overflow:hidden;display:grid;place-items:center;font-size:60px;
+    background:rgba(255,255,255,.06);box-shadow:0 0 0 7px #05060b,0 0 0 8px rgba(255,255,255,.12);
+  }
+  .cov>img{width:100%;height:100%;object-fit:cover;display:block}
+
+  .hero-meta{text-align:center;flex:0 0 auto}
+  .hero-meta .nm{
+    font-size:clamp(22px,2.5vw,34px);font-weight:800;letter-spacing:.2px;line-height:1.2;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .hero-meta .ar{margin-top:5px;font-size:14px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hero-meta .tags{display:flex;justify-content:center;gap:6px;margin-top:10px}
+
+  .bar{height:6px;border-radius:6px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:18px;flex:0 0 auto}
+  .bar > div{height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,var(--amb1),var(--amb2));
+    transition:width 2s linear}
+  .barinfo{display:flex;justify-content:space-between;margin-top:7px;font-size:12px;color:var(--tx2);
+    font-variant-numeric:tabular-nums;flex:0 0 auto}
+
+  .votebar{display:flex;align-items:center;gap:10px;margin-top:16px;flex:0 0 auto}
+  .votebar > div:first-child{flex:1 1 auto;min-width:0}
+  .votebar .vtxt{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .votebar .vtxt b{color:var(--acc);font-variant-numeric:tabular-nums}
+  .votebar .vwho{min-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;height:15px;
+    font-size:11.5px;color:var(--tx3);margin-top:2px}
+  .vbtn{
+    flex:0 0 auto;border:1px solid rgba(248,113,113,.42);background:rgba(248,113,113,.14);color:#fecdd3;
+    border-radius:14px;padding:11px 16px;font-size:13px;font-weight:700;white-space:nowrap;
+    transition:background .16s,border-color .16s,transform .12s,box-shadow .16s;
+  }
+  .vbtn:hover{background:rgba(248,113,113,.26);box-shadow:0 0 26px -8px var(--err)}
+  .vbtn:active{transform:scale(.96)}
+  .vbtn.voted{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:#bff5ea}
+  .vbtn.stop{border-color:var(--line);background:transparent;color:var(--tx2)}
+  .vbtn.stop:hover{background:rgba(255,255,255,.08);color:var(--tx);box-shadow:none}
+
+  /* 空态 */
+  .empty{
+    text-align:center;color:var(--tx2);font-size:13.5px;line-height:1.6;padding:22px 12px;
+    display:flex;flex-direction:column;align-items:center;gap:2px;
+  }
+  .empty .ico{font-size:26px;margin-bottom:6px;opacity:.85}
+  .hero-idle{flex:1 1 auto;justify-content:center}
+  .hero-idle .ico{font-size:52px}
+  .hero-idle #idleHead{font-size:19px;font-weight:700;color:var(--tx)}
+
+  /* ---------- 列表通用（搜索结果 / 曲库 / 待播） ---------- */
+  .list{display:flex;flex-direction:column;gap:4px;min-height:0}
+  #queue,#libList{overflow-y:auto;flex:1 1 auto}
+  .list .row{
+    position:relative;display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:var(--r2);
+    transition:background .15s,transform .12s;
+  }
+  .list .row:hover{background:rgba(255,255,255,.055)}
+  .list .row::before{  /* hover 左侧光条 */
+    content:"";position:absolute;left:0;top:22%;bottom:22%;width:3px;border-radius:3px;
+    background:var(--acc);opacity:0;transform:scaleY(.4);transition:opacity .15s,transform .15s;
+  }
+  .list .row:hover::before{opacity:1;transform:none}
+  .list .cov{
+    width:42px;height:42px;flex:0 0 42px;border-radius:11px;overflow:hidden;display:grid;place-items:center;
+    background:rgba(255,255,255,.06);font-size:17px;
+  }
+  .list .idx{
+    width:26px;flex:0 0 26px;text-align:center;font-size:12.5px;font-weight:700;color:var(--tx3);
     font-variant-numeric:tabular-nums;
   }
-  .rk.hot{color:#fbbf24;font-weight:700}
-
-  /* ---------- 歌曲行 ---------- */
-  .list{margin-top:4px}
-  .row{
-    display:flex;align-items:center;gap:11px;padding:9px 6px;border-radius:12px;
-    border-bottom:1px solid rgba(255,255,255,.045);
+  .list .meta{flex:1 1 auto;min-width:0}
+  .list .nm{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .list .ar{font-size:12px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .arLink{color:var(--tx2);text-decoration:none;border-bottom:1px dashed rgba(255,255,255,.25);cursor:pointer;
+    transition:color .15s,border-color .15s}
+  .arLink:hover{color:var(--acc);border-color:var(--acc)}
+  .tags{flex-wrap:nowrap;height:19px;overflow:hidden;display:flex;gap:5px;align-items:center;margin-top:3px}
+  .tag{
+    flex:none;font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:7px;white-space:nowrap;
+    background:rgba(255,255,255,.07);color:var(--tx2);
   }
-  .row:last-child{border-bottom:none}
-  .row:hover{background:rgba(255,255,255,.035)}
-  .cov{
-    width:44px;height:44px;flex:0 0 44px;border-radius:10px;object-fit:cover;
-    background:linear-gradient(135deg,rgba(139,92,246,.35),rgba(34,211,238,.22));
-    display:grid;place-items:center;font-size:18px;
-  }
-  /* 封面图填满 .cov 容器（本地内嵌封面、QQ CDN 都走这条） */
-  .cov>img{
-    width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;
-  }
-  .meta{flex:1;min-width:0}
-  .nm{font-size:14.5px;font-weight:560;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .ar{font-size:12.5px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
-  /* 标签固定单行：标签数量/文案变化（「缓存中 45%」→「本地缓存」）不再换行，
-     否则「正在播放」卡片高度每 2 秒被撑高又回落 → 下面的待播放列表整体上下跳 = 看起来在闪 */
-  .tags{display:flex;gap:5px;margin-top:4px;flex-wrap:nowrap;overflow:hidden;height:19px;align-items:center}
-  .tag{flex:none;white-space:nowrap;font-size:10.5px;padding:1.5px 7px;border-radius:6px;background:rgba(255,255,255,.07);color:var(--tx2)}
-  .tag.p{background:rgba(139,92,246,.22);color:var(--pri2)}
-  .tag.ok{background:rgba(52,211,153,.18);color:var(--ok)}
-  .tag.w{background:rgba(251,191,36,.18);color:var(--warn)}
-  .tag.e{background:rgba(248,113,113,.18);color:var(--err)}
+  .tag.ok{background:rgba(52,211,153,.15);color:#86efac}
+  .tag.p{background:rgba(124,92,255,.2);color:#c9b8ff}
+  .tag.w{background:rgba(251,191,36,.16);color:#fde68a}
+  .tag.e{background:rgba(248,113,113,.16);color:#fca5a5}
   .add{
-    width:36px;height:36px;flex:0 0 36px;border-radius:11px;font-size:18px;
-    background:rgba(139,92,246,.18);color:var(--pri2);border:1px solid rgba(139,92,246,.3);
+    width:34px;height:34px;flex:0 0 34px;border-radius:11px;border:1px solid rgba(94,234,212,.35);
+    background:rgba(94,234,212,.12);color:var(--acc);font-size:17px;font-weight:700;line-height:1;
+    display:grid;place-items:center;transition:background .15s,transform .12s,box-shadow .15s;
   }
-  .add:hover{background:var(--pri);color:#fff}
-  .add[disabled]{opacity:.4;pointer-events:none}
-  .idx{
-    width:24px;flex:0 0 24px;text-align:center;font-size:13px;color:var(--tx3);font-variant-numeric:tabular-nums;
-  }
+  .add:hover{background:var(--acc);color:#04110d;box-shadow:0 0 22px -6px var(--acc)}
+  .add:active{transform:scale(.9)}
+  .add.done{background:rgba(52,211,153,.2);border-color:rgba(52,211,153,.5);color:#86efac}
   .mini{
-    width:30px;height:30px;flex:0 0 30px;border-radius:9px;font-size:14px;
-    background:rgba(255,255,255,.06);color:var(--tx2);border:1px solid var(--card-br);
+    flex:0 0 auto;border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--tx2);
+    border-radius:9px;padding:6px 9px;font-size:11.5px;font-weight:600;white-space:nowrap;
+    font-variant-numeric:tabular-nums;transition:background .15s,color .15s,border-color .15s,transform .12s;
   }
-  .mini:hover{background:rgba(255,255,255,.12);color:var(--tx)}
-  .mini.danger:hover{background:rgba(248,113,113,.2);color:var(--err);border-color:rgba(248,113,113,.3)}
-  /* 队列里的「👍 x/N」：宽度自适应，赞过的人高亮 */
-  .mini.top{
-    width:auto;flex:0 0 auto;padding:0 9px;font-size:12px;white-space:nowrap;
-    font-variant-numeric:tabular-nums;
-  }
-  .mini.top:hover{background:rgba(255,255,255,.12);color:var(--tx)}
-  .mini.top.voted{color:#fbbf24;border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.12)}
-  /* 曲库排序条：横向药丸，选中高亮（沿用 .mini 的底色，只把宽度放开） */
-  .libsort{display:flex;gap:6px;margin:9px 0 4px;flex-wrap:wrap}
-  .libsort .mini{
-    width:auto;flex:0 0 auto;height:28px;padding:0 11px;font-size:12px;white-space:nowrap;
-  }
-  .libsort .mini.on{color:#c4b5fd;border-color:rgba(167,139,250,.5);background:rgba(167,139,250,.16)}
-  /* 排序＝播放次数时，左侧头图标位置显示名次（高度对齐 .cov，避免行高跳动） */
-  .rank{
-    width:26px;height:44px;flex:0 0 26px;display:grid;place-items:center;
-    font-size:13px;font-weight:700;color:var(--tx3);font-variant-numeric:tabular-nums;
-  }
+  .mini:hover{background:rgba(255,255,255,.11);color:var(--tx)}
+  .mini:active{transform:scale(.94)}
+  .mini.on{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:var(--acc)}
+  .mini.top.voted{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.45);color:var(--warn)}
+  .mini.danger:hover{background:rgba(248,113,113,.2);border-color:rgba(248,113,113,.45);color:#fca5a5}
+  .rank{width:22px;flex:0 0 22px;text-align:center;font-size:12.5px;font-weight:800;color:var(--tx3);
+    font-variant-numeric:tabular-nums}
   .rank.top1{color:#fbbf24}
   .rank.top2{color:#cbd5e1}
-  .rank.top3{color:#d8a06a}
+  .rank.top3{color:#f59e6c}
 
-  /* ---------- 歌手榜（横排头像，名次即顺序） ---------- */
-  .slist{margin-top:2px}
-  .shrow{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 8px;justify-items:center}
-  .schip{width:100%;display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer;
-    -webkit-tap-highlight-color:transparent}
-  .schip:focus{outline:none}
-  .schip:focus-visible .sav2{outline:2px solid var(--pri2);outline-offset:2px}
+  .sk{height:13px;border-radius:7px;background:rgba(255,255,255,.08);animation:pl 1.4s ease-in-out infinite}
+  @keyframes pl{0%,100%{opacity:.45}50%{opacity:1}}
+  .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.25);border-top-color:var(--acc);
+    border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  /* ---------- 搜索条 + 建议面板 ---------- */
+  .searchbar{position:relative;display:flex;gap:8px;align-items:center}
+  .searchbar input{
+    flex:1 1 auto;min-width:0;height:44px;padding:0 15px;border-radius:14px;
+    border:1px solid var(--line);background:rgba(255,255,255,.05);font-size:14.5px;
+    transition:border-color .15s,box-shadow .15s,background .15s;
+  }
+  .searchbar input::placeholder{color:var(--tx3)}
+  .searchbar input:focus{outline:none;border-color:rgba(94,234,212,.55);background:rgba(255,255,255,.07);
+    box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .sugpop{
+    display:none;position:absolute;left:0;right:0;top:calc(100% + 7px);z-index:20;
+    border-radius:16px;background:#0d111d;border:1px solid var(--line2);box-shadow:var(--shadow);
+    padding:6px;max-height:52vh;overflow-y:auto;
+  }
+  .sugpop.on{display:block}
+  .sg{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;font-size:13.5px;cursor:pointer}
+  .sg .ico{flex:0 0 auto;opacity:.8}
+  .sg .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sg .txt em{font-style:normal;color:var(--tx3)}
+  .sg:hover,.sg.on{background:rgba(94,234,212,.16);color:var(--tx)}
+
+  /* ---------- 打榜 ---------- */
+  .slist{min-height:0}
+  /* 横向滑动轨道：卡片高度固定，滑多少都不会挤到上面的待播列表 */
+  .shrow{
+    display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:2px 2px 6px;margin:0 -2px;
+    scroll-snap-type:x proximity;overscroll-behavior-x:contain;
+    scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent;cursor:grab;
+  }
+  .shrow::-webkit-scrollbar{height:5px}
+  .shrow::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:4px}
+  .shrow::-webkit-scrollbar-track{background:transparent}
+  .shrow.dragging{cursor:grabbing;scroll-snap-type:none}
+  .shrow img{-webkit-user-drag:none}
+  .schip{flex:0 0 66px;scroll-snap-align:start;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;
+    border-radius:14px;padding:6px 2px;user-select:none;transition:background .15s,transform .12s}
+  .schip:hover{background:rgba(255,255,255,.06);transform:translateY(-2px)}
   .sav2{
-    position:relative;width:62px;height:62px;border-radius:50%;
-    display:grid;place-items:center;font-size:22px;font-weight:700;color:#fff;
-    box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);
-    transition:transform .16s ease;
+    position:relative;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;
+    font-size:20px;font-weight:700;color:#fff;overflow:visible;
   }
-  /* 抓到的歌手照：盖住底色色块（拿不到就保留姓氏色块当占位，不留白） */
-  .sav2 img{
-    position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
-    border-radius:50%;display:block;background:#1b1830;
-  }
-  .schip:hover .sav2{transform:translateY(-2px)}
-  /* 名次角标：左上贴边，前三名给金银铜 */
+  .sav2 img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
+  .schip.live .sav2{box-shadow:0 0 0 3px var(--amb1),0 0 26px -4px var(--amb1)}
   .srk{
-    position:absolute;left:-3px;top:-2px;width:18px;height:18px;border-radius:50%;
-    display:grid;place-items:center;
-    background:#1b1830;border:1px solid rgba(255,255,255,.16);
-    font-size:10px;font-weight:700;color:var(--tx3);font-variant-numeric:tabular-nums;
-    line-height:1;
+    position:absolute;right:-4px;bottom:-4px;min-width:20px;height:20px;border-radius:10px;padding:0 5px;
+    display:grid;place-items:center;font-size:11px;font-weight:800;background:#1b2233;color:var(--tx2);
+    border:2px solid #05060b;
   }
-  .srk.r1{background:#3b2c07;border-color:rgba(251,191,36,.65);color:#fbbf24}
-  .srk.r2{background:#2c303a;border-color:rgba(203,213,225,.55);color:#cbd5e1}
-  .srk.r3{background:#34251a;border-color:rgba(216,160,106,.6);color:#d8a06a}
-  .snm2{
-    width:100%;text-align:center;font-size:12px;color:var(--tx2);line-height:1.3;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-  }
-  /* 正在播的那位：头像描紫光圈、名字变紫 */
-  .schip.live .sav2{box-shadow:0 0 0 2px var(--pri2),0 0 16px rgba(139,92,246,.45)}
-  .schip.live .snm2{color:var(--pri2)}
-  .sall{
-    display:block;width:100%;margin-top:10px;padding:7px 0;border-radius:10px;
-    background:rgba(255,255,255,.045);border:1px solid var(--card-br);
-    color:var(--tx2);font-size:12px;
-  }
-  .sall:hover{background:rgba(255,255,255,.09);color:var(--tx)}
-  .sempty{padding:14px 6px 10px;font-size:12.5px;color:var(--tx3);text-align:center;line-height:1.7}
+  .srk.r1{background:#fbbf24;color:#2a1a00}
+  .srk.r2{background:#cbd5e1;color:#10151f}
+  .srk.r3{background:#f59e6c;color:#2a1200}
+  .snm2{font-size:12px;color:var(--tx2);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .shint{font-size:11.5px;color:var(--tx3);margin:7px 2px 0;letter-spacing:.2px}
+  .sempty{padding:18px 8px;text-align:center;font-size:12.5px;color:var(--tx3);line-height:1.7}
 
-  /* ---------- 当前播放 ---------- */
-  .now{display:flex;gap:13px;align-items:center}
-  .now .cov{width:58px;height:58px;flex:0 0 58px;border-radius:13px;font-size:23px}
-  .now .nm{font-size:16px;font-weight:650}
-  .bar{height:4px;background:rgba(255,255,255,.09);border-radius:3px;overflow:hidden;margin-top:12px}
-  /* 用 2s 线性过渡：状态每 2 秒刷新一次，过渡时长与之对齐 → 进度条连续平滑推进。
-     原来是 .5s：走半秒、停一秒半，每秒重复一次「跳一下」，看着就是闪。 */
-  .bar > div{height:100%;width:0;background:linear-gradient(90deg,var(--pri),var(--acc));border-radius:3px;transition:width 2s linear}
-  .barinfo{display:flex;justify-content:space-between;font-size:11px;color:var(--tx3);margin-top:6px}
-
-  /* ---------- 中列：正在播放 + 待播放列表（两者常驻，空的时候也有占位） ---------- */
-  #nowCard{flex:none}
-  #nowIdle{padding:16px 10px 14px}
-  #nowIdle .ico{font-size:30px;opacity:.3;display:block;margin-bottom:8px}
-  #queueCard{flex:1;min-height:0;display:flex;flex-direction:column}
-  #queue{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;max-height:none}
-  /* 队列为空时把占位文案摆在中间，别贴着顶 */
-  #queue > .empty{min-height:100%;display:flex;flex-direction:column;justify-content:center;box-sizing:border-box}
-
-  /* ---------- 投票条 ---------- */
-  .votebar{
-    margin-top:12px;border-top:1px solid rgba(255,255,255,.07);padding-top:11px;
-    display:flex;align-items:center;gap:9px;flex-wrap:wrap;
-  }
-  /* 文字区吃掉剩余宽度：文案长短（切歌还差 1 票 / 2 票 / 已投名单）都不再推着右边按钮左右横跳 */
-  .votebar > div:first-child{flex:1 1 auto;min-width:0;overflow:hidden}
-  .votebar .vtxt{font-size:12.5px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .votebar .vtxt b{color:var(--pri2)}
-  .votebar .vwho{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:15px;line-height:15px}
-  /* 预留一行：没人投票时也占位，投票人出现/消失不会把卡片撑高（同样是「待播放上下跳」的帮凶） */
-  .votebar .vwho{font-size:11.5px;color:var(--tx3);margin-top:3px;min-height:15px}
-  .vbtn{
-    background:linear-gradient(135deg,#f43f5e,#e11d48);color:#fff;border-radius:11px;
-    padding:9px 15px;font-size:13.5px;font-weight:600;white-space:nowrap;flex:none;
-    box-shadow:0 4px 14px rgba(244,63,94,.32);
-  }
-  .vbtn.voted{background:linear-gradient(135deg,#7c3aed,#6d28d9);box-shadow:0 4px 14px rgba(124,58,237,.32)}
-  /* 停止：深色次级按钮，别和红色的「投票切歌」抢注意力 */
-  .vbtn.stop{
-    background:linear-gradient(135deg,#3f3f46,#18181b);
-    border:1px solid rgba(255,255,255,.16);
-    box-shadow:0 4px 14px rgba(0,0,0,.4);
-    color:var(--tx);
-  }
-  @media (max-width:560px){ .vbtn{flex:1 1 auto;padding:9px 10px;font-size:12.5px} }
-
-  /* ---------- 空态 ---------- */
-  .empty{text-align:center;padding:24px 10px;color:var(--tx3);font-size:13.5px}
-  .empty .ico{font-size:32px;opacity:.34;display:block;margin-bottom:9px}
-
-  /* ---------- 下班倒计时（纯前端，服务端零参与） ---------- */
+  /* ---------- 下班倒计时 ---------- */
   .offcard{
-    flex:none;background:var(--card);border:1px solid var(--card-br);border-radius:var(--r);
-    padding:13px 16px 11px;transition:border-color .3s;
+    position:relative;flex:0 0 auto;border-radius:var(--r);border:1px solid var(--line);overflow:hidden;
+    padding:15px 18px 14px;background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
   }
-  .offhead{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-  .offhead .lbl{font-size:13px;color:var(--tx2);letter-spacing:.6px}
-  .offhead .day{font-size:12px;color:var(--tx3);white-space:nowrap}
-  .offmain{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:1px;min-height:46px}
+  .offcard::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;
+    background:linear-gradient(90deg,transparent,var(--acc),transparent);opacity:.6}
+  .offhead{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--tx2)}
+  .offhead .lbl{font-weight:700;letter-spacing:.6px}
+  .offmain{display:flex;align-items:flex-end;gap:9px;margin-top:7px}
   .offnum{
-    font-size:38px;line-height:1.18;font-weight:600;letter-spacing:1px;color:var(--tx);
-    font-variant-numeric:tabular-nums;font-feature-settings:"tnum";white-space:nowrap;
+    font-size:34px;font-weight:800;line-height:1;letter-spacing:-.5px;font-variant-numeric:tabular-nums;
+    font-feature-settings:"tnum";white-space:nowrap;color:var(--tx);
   }
-  /* 文本态（周末 / 不上班）：不用等宽数字，字号降一档 */
-  .offnum.txt{font-size:25px;letter-spacing:0;line-height:1.35}
-  /* 秒表右缘钉死：tnum 没完全生效时 `1` 比 `0` 窄 1.45px，38px 字号下每秒抖一次非常扎眼 */
   .offcard:not(.rest) .offnum:not(.txt){min-width:132px;text-align:right}
-  .offside{font-size:12px;color:var(--tx2);text-align:right;padding-bottom:9px;white-space:nowrap;flex:none}
-  .offtrack{position:relative;height:6px;border-radius:99px;background:rgba(255,255,255,.08);margin:9px 0 7px}
-  /* 同上：每秒刷新一次，过渡 1s 线性刚好接上下一次，不再「走一下停一下」 */
-  .offfill{height:6px;border-radius:99px;width:0;background:linear-gradient(90deg,var(--pri),var(--acc));transition:width 1s linear}
-  .offdot{position:absolute;top:-2px;left:0;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--tx);transition:left 1s linear}
-  .offfoot{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--tx3)}
-  /* 最后 1 小时 + 已下班：整卡转金 */
-  .offcard.gold,.offcard.done{border-color:rgba(251,191,36,.3)}
-  .offcard.gold .offnum,.offcard.done .offnum{color:var(--warn)}
-  .offcard.gold .offfill,.offcard.done .offfill{background:linear-gradient(90deg,#f59e0b,var(--warn))}
-  .offcard.gold .offside{color:var(--warn)}
-  .offcard.rest .offnum{font-size:25px;letter-spacing:0;color:var(--tx)}
+  .offnum.txt{font-size:26px}
+  .offside{font-size:12px;color:var(--tx2);padding-bottom:9px;white-space:nowrap}
+  .offtrack{position:relative;height:5px;border-radius:5px;background:rgba(255,255,255,.1);margin-top:12px}
+  .offfill{height:100%;border-radius:5px;background:linear-gradient(90deg,var(--acc),var(--acc2));
+    transition:width 1s linear}
+  .offdot{position:absolute;top:50%;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;
+    background:#fff;box-shadow:0 0 0 4px rgba(94,234,212,.28);transition:left 1s linear}
+  .offfoot{display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:var(--tx3)}
+  .offcard.lunch::before{background:linear-gradient(90deg,transparent,var(--warn),transparent)}
+  .offcard.gold{background:linear-gradient(180deg,rgba(251,191,36,.2),rgba(251,191,36,.06));border-color:rgba(251,191,36,.4)}
+  .offcard.gold .offnum{color:#fde68a;text-shadow:0 0 26px rgba(251,191,36,.55)}
+  .offcard.gold .offfill{background:linear-gradient(90deg,#f59e0b,#fde68a)}
+  .offcard.gold::before{background:linear-gradient(90deg,transparent,#fbbf24,transparent)}
+  .offcard.done .offfill{background:linear-gradient(90deg,var(--pri),var(--pri2))}
+  .offcard.done .offnum{color:var(--tx2)}
+  .offcard.rest .offnum,.offcard.before .offnum{color:var(--tx2)}
 
   /* ---------- 聊天室 ---------- */
   .chatcard{
-    flex:1;min-height:0;display:flex;flex-direction:column;margin-top:0;
-    background:var(--card);border:1px solid var(--card-br);border-radius:var(--r);
-    overflow:hidden;
+    flex:1 1 auto;min-height:0;display:flex;flex-direction:column;border-radius:var(--r);
+    border:1px solid var(--line);background:var(--panel);padding:14px 16px 14px;
   }
-  .chathead{
-    flex:none;display:flex;align-items:center;gap:8px;padding:12px 14px 10px;
-    border-bottom:1px solid rgba(255,255,255,.06);
-  }
-  .chathead h2{margin:0;font-size:13px;color:var(--tx2);font-weight:600;letter-spacing:.6px}
-  .chathead .users{font-size:11.5px;color:var(--tx3);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .chatscroll{flex:1;min-height:0;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:11px}
-  .msg{display:flex;gap:8px;max-width:100%;align-items:flex-start}
+  .chathead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .chathead h2{margin:0;font-size:13px;font-weight:700;color:var(--tx2);letter-spacing:.4px;white-space:nowrap}
+  .users{font-size:11.5px;color:var(--tx3);margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .chatscroll{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:9px;padding-right:4px}
+  .msg{display:flex;gap:8px;align-items:flex-start}
+  .msg.me{justify-content:flex-end}
   .msg .avt{
-    width:30px;height:30px;flex:0 0 30px;border-radius:10px;display:grid;place-items:center;
-    font-size:13px;font-weight:600;color:#fff;background:linear-gradient(135deg,#7c3aed,#22d3ee);
+    width:28px;height:28px;flex:0 0 28px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:700;
+    background:linear-gradient(140deg,var(--amb1),var(--amb2));color:#05060b;
   }
-  .msg .bub{min-width:0;max-width:calc(100% - 46px)}
-  .msg .who{font-size:11px;color:var(--tx3);margin-bottom:3px}
+  .msg .bub{max-width:78%;min-width:0}
+  .msg .who{font-size:10.5px;color:var(--tx3);margin-bottom:3px}
+  .msg.me .who{text-align:right}
   .msg .txt{
-    font-size:14px;line-height:1.5;background:rgba(255,255,255,.07);
-    border:1px solid var(--card-br);border-radius:4px 12px 12px 12px;padding:8px 12px;
-    word-break:break-word;white-space:pre-wrap;
+    padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.5;word-break:break-word;
+    background:rgba(255,255,255,.07);border:1px solid var(--line);
   }
-  .msg.me{flex-direction:row-reverse}
-  .msg.me .bub{text-align:right}
-  .msg.me .txt{
-    background:linear-gradient(135deg,rgba(139,92,246,.9),rgba(124,58,237,.85));
-    border-color:rgba(167,139,250,.4);border-radius:12px 4px 12px 12px;color:#fff;
-  }
+  .msg.me .txt{background:linear-gradient(140deg,var(--pri),#5b3fe0);border-color:transparent;color:#fff}
   .msg.sys{justify-content:center}
-  .msg.sys .bub{max-width:100%}
-  .msg.sys .txt{
-    background:rgba(255,255,255,.045);border-color:transparent;border-radius:20px;
-    font-size:12px;color:var(--tx3);padding:5px 12px;text-align:center;
-  }
-  .chatbar{
-    flex:none;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom) * 0);
-    border-top:1px solid rgba(255,255,255,.06);background:rgba(0,0,0,.14);
-  }
+  .msg.sys .txt{background:transparent;border:0;color:var(--tx3);font-size:11.5px;padding:2px 8px;text-align:center}
+  .chatbar{display:flex;gap:8px;margin-top:11px}
   .chatbar input{
-    flex:1;background:rgba(0,0,0,.3);border:1px solid var(--card-br);color:var(--tx);
-    border-radius:11px;padding:11px 13px;font-size:14.5px;min-width:0;
+    flex:1 1 auto;min-width:0;height:40px;padding:0 13px;border-radius:13px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);font-size:13.5px;transition:border-color .15s,box-shadow .15s;
   }
-  .chatbar input:focus{outline:none;border-color:var(--pri)}
-  .chatbar input::placeholder{color:var(--tx3)}
+  .chatbar input:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .chatbar .btn{height:40px;padding:0 15px}
 
-  /* ---------- 顶栏音量：点一下从右上角下拉出滑块（原来的底栏已移除） ---------- */
-  .volwrap{position:relative;flex:0 0 auto}
-  .volbtn{display:flex;align-items:center;gap:5px}
-  .volbtn .vp{font-size:12px;color:var(--tx2);font-variant-numeric:tabular-nums;min-width:13px;text-align:right}
-  .volbtn.open{background:var(--pri);color:#fff;border-color:transparent}
-  .volpop{
-    position:absolute;right:0;top:calc(100% + 9px);z-index:75;display:none;
-    width:236px;padding:14px 15px 12px;
-    background:#181322;border:1px solid rgba(255,255,255,.14);border-radius:13px;
-    box-shadow:0 20px 46px rgba(0,0,0,.62);
+  /* ---------- 横幅 ---------- */
+  #banner:empty{display:none}
+  .banner{
+    background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.32);color:#fecaca;
+    border-radius:14px;padding:11px 14px;font-size:13px;display:flex;gap:9px;align-items:center;
   }
-  .volpop.show{display:block}
-  .volpop .volph{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:var(--tx2);margin-bottom:10px}
-  .volpop .volph b{font-size:14px;color:var(--tx);font-variant-numeric:tabular-nums}
-  .volpop .vrow{display:flex;align-items:center}
-  .volpop input[type=range]{
-    flex:1;-webkit-appearance:none;height:4px;border-radius:3px;min-width:0;
-    background:linear-gradient(90deg,var(--pri) 0%,var(--pri) var(--vp,15%),rgba(255,255,255,.13) var(--vp,15%));
-  }
-  .volpop input[type=range]::-webkit-slider-thumb{
-    -webkit-appearance:none;width:15px;height:15px;border-radius:50%;background:#fff;
-    box-shadow:0 2px 8px rgba(0,0,0,.5);cursor:pointer;
-  }
-  .volpop .vtip{font-size:11px;color:var(--tx3);margin-top:10px;letter-spacing:.2px}
+  .banner.warn{background:rgba(251,191,36,.1);border-color:rgba(251,191,36,.3);color:#fde68a}
 
-  /* 管理员解锁态（入口挪进了右上角设置卡里） */
-  .btn.adm.on{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.5);color:#fde68a}
-  #setupCard .secttl{font-size:12.5px;font-weight:650;color:var(--tx);letter-spacing:.2px;margin:0 0 6px}
-  #setupCard .secthr{height:1px;background:var(--card-br);margin:16px 0 13px}
+  /* ================= 命令面板（点歌 / NAS 曲库） ================= */
+  .palette{
+    position:fixed;inset:0;z-index:70;display:none;align-items:flex-start;justify-content:center;
+    padding:7vh 18px 24px;background:rgba(3,4,9,.78);
+  }
+  .palette.show{display:flex}
+  @keyframes pIn{from{opacity:0;transform:translateY(-14px) scale(.975)}to{opacity:1;transform:none}}
+  .pbox{
+    width:min(820px,100%);max-height:86vh;display:flex;flex-direction:column;border-radius:26px;
+    background:#0b0e19;border:1px solid var(--line2);box-shadow:0 60px 140px -30px rgba(0,0,0,.95);
+    animation:pIn .18s ease-out;overflow:hidden;
+  }
+  .ptabs{display:flex;align-items:center;gap:8px;padding:14px 18px 0}
+  .ptab{
+    border:1px solid var(--line);background:transparent;color:var(--tx2);border-radius:12px;padding:8px 14px;
+    font-size:13px;font-weight:700;display:inline-flex;align-items:center;gap:6px;
+    transition:background .15s,color .15s,border-color .15s;
+  }
+  .ptab:hover{background:rgba(255,255,255,.07);color:var(--tx)}
+  .ptab.on{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:var(--acc)}
+  .ptab .n{font-size:11px;padding:1px 7px;border-radius:7px;background:rgba(255,255,255,.08);font-variant-numeric:tabular-nums}
+  #libBadge{display:none !important}   /* 页签上已经有数量了，这个徽标是重复信息 */
+  .pclose{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--tx3)}
+  .pbody{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 18px 18px}
+  .palette.on-lib .p-song{display:none}
+  .palette:not(.on-lib) #libBody{display:none !important}
+  .p-song .hint{font-size:12px;color:var(--tx3);margin:11px 2px 0;line-height:1.7}
+  .singerHead{
+    display:flex;align-items:center;gap:10px;margin:12px 2px 8px;font-size:13px;font-weight:700;color:var(--tx2);
+  }
+  .singerHead .btn{margin-left:auto}
+  .libsort{display:flex;gap:6px;margin:11px 0 8px;flex-wrap:wrap}
+  .libnote{font-size:12.5px;color:var(--tx2);margin:2px 2px 0;line-height:1.6}
+  .libnote b{color:var(--tx)}
+  .libfoot{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+  .libfoot .path{font-size:11.5px;color:var(--tx3)}
 
-  /* ---------- 昵称门（新进来必须先起名，不能跳过） ---------- */
+  /* ================= 设置面板（⚙ 打开，浮层） ================= */
+  .sheet{
+    position:fixed;inset:0;z-index:75;display:flex;align-items:center;justify-content:center;padding:24px 18px;
+    background:rgba(3,4,9,.8);
+  }
+  .sheet .sbox{
+    width:min(620px,100%);max-height:88vh;overflow-y:auto;border-radius:26px;background:#0b0e19;
+    border:1px solid var(--line2);box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:20px 22px 22px;
+    animation:pIn .18s ease-out;
+  }
+  .sheet h2{margin:0 0 14px;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px}
+  .sheet .x{
+    margin-left:auto;width:32px;height:32px;border-radius:11px;border:1px solid var(--line);background:transparent;
+    color:var(--tx2);font-size:15px;display:grid;place-items:center;
+  }
+  .sheet .x:hover{background:rgba(255,255,255,.08);color:var(--tx)}
+  .secttl{font-size:12.5px;font-weight:700;color:var(--tx2);margin:14px 0 9px;letter-spacing:.3px}
+  .secthr{height:1px;background:var(--line);margin:16px 0}
+  .sheet .desc{font-size:12.5px;color:var(--tx2);margin:-4px 0 11px;line-height:1.65}
+  .sheet input{
+    width:100%;height:44px;padding:0 14px;border-radius:13px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);font-size:14px;transition:border-color .15s,box-shadow .15s;
+  }
+  .sheet input:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .sheet .searchbar{flex-wrap:wrap}
+  .sheet .searchbar input{flex:1 1 100%}
+  .sheet .searchbar input.h{flex:1 1 42%}
+  .sheet .msg{font-size:12.5px;margin-top:9px;min-height:16px;color:var(--tx2)}
+  .sheet .admline{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+  .sheet .admline span{font-size:11.5px;color:var(--tx3)}
+
+  /* ================= 弹层（昵称门 / 管理员 / 定时关闭） ================= */
   .gate{
-    position:fixed;inset:0;z-index:90;display:none;
-    align-items:center;justify-content:center;padding:20px;
-    background:radial-gradient(700px 420px at 50% 10%, rgba(139,92,246,.28), transparent 62%), rgba(9,7,20,.9);
-    backdrop-filter:blur(8px);
+    position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;padding:24px;
+    background:rgba(3,4,9,.86);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
   }
   .gate.show{display:flex}
-  .gate .gbox{
-    width:100%;max-width:380px;background:#1b1730;border:1px solid var(--card-br);
-    border-radius:20px;padding:24px;box-shadow:0 24px 70px rgba(0,0,0,.65);text-align:center;
+  @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.975)}to{opacity:1;transform:none}}
+  .gbox{
+    width:min(400px,100%);border-radius:28px;background:#0b0e19;border:1px solid var(--line2);
+    box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:28px 26px 24px;text-align:center;animation:pop .2s ease-out;
   }
-  .gate .gico{font-size:34px;line-height:1;margin-bottom:12px}
-  .gate h3{margin:0 0 7px;font-size:17px}
-  .gate p{margin:0 0 15px;font-size:12.5px;color:var(--tx2);line-height:1.6}
-  .gate input{
-    width:100%;background:rgba(0,0,0,.3);border:1px solid var(--card-br);color:var(--tx);
-    border-radius:12px;padding:13px 14px;font-size:16px;text-align:center;letter-spacing:1px;
+  .gico{
+    width:60px;height:60px;margin:0 auto 14px;border-radius:20px;display:grid;place-items:center;font-size:28px;
+    background:linear-gradient(140deg,var(--amb1),var(--amb2));box-shadow:0 14px 40px -12px var(--amb1);
   }
-  .gate input:focus{outline:none;border-color:var(--pri)}
-  .gate .gmsg{font-size:12.5px;min-height:17px;margin-top:9px;color:var(--err)}
-  .gate .gmsg.ok{color:var(--ok)}
-  .gate .btn{width:100%;margin-top:14px;padding:13px}
+  .gbox h3{margin:0 0 8px;font-size:19px;font-weight:800}
+  .gbox p{margin:0 0 16px;font-size:13px;color:var(--tx2);line-height:1.65}
+  .gbox input{
+    width:100%;height:48px;padding:0 16px;border-radius:15px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);font-size:16px;text-align:center;font-weight:600;letter-spacing:.5px;
+  }
+  .gbox input:focus{outline:none;border-color:rgba(94,234,212,.6);box-shadow:0 0 0 4px rgba(94,234,212,.14)}
+  .gmsg{min-height:18px;margin:9px 0 12px;font-size:12.5px;color:var(--err)}
+  .gmsg.ok{color:var(--ok)}
+  .gbox .btn{width:100%;height:48px;font-size:15px;border-radius:15px;
+    background:linear-gradient(135deg,var(--pri),#5b3fe0);border-color:transparent;color:#fff;
+    box-shadow:0 12px 34px -12px var(--pri)}
+  .gbox .btn:hover{background:linear-gradient(135deg,#8b6dff,#6b4ff0);box-shadow:0 16px 40px -12px var(--pri)}
 
-  /* ---------- 管理员弹层 ---------- */
   .modal{
-    position:fixed;inset:0;background:rgba(9,7,20,.72);backdrop-filter:blur(3px);
-    display:none;align-items:center;justify-content:center;z-index:70;padding:20px;overflow:auto;
+    position:fixed;inset:0;z-index:85;display:none;align-items:center;justify-content:center;padding:24px 18px;
+    background:rgba(3,4,9,.82);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
   }
   .modal.show{display:flex}
   .modal .box{
-    width:100%;max-width:360px;background:#1b1730;border:1px solid var(--card-br);
-    border-radius:18px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.6);
-    /* 音源面板展开后弹层会变高，小屏（横屏手机）要能滚，别被切掉 */
-    max-height:calc(100vh - 40px);overflow:auto;
+    width:min(460px,100%);max-height:88vh;overflow-y:auto;border-radius:26px;background:#0b0e19;
+    border:1px solid var(--line2);box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:22px 22px 20px;
+    animation:pop .2s ease-out;
   }
-  .modal h3{margin:0 0 6px;font-size:16px}
-  .modal p{margin:0 0 13px;font-size:12.5px;color:var(--tx2);line-height:1.6}
-  .modal input{
-    width:100%;box-sizing:border-box;background:rgba(0,0,0,.28);border:1px solid var(--card-br);
-    color:var(--tx);border-radius:11px;padding:12px 13px;font-size:15px;letter-spacing:2px;
+  .modal h3{margin:0 0 8px;font-size:17px;font-weight:800}
+  .modal p{margin:0 0 14px;font-size:12.5px;color:var(--tx2);line-height:1.65}
+  .modal input,.modal select{
+    width:100%;height:44px;padding:0 14px;margin-top:9px;border-radius:13px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);font-size:14px;
   }
-  .modal input+input{margin-top:9px}
+  .modal input:focus,.modal select:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
   .modal .row{display:flex;gap:9px;margin-top:14px}
-  /* 多时段定时：一行放两个时间（两个都留空就是不用到点模式） */
-  .modal .row.timerow input{flex:1;min-width:0;width:auto}
-  .modal .row.timerow input+input{margin-top:0}
-  .modal .row button{flex:1;border-radius:11px;padding:11px;font-size:14px;font-weight:600;border:0}
-  .modal .row .ghost{background:rgba(255,255,255,.08);color:var(--tx)}
-  .modal .row .pri{background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff}
+  .modal .row button{
+    flex:1;height:44px;border-radius:13px;border:1px solid var(--line);background:rgba(255,255,255,.06);
+    font-size:14px;font-weight:700;transition:background .15s,transform .12s;
+  }
+  .modal .row button:hover{background:rgba(255,255,255,.12)}
+  .modal .row button:active{transform:scale(.97)}
+  .modal .row .pri{background:linear-gradient(135deg,var(--pri),#5b3fe0);border-color:transparent;color:#fff;
+    box-shadow:0 10px 28px -10px var(--pri)}
+  .modal .row .pri:hover{background:linear-gradient(135deg,#8b6dff,#6b4ff0)}
+  .modal .row.three button{font-size:13px;padding:0 6px}
+  .modal .row.timerow input{flex:1;margin-top:0}
   .modal .msg{font-size:12.5px;margin-top:10px;min-height:16px;color:var(--err)}
-  /* 管理员：昵称占用管理 */
   .modal .linkbtn{
     background:none;border:0;color:var(--tx2);font-size:12.5px;padding:0;margin-top:12px;
     text-decoration:underline;text-underline-offset:3px;cursor:pointer;
   }
-  .modal .linkbtn:hover{color:var(--tx)}
-  .modal .nicklist{max-height:40vh;overflow:auto;margin-top:10px;border-top:1px solid var(--card-br)}
-  /* QQ 会员音源：状态 + 三个字段 + 三个按钮，塞在同一个弹层里不另开一个 */
+  .modal .linkbtn:hover{color:var(--acc)}
+  .modal .nicklist{max-height:40vh;overflow:auto;margin-top:10px;border-top:1px solid var(--line)}
   .modal .qqstate{font-size:12px;line-height:1.6;color:var(--tx2);background:rgba(255,255,255,.05);
-    border-radius:10px;padding:9px 11px;margin-top:10px;word-break:break-all}
-  /* 「12:00」这种时间不许在冒号后面断开（否则会显示成 18:\n00） */
+    border-radius:11px;padding:9px 11px;margin-top:10px;word-break:break-all}
   .modal .qqstate b{white-space:nowrap}
-  .modal select{width:100%;margin-top:9px;padding:11px 12px;border-radius:11px;
-    background:rgba(255,255,255,.06);border:1px solid var(--card-br);color:var(--tx);font-size:13.5px;
-    font-family:inherit;-webkit-appearance:none;appearance:none}
-  /* qm_keyst 有 90 来个字符，字距放宽会挤成一团，这个框单独收紧 */
+  .modal select{
+    padding-right:34px;-webkit-appearance:none;appearance:none;
+    background:rgba(255,255,255,.05) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23a3adc8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 13px center;
+  }
+  .modal select option{background:#101730;color:var(--tx)}
   .modal #amQQKey{letter-spacing:0;font-size:13px}
   .modal #amQQUin{letter-spacing:1px}
-  /* 扫码区：二维码做成白底（深色页里二维码得留白才扫得动） */
   .qrsect{margin:2px 0 11px}
   .qrbox{
     display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:10px;
-    padding:12px;border-radius:12px;background:rgba(255,255,255,.04);
-    border:1px solid rgba(255,255,255,.1);
+    padding:12px;border-radius:13px;background:rgba(255,255,255,.04);border:1px solid var(--line);
   }
   .qrbox img{width:150px;height:150px;border-radius:8px;background:#fff;padding:6px;display:block}
   .qrstat{font-size:12.5px;color:var(--tx2);text-align:center}
   .qrstat.err{color:var(--warn)}
-  .modal .row.three button{font-size:13px;padding:10px 6px}
   .modal .nrow{display:flex;align-items:center;gap:9px;padding:9px 2px;border-bottom:1px solid rgba(255,255,255,.06)}
   .modal .nrow:last-child{border-bottom:0}
   .modal .nrow .nn{font-size:14px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -541,99 +617,104 @@
   }
   .modal .nrow .nrel:hover{background:rgba(244,63,94,.26)}
   .modal .nempty{padding:12px 2px;font-size:12.5px;color:var(--tx2)}
-
-  /* ---------- 定时关闭（睡眠定时器） ---------- */
-  .slbtn{display:flex;align-items:center;gap:5px;flex:0 0 auto;font-size:13px;
-    font-variant-numeric:tabular-nums;padding:8px 11px}
-  .slbtn.on{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.45);color:var(--warn)}
-  .slbtn.hold{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.42);color:var(--err)}
-  .slbtn #slTop:empty{display:none}
-  .slbtn #slTop{margin-left:1px;display:inline-block;min-width:44px;text-align:center}
   .modal .slpreset{display:flex;gap:8px;margin-top:10px}
   .modal .slpreset button{flex:1;padding:10px 0;font-size:13px;font-weight:600;border-radius:11px;
-    background:rgba(255,255,255,.08);color:var(--tx)}
-  .modal .slpreset button:hover{background:rgba(139,92,246,.35)}
+    background:rgba(255,255,255,.08);color:var(--tx);border:0}
+  .modal .slpreset button:hover{background:rgba(124,92,255,.38);box-shadow:0 0 16px -4px rgba(124,92,255,.8)}
   .modal .slchk{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;color:var(--tx2);cursor:pointer}
-  .modal .slchk input{width:16px;height:16px;min-width:16px;margin:0;padding:0;accent-color:var(--pri)}
+  .modal .slchk input{width:16px;height:16px;min-width:16px;margin:0;padding:0;accent-color:var(--acc)}
   .modal .row button:disabled{opacity:.42;cursor:default;transform:none}
-  @media (max-width:520px){ .slbtn #slTop{font-size:11.5px} .modal .slpreset button{font-size:12px} }
 
-  /* ---------- 提示 ---------- */
+  /* ---------- toast ---------- */
   #toast{
-    position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(18px);
-    background:rgba(24,20,45,.97);border:1px solid var(--card-br);color:var(--tx);
-    padding:11px 18px;border-radius:12px;font-size:13.5px;opacity:0;pointer-events:none;
-    transition:.25s;z-index:60;max-width:88vw;text-align:center;
-    box-shadow:0 10px 34px rgba(0,0,0,.55);
+    position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));z-index:95;
+    transform:translateX(-50%) translateY(18px);opacity:0;pointer-events:none;transition:.25s;
+    background:#0d111d;border:1px solid var(--line2);color:var(--tx);
+    padding:12px 20px;border-radius:15px;font-size:13.5px;max-width:88vw;text-align:center;
+    box-shadow:var(--shadow);
   }
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-  #toast.err{border-color:rgba(248,113,113,.45);color:#fecaca}
-  #toast.ok{border-color:rgba(52,211,153,.45);color:#a7f3d0}
-  #toast.warn{border-color:rgba(251,191,36,.45);color:#fde68a}
+  #toast.err{border-color:rgba(248,113,113,.5);color:#fecaca}
+  #toast.ok{border-color:rgba(52,211,153,.5);color:#a7f3d0}
+  #toast.warn{border-color:rgba(251,191,36,.5);color:#fde68a}
 
-  .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
-  @keyframes sp{to{transform:rotate(360deg)}}
-  .banner{
-    background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.3);color:#fecaca;
-    /* margin-bottom 归零：它现在的间距由 .col 的 gap 统一给，留着会多顶出 14px */
-    border-radius:12px;padding:11px 13px;font-size:13px;margin-bottom:0;display:flex;gap:9px;align-items:flex-start;
-  }
-  .banner.warn{background:rgba(251,191,36,.1);border-color:rgba(251,191,36,.3);color:#fde68a}
-  .sk{height:14px;border-radius:7px;background:rgba(255,255,255,.06);animation:pl 1.4s ease-in-out infinite}
-  @keyframes pl{0%,100%{opacity:.5}50%{opacity:1}}
-
-  /* ---------- 中等宽度：三列还在，但聊天室收窄到能用的最小宽度 ---------- */
-  @media (max-width:1180px){
-    .cols{grid-template-columns:minmax(0,4fr) minmax(0,4fr) minmax(220px,3fr);gap:12px}
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none !important;transition:none !important}
   }
 
-  /* ---------- 窄屏：堆叠成单列，随便滚 ---------- */
-  @media (max-width:900px){
-    body{height:auto;min-height:100vh;overflow-x:hidden;overflow-y:auto;display:block;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
-    .cols{display:block;overflow:visible;padding:12px 14px 0}
-    .col,.col-m,.col-r{display:block;overflow:visible}
-    .col-l{padding-right:0}
-    /* display:block 后 gap 失效，把列内间距还给各块 */
-    .col > *{margin-top:14px}
-    .col > :first-child{margin-top:0}
-    .chatscroll{max-height:46vh}
-    #queue{max-height:none;overflow:visible}
-    .sub{max-width:30vw}
-    /* 顶栏在手机上要能塞下一整行：收紧每一段 */
-    .hd{gap:7px;padding:0 12px}
-    .logo{width:32px;height:32px;flex:0 0 32px;font-size:17px}
-    h1{font-size:15px}
-    .online{padding:5px 9px;font-size:12px}
-    .me{padding:4px 4px 4px 9px}
-    .me .nick{max-width:64px;font-size:12.5px}
-    .me button{width:24px;height:24px;font-size:12px}
-    .btn.sm{padding:8px 11px}
-    .btn{padding:12px 16px}
-  }
-  @media (max-width:430px){
-    .volbtn .vp{display:none}
-    .volpop{width:196px;padding:12px 12px 10px}
-    h1{white-space:nowrap}
-    .me .nick{display:none}   /* 顶栏塞不下：昵称让位给音量下拉，点 ✏️ 仍可改名 */
-    .online .lbl{display:none}
+  /* ---------- 中等宽度：两列，右列（倒计时+聊天）沉到下面横排 ---------- */
+  @media (max-width:1240px){
+    body{height:auto;min-height:100vh;overflow-y:auto}
+    .stage{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+    .c-mid{grid-column:2;grid-row:1}
+    .col-r{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+    .hero{min-height:520px}
+    #queue{max-height:340px}
+    .chatscroll{max-height:300px}
     .sub{max-width:26vw}
-    .shrow{gap:10px 4px}          /* 手机宽度：4 列不变，只收一点间距 */
-    .sav2{width:54px;height:54px;font-size:19px}
+  }
+  /* ---------- 窄屏：单列 ---------- */
+  @media (max-width:860px){
+    .stage{display:block;padding:12px 14px 20px}
+    .stage > *{margin-top:14px}
+    .stage > :first-child{margin-top:0}
+    .col-r{display:block}
+    .col-r > *{margin-top:14px}
+    .col-r > :first-child{margin-top:0}
+    .hero{min-height:0}
+    .disc{width:min(260px,62vw)}
+    #queue{max-height:none}
+    .chatscroll{max-height:46vh}
+    .hd{flex-wrap:wrap;gap:9px;padding:11px 14px 0}
+    .omni{order:-1;flex:1 1 100%}   /* 窄屏：搜索条置顶独占一行，控件在下面一排 */
+    .sub{max-width:46vw}
+    h1{font-size:15px}
+    .logo{width:34px;height:34px;flex:0 0 34px;font-size:17px}
+    .btn{padding:12px 16px}
+    .btn.sm{padding:9px 12px}
+    .votebar{flex-wrap:wrap}
+    .votebar > div:first-child{flex:1 1 100%}
+    .vbtn{flex:1 1 auto}
+    .palette{padding:3vh 10px 14px}
+    .pbox{max-height:92vh;border-radius:20px}
+    .ptabs{padding:12px 12px 0;flex-wrap:wrap}
+    .pbody{padding:12px 12px 14px}
+  }
+  @media (max-width:480px){
+    .hd{gap:6px;padding:10px 12px 0}   /* 一排塞下 logo+标题+5 个控件 */
+    .online{padding:7px 9px}
+    .sub{display:none}          /* 顶栏一排塞不下：引擎状态让位（⚙ 里还能看） */
+    .volbtn .vp{display:none}
+    .me .nick{display:none}
+    .online .lbl{display:none}
+    .shrow{gap:4px}
+    .schip{flex-basis:58px}
+    .sav2{width:52px;height:52px;font-size:18px}
+    .offnum{font-size:28px}
+    .omni kbd{display:none}
   }
 </style>
 </head>
 <body>
 
+<!-- 氛围灯：两层光晕，颜色由 JS 从当前封面取色写入 --amb1 / --amb2 -->
+<div class="amb" id="amb"><i class="a"></i><i class="b"></i></div>
+
 <header>
   <div class="hd">
     <div class="logo">🎵</div>
-    <div style="min-width:0">
+    <div class="ttl">
       <h1>小爱点歌台</h1>
       <div class="sub" id="engStat"><span class="dot" id="dot"></span><span id="engTxt">连接中…</span></div>
     </div>
+
+    <button class="omni" id="btnOpenPalette" title="点歌 / 搜 NAS 曲库（快捷键 / 或 Ctrl+K）">
+      <span class="ico">🔍</span><span class="ph">搜歌名 / 歌手，点一下开始点歌</span><kbd>/</kbd>
+    </button>
+
     <div class="grow"></div>
     <button class="btn ghost sm slbtn" id="btnSleep" title="定时关闭：到点自动停声">⏱<span id="slTop"></span></button>
-    <div class="online" id="onlineBox" title="聊天室在线人数">💬 <span id="onlineN">0</span><span class="lbl"> 人</span></div>
+    <div class="online" id="onlineBox" title="聊天室在线人数">💬 <b id="onlineN">0</b><span class="lbl"> 人在线</span></div>
     <div class="me">
       <span class="nick" id="meNick">—</span>
       <button id="btnRename" title="改昵称">✏️</button>
@@ -642,7 +723,6 @@
       <button class="btn ghost sm volbtn" id="btnVol" title="音量（点一下下拉调整）" aria-haspopup="true" aria-expanded="false">
         <span id="volIco">🔈</span><span class="vp" id="volTxt">15</span>
       </button>
-      <!-- 下拉音量面板：原来在底栏那条滑块，现在挂在这里 -->
       <div class="volpop" id="volPop">
         <div class="volph"><span>🔈 音量</span><b id="volPct">15</b></div>
         <div class="vrow">
@@ -655,148 +735,64 @@
   </div>
 </header>
 
+<div id="banner" style="position:relative;z-index:1;padding:12px 18px 0;max-width:1640px;margin:0 auto;width:100%"></div>
 
-<div class="cols">
-  <!-- ============ 左列：搜索 + 播放列表 ============ -->
-  <div class="col col-l">
-    <div id="banner"></div>
+<main class="stage">
 
-    <!-- 首次配置 / 设置：连接播放引擎 + 管理员（右上角 ⚙ 打开） -->
-    <div class="card" id="setupCard" style="display:none">
-      <h2>⚙️ 设置</h2>
-      <div class="secttl">🔌 连接播放引擎</div>
-      <div style="font-size:12.5px;color:var(--tx2);margin:-4px 0 11px">
-        点歌台要连上 songloft 才能把歌推给小爱音箱。填一次即可，配置存到 NAS 上；<b>密码只写给服务端，不会回传到本页面</b>。
+  <!-- ============ 舞台：正在播放（封面当主角） ============ -->
+  <section class="hero" id="nowCard">
+    <div id="nowIdle" class="empty hero-idle" style="display:none">
+      <span class="ico">🎵</span><span id="idleHead">现在没有在播放</span>
+      <div id="idleTip" style="margin-top:9px;font-size:13px;color:var(--tx3);line-height:1.6;max-width:320px">去搜一首，点「＋」就会开始</div>
+      <button class="btn" id="btnIdleAdd" style="margin-top:18px">＋ 点歌</button>
+    </div>
+    <div id="nowLive">
+      <div class="hero-top">
+        <span class="livepill">LIVE</span>
+        <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
       </div>
-      <div class="searchbar" style="flex-wrap:wrap">
-        <input id="suBase" placeholder="songloft 地址，如 http://192.168.1.100:58091" style="flex:1 1 100%">
-        <input id="suUser" placeholder="账号（默认 admin）" style="flex:1 1 42%">
-        <input id="suPass" type="password" placeholder="密码" style="flex:1 1 42%">
-        <input id="suDev" placeholder="指定音箱 device_id（可留空，自动挑在线 Sound Pro）" style="flex:1 1 100%">
-        <button class="btn" id="suGo" style="flex:0 0 auto">保存并连接</button>
+      <div class="discwrap">
+        <div class="disc"><div class="cov" id="nowCov">🎵</div></div>
       </div>
-      <div id="suMsg" style="margin-top:9px;font-size:12.5px;color:var(--tx2)"></div>
-
-      <div class="secthr"></div>
-      <div class="secttl">🔒 管理员</div>
-      <div style="font-size:12.5px;color:var(--tx2);margin:-4px 0 10px;line-height:1.6">
-        解锁后可以：直接切歌（不用投票）、清空待播列表、管理昵称占用、换 QQ 音源凭据。<br>
-        「停止播放」所有人都能按，不需要口令；口令只存这台设备的浏览器里。
+      <div class="meta hero-meta">
+        <div class="nm" id="nowName">—</div>
+        <div class="ar" id="nowArtist">—</div>
+        <div class="tags" id="nowTags"></div>
       </div>
-      <div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap">
-        <button class="btn ghost sm adm" id="btnAdmin" title="管理员">🔒 解锁管理员</button>
-        <span style="font-size:11.5px;color:var(--tx3)" id="amStat">未解锁</span>
+      <div class="bar"><div id="nowBar"></div></div>
+      <div class="barinfo">
+        <span id="nowPos">--:--</span>
+        <span id="nowDur">--:--</span>
+      </div>
+      <div class="votebar" id="voteBar">
+        <div>
+          <div class="vtxt" id="voteTxt">想切歌？点右边投票</div>
+          <div class="vwho" id="voteWho"></div>
+        </div>
+        <button class="vbtn" id="btnVoteSkip">⏭ 投票切歌</button>
+        <button class="vbtn stop" id="btnStop" title="停止播放（所有人都能用）">⏹ 到点了，停止播放吧</button>
       </div>
     </div>
+  </section>
 
-    <!-- 搜索 -->
-    <div class="card">
-      <h2>🔍 点歌 <span class="n" id="libBadge" style="display:none">NAS 0 首</span></h2>
-      <div class="searchbar">
-        <input id="q" placeholder="歌名 / 歌手，回车搜索" autocomplete="off">
-        <button class="btn" id="btnSearch">搜索</button>
-        <!-- 搜索建议面板：挂在整行 .searchbar 上（否则只有按钮那么宽） -->
-        <div class="sugpop" id="qPop" role="listbox"></div>
-      </div>
-      <div class="list" id="results"></div>
-    </div>
-
-    <!-- 点歌打榜（按曲库 plays 聚合的歌手排行） -->
-    <div class="card" id="singerCard">
-      <h2>🎤 点歌打榜 <button class="hsub" id="singerInfo" type="button" title="点一下看打榜规则">为偶像打 call <i class="qi">ⓘ</i></button> <span class="n" id="singerN">0</span></h2>
-      <div class="hintpop" id="singerPop" role="tooltip">
-        <div class="hp-h">🎤 怎么打榜</div>
-        <ul>
-          <li>每首歌<b>播一次，它的歌手就 +1 分</b>；同一首反复播，分也一直涨。</li>
-          <li>歌手名下所有歌的分数相加，<b>分高的排前面</b>。</li>
-          <li>只有播放过的歌手才上榜（共 <b id="spTotal">0</b> 位）；紫光圈＝正在播的那位。</li>
-        </ul>
-        <div class="hp-f">
-          <span>想送谁上去？点 TA 的头像就能点歌 👇</span>
-          <button type="button" id="singerPopOk">知道啦</button>
-        </div>
-      </div>
-      <div class="slist" id="singerList"></div>
-    </div>
-
-    <!-- NAS 曲库 -->
-    <div class="card">
-      <h2>💾 NAS 曲库 <span class="n" id="libN">0</span>
-        <span class="grow"></span>
-        <button class="btn ghost sm" id="btnLibToggle" style="margin-left:auto">展开</button>
-      </h2>
-      <div style="font-size:12.5px;color:var(--tx2);margin:-4px 0 10px" id="libStat">
-        播放过的歌会自动存到 NAS，再点同一首歌就不用联网了。
-      </div>
-      <div id="libBody" style="display:none">
-        <div class="searchbar">
-          <input id="lq" placeholder="在曲库里搜（不联网）" autocomplete="off">
-          <button class="btn" id="btnLibSearch">搜本地</button>
-        </div>
-        <div class="libsort" id="libSort">
-          <button class="mini" data-sort="recent" title="最近播放 / 最新加入的排前面">最近播放</button>
-          <button class="mini" data-sort="plays" title="按播放次数从多到少排">播放最多</button>
-          <button class="mini" data-sort="added" title="按加入 NAS 的时间排">最新加入</button>
-          <button class="mini" data-sort="name" title="按歌名排">歌名</button>
-        </div>
-        <div class="list" id="libList"></div>
-        <div style="display:flex;gap:8px;margin-top:11px;flex-wrap:wrap">
-          <button class="btn ghost sm" id="btnLibRescan">🔄 重扫曲库目录</button>
-          <button class="btn ghost sm" id="btnLibCovers" title="把每首歌的专辑封面都下载到 NAS（之后断网也能显示）">🖼 补封面</button>
-          <span style="font-size:11.5px;color:var(--tx3);align-self:center" id="libPath"></span>
-        </div>
-        <div id="libCoverNote" style="font-size:11.5px;color:var(--tx3);margin-top:6px"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ 中列：正在播放 + 待播放列表（两块都常驻，没歌时是占位） ============ -->
-  <div class="col col-m">
-    <!-- 正在播放 -->
-    <div class="card" id="nowCard">
-      <h2>🔊 正在播放</h2>
-      <div id="nowIdle" class="empty" style="display:none">
-        <span class="ico">🎵</span><span id="idleHead">现在没有在播放</span>
-        <div id="idleTip" style="margin-top:7px;font-size:12.5px;color:var(--tx3);line-height:1.55">去左边搜一首，点「＋」就会开始</div>
-      </div>
-      <div id="nowLive">
-        <div class="now">
-          <div class="cov" id="nowCov">🎵</div>
-          <div class="meta">
-            <div class="nm" id="nowName">—</div>
-            <div class="ar" id="nowArtist">—</div>
-            <div class="tags" id="nowTags"></div>
-          </div>
-        </div>
-        <div class="bar"><div id="nowBar"></div></div>
-        <div class="barinfo">
-          <span id="nowPos">--:--</span>
-          <span id="nowDur">--:--</span>
-        </div>
-        <div class="votebar" id="voteBar">
-          <div>
-            <div class="vtxt" id="voteTxt">想切歌？点右边投票</div>
-            <div class="vwho" id="voteWho"></div>
-          </div>
-          <button class="vbtn" id="btnVoteSkip">⏭ 投票切歌</button>
-          <!-- 停止：所有人都能按（不需要管理员口令）—— 掐断当前曲 + 清空待播 -->
-          <button class="vbtn stop" id="btnStop" title="停止播放（所有人都能用）">⏹ 到点了，停止播放吧</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 待播放列表 -->
-    <div class="card" id="queueCard">
+  <!-- ============ 中列：待播 + 打榜 ============ -->
+  <div class="col c-mid">
+    <div class="card" id="queueCard" style="flex:1 1 auto;display:flex;flex-direction:column">
       <h2>📋 待播放 <span class="n" id="qn">0</span>
         <span class="grow"></span>
-        <!-- 清空：仅管理员可见（解锁后出现）—— 见 paintAdmin() -->
-        <button class="btn ghost sm" id="btnClear" style="margin-left:auto;display:none" title="仅管理员：清空待播列表">清空</button>
+        <button class="btn ghost sm" id="btnQueueAdd" style="margin-left:auto">＋ 点歌</button>
+        <button class="btn ghost sm" id="btnClear" style="display:none" title="仅管理员：清空待播列表">清空</button>
       </h2>
       <div class="list" id="queue"></div>
     </div>
+
+    <div class="card" id="singerCard" style="flex:0 0 auto">
+      <h2>🎤 点歌打榜 <span class="n" id="singerN">0</span></h2>
+      <div class="slist" id="singerList"></div>
+    </div>
   </div>
 
-  <!-- ============ 右列：聊天室（较窄） ============ -->
+  <!-- ============ 右列：倒计时 + 聊天室 ============ -->
   <div class="col col-r">
     <!-- 下班倒计时：周一到周五 09:00–18:00（午休照常计时，不冻不跳），周六日不上班 -->
     <div class="offcard" id="offCard">
@@ -820,10 +816,85 @@
       </div>
     </div>
   </div>
+</main>
+
+<!-- ============ 命令面板：点歌 / NAS 曲库 ============ -->
+<div class="palette" id="palette" role="dialog" aria-label="点歌面板">
+  <div class="pbox">
+    <div class="ptabs">
+      <button class="ptab on" id="tabSong" type="button">🔍 搜歌点歌</button>
+      <button class="ptab" id="btnLibToggle" type="button">💾 NAS 曲库 <span class="n" id="libN">0</span></button>
+      <span class="n" id="libBadge" style="display:none;font-size:11px;padding:3px 8px;border-radius:8px;background:rgba(94,234,212,.13);color:var(--acc)">NAS 0 首</span>
+      <div class="pclose"><kbd>Esc</kbd> 关闭</div>
+    </div>
+
+    <div class="pbody">
+      <!-- 搜歌 -->
+      <div class="p-song">
+        <div class="searchbar">
+          <input id="q" placeholder="歌名 / 歌手，回车搜索" autocomplete="off">
+          <button class="btn" id="btnSearch">搜索</button>
+          <!-- 搜索建议面板：挂在整行 .searchbar 上（否则只有按钮那么宽） -->
+          <div class="sugpop" id="qPop" role="listbox"></div>
+        </div>
+        <div class="hint">搜到的歌点「＋」入队；已经在 NAS 里的会标「已在 NAS · 秒播」。点歌手名可以只看 TA 的热歌。</div>
+        <div class="list" id="results"></div>
+      </div>
+
+      <!-- NAS 曲库 -->
+      <div id="libBody" style="display:none">
+        <div class="libnote" id="libStat">播放过的歌会自动存到 NAS，再点同一首歌就不用联网了。</div>
+        <div class="searchbar" style="margin-top:11px">
+          <input id="lq" placeholder="在曲库里搜（不联网）" autocomplete="off">
+          <button class="btn" id="btnLibSearch">搜本地</button>
+        </div>
+        <div class="libsort" id="libSort">
+          <button class="mini" data-sort="recent" title="最近播放 / 最新加入的排前面">最近播放</button>
+          <button class="mini" data-sort="plays" title="按播放次数从多到少排">播放最多</button>
+          <button class="mini" data-sort="added" title="按加入 NAS 的时间排">最新加入</button>
+          <button class="mini" data-sort="name" title="按歌名排">歌名</button>
+        </div>
+        <div class="list" id="libList"></div>
+        <div class="libfoot">
+          <button class="btn ghost sm" id="btnLibRescan">🔄 重扫曲库目录</button>
+          <button class="btn ghost sm" id="btnLibCovers" title="把每首歌的专辑封面都下载到 NAS（之后断网也能显示）">🖼 补封面</button>
+          <span class="path" id="libPath"></span>
+        </div>
+        <div id="libCoverNote" style="font-size:11.5px;color:var(--tx3);margin-top:6px"></div>
+      </div>
+    </div>
+  </div>
 </div>
 
-<!-- 底栏已移除（2026-11-04）：音量 → 右上角下拉；投票切歌 → 「正在播放」卡片里已有；
-     管理员 → 右上角 ⚙ 设置里。 -->
+<!-- ============ 设置（⚙ 打开）：连接播放引擎 + 管理员 ============ -->
+<div class="sheet" id="setupCard" style="display:none">
+  <div class="sbox">
+    <h2>⚙️ 设置 <button class="x" id="btnSetupClose" type="button" title="关闭">✕</button></h2>
+    <div class="secttl">🔌 连接播放引擎</div>
+    <div class="desc">
+      点歌台要连上 songloft 才能把歌推给小爱音箱。填一次即可，配置存到 NAS 上；<b>密码只写给服务端，不会回传到本页面</b>。
+    </div>
+    <div class="searchbar">
+      <input id="suBase" placeholder="songloft 地址，如 http://192.168.1.100:58091">
+      <input id="suUser" class="h" placeholder="账号（默认 admin）">
+      <input id="suPass" class="h" type="password" placeholder="密码">
+      <input id="suDev" placeholder="指定音箱 device_id（可留空，自动挑在线 Sound Pro）">
+      <button class="btn" id="suGo" style="flex:0 0 auto">保存并连接</button>
+    </div>
+    <div class="msg" id="suMsg"></div>
+
+    <div class="secthr"></div>
+    <div class="secttl">🔒 管理员</div>
+    <div class="desc">
+      解锁后可以：直接切歌（不用投票）、清空待播列表、管理昵称占用、换 QQ 音源凭据。<br>
+      「停止播放」所有人都能按，不需要口令；口令只存这台设备的浏览器里。
+    </div>
+    <div class="admline">
+      <button class="btn ghost sm adm" id="btnAdmin" title="管理员">🔒 解锁管理员</button>
+      <span id="amStat">未解锁</span>
+    </div>
+  </div>
+</div>
 
 <!-- 昵称门：新进来必须先起个唯一昵称 -->
 <div class="gate" id="nickGate">
@@ -859,7 +930,7 @@
       </select>
       <!-- 扫码：qm_keyst 约 24 小时失效，扫码是唯一的无痛续期方式 -->
       <div class="qrsect">
-        <button class="ghost" id="amQQQrBtn">📱 扫码登录（会员歌播不了就点这里）</button>
+        <button class="ghost" id="amQQQrBtn" style="width:100%;height:40px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);font-size:13px;font-weight:600">📱 扫码登录（会员歌播不了就点这里）</button>
         <div class="qrbox" id="amQQQrBox" style="display:none">
           <img id="amQQQrImg" alt="QQ 登录二维码">
           <div class="qrstat" id="amQQQrStat">正在生成二维码…</div>
@@ -2472,18 +2543,6 @@ volPop.onclick = (e) => e.stopPropagation();     // 拖滑块别把面板自己�
 document.addEventListener('click', () => volPopShow(false));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') volPopShow(false); });
 
-// ---------- 打榜规则浮层（点标题旁的「为偶像打 call ⓘ」） ----------
-const singerPop = $('singerPop');
-function singerPopShow(on){
-  singerPop.classList.toggle('show', !!on);
-  $('singerInfo').setAttribute('aria-expanded', on ? 'true' : 'false');
-}
-$('singerInfo').onclick = (e) => { e.stopPropagation(); singerPopShow(!singerPop.classList.contains('show')); };
-singerPop.onclick = (e) => e.stopPropagation();   // 点面板内部不关
-$('singerPopOk').onclick = (e) => { e.stopPropagation(); singerPopShow(false); };
-document.addEventListener('click', () => singerPopShow(false));
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') singerPopShow(false); });
-
 vol.oninput = () => {
   const v = +vol.value;
   volDirty = true;
@@ -2721,9 +2780,7 @@ setInterval(paintSleep, 400);
   setInterval(tick, 1000);
 })();
 
-// ---------- 歌手榜（UI 预览版：数据先走本地 mock，确认样式后接 /api/state 真实统计） ----------
-const SINGER_TOP_N = 8;    // 一行 4 个，默认两行
-let singerExpanded = false;
+// ---------- 歌手榜（横向滑动轨道：数据来自 /api/state 的 singers 聚合） ----------
 let singerData = [];
 let singerTotal = 0;
 let singerSig = '';
@@ -2757,16 +2814,15 @@ function paintSingers(pack) {
     singerTotal = Number(pack.total) || singerData.length;
   }
   const live = (LAST && LAST.current && LAST.current.artist) || '';
-  const shown = singerExpanded ? singerData : singerData.slice(0, SINGER_TOP_N);
+  const shown = singerData;      // 后端只给前 30 位，全部摆进轨道，左右滑动看
   // ⚠️ 签名只放「名字顺序 + 名次」，不放播放次数：
   //    每 2 秒重建一次 <img> 会让头像重新解码 = 肉眼看到「闪」。
-  const sig = shown.map((x) => x.name).join('|') + '|' + live + '|' + singerExpanded + '|' + singerTotal;
+  const sig = shown.map((x) => x.name).join('|') + '|' + live + '|' + singerTotal;
   if (sig === singerSig) return;      // 没变就不重建，避免每次刷新整块重排
   singerSig = sig;
 
   const el = $('singerList');
   setText($('singerN'), singerTotal ? singerTotal + ' 位' : '0');
-  setText($('spTotal'), String(singerTotal || 0));   // 浮层里的「共 N 位」
   if (!shown.length) {
     setHtml(el, '<div class="sempty">还没有打榜记录<br>点几首歌，这里就会排出你最常听的歌手</div>');
     return;
@@ -2784,14 +2840,15 @@ function paintSingers(pack) {
     </div>`;
   }).join('');
 
-  // 后端只给前 30 位（够铺 8 行），所以按钮写「展开更多（共 N 位）」而不是「展开全部」
-  const more = singerData.length > SINGER_TOP_N
-    ? `<button class="sall" id="singerAll">${singerExpanded ? '收起' : '展开更多（共 ' + singerTotal + ' 位）'}</button>`
+  // 重建会把轨道滚回开头，所以先记下当前位置，写完再还回去
+  const oldRail = el.querySelector('.shrow');
+  const keepLeft = oldRail ? oldRail.scrollLeft : 0;
+  const hint = shown.length > 5
+    ? `<div class="shint">↔ 左右拖动查看${shown.length < singerTotal ? '（前 ' + shown.length + ' 位 / 共 ' + singerTotal + ' 位）' : ''}</div>`
     : '';
-  setHtml(el, `<div class="shrow">${chips}</div>${more}`);
-
-  const btn = $('singerAll');
-  if (btn) btn.onclick = () => { singerExpanded = !singerExpanded; paintSingers(); };
+  setHtml(el, `<div class="shrow">${chips}</div>${hint}`);
+  const rail = el.querySelector('.shrow');
+  if (rail && keepLeft) rail.scrollLeft = keepLeft;
 }
 
 // 点歌手头像/名字 → 在上方「点歌」里直接列出 TA 的热歌，就地能点歌（不用自己再打一遍名字）
@@ -2802,16 +2859,46 @@ function singerChipGo(chip){
   q.value = name;                 // 顺带填进搜索框：返回搜索时还能复用
   closeSug();
   loadSinger(chip.dataset.mid || '', name);
-  // 把视野带到搜索卡（结果就在输入框下面），避开 sticky 顶栏
-  const card = q.closest('.card');
-  if (card) {
-    const hh = (document.querySelector('header') || {}).offsetHeight || 0;
-    const y = card.getBoundingClientRect().top + window.scrollY - hh - 12;
-    window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
-  }
+  // 结果在命令面板里：把面板唤出来（主界面不用滚）
+  if (window.openPalette) window.openPalette('song');
 }
+// 横向滑动：竖向滚轮转横向 + 鼠标拖拽（触摸屏走系统原生惯性滚动）
+let railDrag = null, railMovedAt = 0;
+$('singerList').addEventListener('wheel', (e) => {
+  const rail = e.target.closest('.shrow');
+  if (!rail) return;
+  const max = rail.scrollWidth - rail.clientWidth;
+  if (max <= 1) return;                                    // 没得滑：不拦，让整列正常滚
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  const next = Math.max(0, Math.min(max, rail.scrollLeft + d));
+  if (next === rail.scrollLeft) return;                    // 到头了：把滚动交还给页面
+  e.preventDefault();
+  rail.scrollLeft = next;
+}, { passive: false });
+
+$('singerList').addEventListener('pointerdown', (e) => {
+  const rail = e.target.closest('.shrow');
+  if (!rail || e.pointerType !== 'mouse' || e.button !== 0) return;
+  railDrag = { rail, x: e.clientX, left: rail.scrollLeft };
+  rail.classList.add('dragging');
+});
+window.addEventListener('pointermove', (e) => {
+  if (!railDrag) return;
+  const dx = e.clientX - railDrag.x;
+  if (Math.abs(dx) > 4) railMovedAt = Date.now();
+  railDrag.rail.scrollLeft = railDrag.left - dx;
+});
+const railDrop = () => {
+  if (!railDrag) return;
+  railDrag.rail.classList.remove('dragging');
+  railDrag = null;
+};
+window.addEventListener('pointerup', railDrop);
+window.addEventListener('pointercancel', railDrop);
+
 $('singerList').onclick = (e) => {
-  const chip = e.target.closest('.schip');   // 「展开更多」不在 .schip 内，天然排除
+  if (Date.now() - railMovedAt < 220) return;   // 刚拖动过：滑动不算点歌
+  const chip = e.target.closest('.schip');
   if (chip) singerChipGo(chip);
 };
 $('singerList').onkeydown = (e) => {
@@ -2833,5 +2920,187 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
 window.addEventListener('focus', () => live());
 </script>
 
+<script>
+/* 交互增强（2026-12-04）：只加两个全局快捷键，不碰主逻辑。
+   / 或 Ctrl/Cmd+K → 聚焦点歌搜索框（正在输入框里打字时不抢焦点；昵称门没进完也不抢） */
+(function () {
+  document.addEventListener('keydown', function (e) {
+    var hit = e.key === '/' || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K'));
+    if (!hit) return;
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    var gate = document.getElementById('nickGate');
+    if (gate && gate.classList.contains('show')) return;
+    e.preventDefault();
+    if (window.openPalette) { window.openPalette('song'); return; }
+    var q = document.getElementById('q');
+    if (!q) return;
+    q.focus();
+    if (q.select) q.select();
+  });
+})();
+</script>
+
+<script>
+/* ===== 2026-12-04 重做：命令面板（点歌 / NAS 曲库）+ 封面取色氛围灯 + 黑胶律动 =====
+   主逻辑一个字没动，这里只做三件事：
+   1) 把「点歌 / 曲库」收进一个按 / 或 Ctrl+K 弹出的命令面板；
+   2) 从当前封面取两个主色写进 --amb1 / --amb2，整个屏幕的光晕跟着歌换；
+   3) 真播放时黑胶转、律动条跳、LIVE 徽标亮。 */
+(function () {
+  var root = document.documentElement;
+  var pal = document.getElementById('palette');
+  var q = document.getElementById('q');
+  var tabSong = document.getElementById('tabSong');
+  var libBtn = document.getElementById('btnLibToggle');
+  var libBody = document.getElementById('libBody');
+  var hero = document.getElementById('nowCard');
+  var amb = document.getElementById('amb');
+
+  /* ---------- 命令面板 ---------- */
+  function isOpen() { return !!(pal && pal.classList.contains('show')); }
+
+  // 曲库面板的展开/收起：原来由 btnLibToggle 自己管，这里改成「切到曲库页」
+  function setLib(on) {
+    var cur = false;
+    try { cur = !!libOpen; } catch (e) { return; }
+    if (cur === !!on) return;
+    try { libOpen = !!on; } catch (e) { return; }
+    libBody.style.display = on ? '' : 'none';
+    if (on) {
+      try { loadLibrary(''); } catch (e) {}
+      try { if (typeof refreshCoverStatus === 'function') refreshCoverStatus(); } catch (e2) {}
+    }
+  }
+  function setTab(which) {
+    var wantLib = which === 'lib';
+    setLib(wantLib);
+    if (!pal) return;
+    pal.classList.toggle('on-lib', wantLib);
+    tabSong.classList.toggle('on', !wantLib);
+    libBtn.classList.toggle('on', wantLib);
+  }
+  function openPalette(which) {
+    if (!pal) return;
+    pal.classList.add('show');
+    setTab(which === 'lib' ? 'lib' : 'song');
+    setTimeout(function () { try { q.focus(); q.select(); } catch (e) {} }, 40);
+  }
+  function closePalette() {
+    if (!pal) return;
+    pal.classList.remove('show');
+    try { closeSug(); } catch (e) {}
+  }
+  window.openPalette = openPalette;
+  window.closePalette = closePalette;
+
+  tabSong.onclick = function () { setTab('song'); setTimeout(function () { try { q.focus(); } catch (e) {} }, 30); };
+  libBtn.onclick = function () { setTab(pal.classList.contains('on-lib') ? 'song' : 'lib'); };
+
+  var b1 = document.getElementById('btnOpenPalette');
+  var b2 = document.getElementById('btnQueueAdd');
+  var b3 = document.getElementById('btnIdleAdd');
+  if (b1) b1.onclick = function () { openPalette('song'); };
+  if (b2) b2.onclick = function () { openPalette('song'); };
+  if (b3) b3.onclick = function () { openPalette('song'); };
+
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen()) closePalette(); });
+  if (pal) pal.addEventListener('click', function (e) { if (e.target === pal) closePalette(); });
+
+  // 设置面板：点 ✕ 或点面板外收起
+  var sx = document.getElementById('btnSetupClose');
+  var sheet = document.getElementById('setupCard');
+  if (sx) sx.onclick = function () { try { showSetup(false); } catch (e) {} };
+  if (sheet) sheet.addEventListener('click', function (e) { if (e.target === sheet) { try { showSetup(false); } catch (e2) {} } });
+
+  // 带 #lib 打开 → 直接弹出曲库页（老链接还能用）
+  if (location.hash === '#lib') openPalette('lib');
+
+  /* ---------- 封面取色 → 氛围灯 ---------- */
+  var DEF = ['#5eead4', '#7c5cff'];
+  var lastSrc = null;
+
+  function setAmb(a, b) {
+    root.style.setProperty('--amb1', a);
+    root.style.setProperty('--amb2', b);
+  }
+  function cssOf(c, k) {
+    var f = function (v) { return Math.max(0, Math.min(255, Math.round(v * k + 18))); };
+    return 'rgb(' + f(c[0]) + ',' + f(c[1]) + ',' + f(c[2]) + ')';
+  }
+  // 把封面缩到 20×20，按色桶统计：亮度太暗/太亮的丢掉，按「像素数 × 饱和度」挑主色，
+  // 第二个色取与主色差得最远的那个 —— 这样出来的两团光有对比，不会糊成一片。
+  function extract(img) {
+    try {
+      var cv = document.createElement('canvas'); cv.width = cv.height = 20;
+      var cx = cv.getContext('2d');
+      cx.drawImage(img, 0, 0, 20, 20);
+      var d = cx.getImageData(0, 0, 20, 20).data;
+      var map = {};
+      for (var i = 0; i < d.length; i += 4) {
+        var r = d[i], g = d[i + 1], b = d[i + 2];
+        var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        var l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (l < 30 || l > 236) continue;
+        var sat = mx === 0 ? 0 : (mx - mn) / mx;
+        var key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+        var o = map[key] || (map[key] = { n: 0, r: 0, g: 0, b: 0, s: 0 });
+        o.n++; o.r += r; o.g += g; o.b += b; o.s += sat;
+      }
+      var arr = [];
+      for (var k in map) {
+        var o2 = map[k];
+        arr.push({ n: o2.n, r: o2.r / o2.n, g: o2.g / o2.n, b: o2.b / o2.n, s: o2.s / o2.n });
+      }
+      if (!arr.length) return null;
+      arr.sort(function (p, z) { return (z.n * (0.3 + z.s)) - (p.n * (0.3 + p.s)); });
+      var a = arr[0], best = null, bd = -1;
+      for (var j = 1; j < Math.min(arr.length, 14); j++) {
+        var c = arr[j];
+        var dist = Math.abs(c.r - a.r) + Math.abs(c.g - a.g) + Math.abs(c.b - a.b);
+        var sc = dist * Math.sqrt(c.n) * (0.5 + c.s);
+        if (sc > bd) { bd = sc; best = c; }
+      }
+      return [[a.r, a.g, a.b], best ? [best.r, best.g, best.b] : [a.b, a.r, a.g]];
+    } catch (e) { return null; }   // 跨域被污染的 canvas 会抛异常，退回默认色
+  }
+  function applyCover(src) {
+    if (!src) { setAmb(DEF[0], DEF[1]); return; }
+    var img = new Image();
+    img.onload = function () {
+      var p = extract(img);
+      if (!p) { setAmb(DEF[0], DEF[1]); return; }
+      setAmb(cssOf(p[0], 1.2), cssOf(p[1], 1.35));
+      if (amb) { amb.classList.remove('flash'); void amb.offsetWidth; amb.classList.add('flash'); }
+    };
+    img.onerror = function () { setAmb(DEF[0], DEF[1]); };
+    img.src = src;
+  }
+  function scanCover() {
+    var im = document.querySelector('#nowCov img');
+    var src = im ? im.getAttribute('src') : '';
+    if (src === lastSrc) return;
+    lastSrc = src;
+    applyCover(src);
+  }
+  var cov = document.getElementById('nowCov');
+  if (cov && window.MutationObserver) {
+    new MutationObserver(scanCover).observe(cov, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  }
+
+  /* ---------- 真播放才转黑胶 / 跳律动条 ---------- */
+  function syncPlaying() {
+    if (!hero) return;
+    var cur = null;
+    try { cur = (typeof LAST !== 'undefined' && LAST) ? LAST.current : null; } catch (e) {}
+    var on = !!(cur && cur.status === 'playing');
+    if (hero.classList.contains('playing') !== on) hero.classList.toggle('playing', on);
+  }
+
+  setInterval(function () { syncPlaying(); scanCover(); }, 1000);
+  syncPlaying();
+  scanCover();
+})();
+</script>
 </body>
 </html>

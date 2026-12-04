@@ -179,24 +179,24 @@ push('投票人名单单行省略（超长不换行、不撑高整行）',
   /\.votebar \.vwho\{[^}]*text-overflow:ellipsis[^}]*height:15px/.test(html));
 
 // 歌手榜（11-05）：一行 4 个 + 真实歌手照（QQ T001 CDN，服务端代理落盘）
-push('歌手榜一行 4 列',
-  /\.shrow\{[^}]*grid-template-columns:repeat\(4,1fr\)/.test(html));
+push('歌手榜是横向滑动轨道（固定高度，滑动不挤占上面的待播列表）',
+  /\.shrow\{[^}]*display:flex[^}]*overflow-x:auto/.test(html) &&
+  /\.schip\{[^}]*flex:0 0 66px/.test(html));
+push('轨道可拖动/滚轮横滑，且滑动不会误触发点歌（无「展开更多」按钮）',
+  /scrollLeft/.test(js) && /pointerdown/.test(js) && /wheel/.test(js) &&
+  /railMovedAt/.test(js) && !/singerExpanded/.test(js) && !/singerAll/.test(js));
 push('歌手头像走 /api/singer/avatar 服务端代理（带姓氏色块兜底）',
   /\/api\/singer\/avatar\?name=/.test(js) && /onerror="this\.remove\(\)"/.test(js));
 push('歌手榜重建签名不含播放次数（否则每 2 秒重建 <img> = 头像闪）',
   !/sig = JSON\.stringify\(singerData\)/.test(js) && /shown\.map\(\(x\) => x\.name\)\.join/.test(js));
 push('歌手榜数据来自后端聚合（state.singers），不再用 mock',
   /if \(d\.singers\) paintSingers\(d\.singers\)/.test(js) && /const SINGER_MOCK = \[\];/.test(js));
-push('卡片标题是「点歌打榜 · 为偶像打 call」（副标题独立 .hsub，不撑爆一行）',
-  /点歌打榜[\s\S]{0,140}class="hsub"[\s\S]{0,120}>为偶像打\s?call/.test(html) &&
-  /\.card h2 \.hsub\{[^}]*white-space:nowrap/.test(html));
-push('「为偶像打 call」是可点的打榜规则浮层（点外/Esc 关闭，且不挂 backdrop-filter）',
-  /id="singerInfo"/.test(html) && /class="hintpop" id="singerPop"/.test(html) &&
-  /singerPop\.classList\.toggle\('show'/.test(js) &&
-  /document\.addEventListener\('click', \(\) => singerPopShow\(false\)\)/.test(js) &&
-  !/\.hintpop\{[^}]*backdrop-filter/.test(html));
-push('浮层的「共 N 位」跟实时统计走（setText(spTotal)）',
-  /setText\(\$\('spTotal'\), String\(singerTotal \|\| 0\)\)/.test(js));
+push('卡片标题只剩「点歌打榜 + 位数」：ⓘ 规则、副标题文字全部去掉',
+  /<h2>🎤 点歌打榜 <span class="n" id="singerN">/.test(html) &&
+  !/为偶像打\s?call/.test(html) && !/id="singerInfo"/.test(html));
+push('打榜规则浮层（DOM/CSS/JS）已彻底移除，不留死代码',
+  !/id="singerPop"/.test(html) && !/class="hintpop"/.test(html) &&
+  !/singerPopShow/.test(js) && !/spTotal/.test(js) && !/\.hintpop/.test(html));
 push('点歌手头像/名字 = 搜 TA 的歌（chip 带 data-name + 可聚焦，事件委托走 loadSinger）',
   /role="button" tabindex="0"[\s\S]{0,80}data-name="\$\{esc\(s\.name\)\}"/.test(js) &&
   /\$\('singerList'\)\.onclick = \(e\) => \{[\s\S]{0,140}closest\('\.schip'\)/.test(js) &&
