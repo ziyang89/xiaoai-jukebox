@@ -123,8 +123,8 @@ async function main() {
   // ============================================================ ① 配置清洗
   section('① 配置清洗（填坏了不能把整条音源链搞崩）');
   const d0 = S.sanitizeOnlineCfg(null);
-  check('默认四家都在，顺序 qq > kugou > kuwo > migu',
-    d0.order.join(',') === 'qq,kugou,kuwo,migu', d0.order.join(','));
+  check('默认五家都在，顺序 qq > kugou > kuwo > migu > netease',
+    d0.order.join(',') === 'qq,kugou,kuwo,migu,netease', d0.order.join(','));
   check('默认全部启用', Object.values(d0.enabled).every(Boolean));
   check('默认开探测', d0.probe === true);
 
@@ -134,10 +134,10 @@ async function main() {
 
   const d2 = S.sanitizeOnlineCfg({ order: ['kuwo'] });
   check('顺序只给一家时其余按默认接在后面',
-    d2.order.join(',') === 'kuwo,qq,kugou,migu', d2.order.join(','));
+    d2.order.join(',') === 'kuwo,qq,kugou,migu,netease', d2.order.join(','));
 
-  const d3 = S.sanitizeOnlineCfg({ order: ['netease', 'GD', 'kuwo'] });
-  check('不认识的源被丢掉（不会被老配置带跑）', d3.order[0] === 'kuwo' && !d3.order.includes('netease'));
+  const d3 = S.sanitizeOnlineCfg({ order: ['gd', 'netease', 'kuwo'] });
+  check('不认识的源被丢掉（不会被老配置带跑）', d3.order[0] === 'netease' && !d3.order.includes('gd'));
 
   const d4 = S.sanitizeOnlineCfg({ minFullShare: 2, minSongSec: -1, probe: 'no' });
   check('越界阈值退回默认（minFullShare=0.85 / minSongSec=45）',
@@ -145,7 +145,7 @@ async function main() {
   check("probe 只认布尔（'no' 这种字符串按 true 处理，除非是 false）", d4.probe === true);
 
   // ============================================================ ② 接口解析
-  section('② 三家接口字段映射（打桩真实返回结构）');
+  section('② 四家接口字段映射（打桩真实返回结构）');
   CANNED['mobilecdn.kugou.com'] = {
     status: 1,
     data: {
@@ -191,6 +191,26 @@ async function main() {
   check('咪咕：showTags 含 vip 标记受限', mg[0].restricted === true && mg[1].restricted === false);
   check('咪咕：多歌手用 " / " 连接', mg[0].artist === '周杰伦');
 
+  CANNED['music.163.com'] = () => {
+    const body = {
+      code: 200,
+      result: {
+        songs: [
+          { id: 186016, name: '晴天', artists: [{ name: '周杰伦' }], album: { name: '叶惠美', picUrl: 'https://p1.music.126.net/abc.jpg' }, duration: 269000, fee: 8 },
+          { id: 25906124, name: '晴天', artists: [{ name: '蓝心羽' }], album: { name: '晴天' }, duration: 176000, fee: 1 },
+        ],
+      },
+    };
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => JSON.stringify(body) };
+  };
+  const ne = await S.neteaseSearch('晴天', 5);
+  check('网易云：id/歌手/时长（ms→s）映射正确',
+    ne.length === 2 && ne[0].id === '186016' && ne[0].artist === '周杰伦' && ne[0].duration === 269,
+    JSON.stringify(ne[0] || {}).slice(0, 80));
+  check('网易云：fee=1 标 VIP 受限，fee=8 不标',
+    ne[0].restricted === false && ne[1].restricted === true);
+  check('网易云：封面用专辑 picUrl', ne[0].picUrl.includes('music.126.net'));
+
   // ============================================================ ③ 取链失败分类
   section('③ 取链失败的分类（确定性失败才值得记黑名单）');
   CANNED['m.kugou.com/app/i/getSongInfo.php'] = { url: '', privilege: 10, error: '需要付费', extName: '', bitRate: 0 };
@@ -232,6 +252,31 @@ async function main() {
     e3 = err;
   }
   check('咪咕：cannotCode 抛错且标 definitive', !!e3 && /cannotCode|440013/.test(e3.message) && e3.definitive === true, e3 && e3.message);
+
+  CANNED['music.163.com'] = (u) => {
+    if (u.includes('outer/url')) {
+      return {
+        ok: false, status: 302,
+        headers: { get: (k) => (String(k).toLowerCase() === 'location' ? 'http://m801.music.126.net/abc/186016.mp3' : null) },
+        text: async () => '',
+      };
+    }
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"code":200,"result":{"songs":[]}}' };
+  };
+  const ner = await S.neteaseResolve({ id: '186016', duration: 269 });
+  check('网易云：outer/url 302 → 拿 Location 当直链，时长沿用搜索值',
+    ner.url.includes('m801.music.126.net') && ner.quality === '128k' && ner.claimedSec === 269,
+    ner.url.slice(0, 40));
+
+  CANNED['music.163.com'] = () => ({ ok: false, status: 404, headers: { get: () => null }, text: async () => '' });
+  let e4 = null;
+  try {
+    await S.neteaseResolve({ id: '999999', duration: 269 });
+  } catch (err) {
+    e4 = err;
+  }
+  check('网易云：404 抛错且标 definitive（无版权/下架）',
+    !!e4 && /404/.test(e4.message) && e4.definitive === true, e4 && e4.message);
 
   // ============================================================ ④ 探测
   section('④ 探测：取到链接不等于能播');
@@ -348,8 +393,8 @@ async function main() {
   check('前端设置面板有「在线音源」一节', idx.includes('🎧 在线音源'));
   check('前端按 LAST.online 画开关并保存（fillSources）',
     idx.includes('LAST.sources') && idx.includes('function fillSources'));
-  check('搜索结果徽标认得四家源',
-    idx.includes("kugou") && idx.includes("kuwo") && idx.includes("migu"));
+  check('搜索结果徽标认得五家源',
+    idx.includes("kugou") && idx.includes("kuwo") && idx.includes("migu") && idx.includes("netease"));
 
   // ============================================================ ⑨ 真实接口
   if (process.argv.includes('--live')) {
@@ -359,6 +404,7 @@ async function main() {
       ['酷狗', () => S.kugouSearch('晴天', 3)],
       ['酷我', () => S.kuwoSearch('晴天', 3)],
       ['咪咕', () => S.miguSearch('晴天', 3)],
+      ['网易云', () => S.neteaseSearch('晴天', 3)],
     ]) {
       try {
         const t0 = Date.now();

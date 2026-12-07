@@ -509,6 +509,16 @@
   .libnote b{color:var(--tx)}
   .libfoot{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
   .libfoot .path{font-size:11.5px;color:var(--tx3)}
+  .palette.on-chart .p-song{display:none}
+  .palette:not(.on-chart) #chartBody{display:none !important}
+  .cchips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+  .cchips button{
+    border:1px solid var(--line);background:transparent;color:var(--tx2);border-radius:10px;padding:6px 12px;
+    font-size:12.5px;font-weight:700;cursor:pointer;transition:background .15s,color .15s,border-color .15s;
+  }
+  .cchips button:hover{background:rgba(255,255,255,.07);color:var(--tx)}
+  .cchips button.on{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:var(--acc)}
+  .cchips .srcn{opacity:.65;font-weight:400;margin-right:3px}
 
   /* ================= 设置面板（⚙ 打开，浮层） ================= */
   .sheet{
@@ -841,6 +851,7 @@
     <div class="ptabs">
       <button class="ptab on" id="tabSong" type="button">🔍 搜歌点歌</button>
       <button class="ptab" id="btnLibToggle" type="button">💾 NAS 曲库 <span class="n" id="libN">0</span></button>
+      <button class="ptab" id="tabChart" type="button">🏆 榜单</button>
       <span class="n" id="libBadge" style="display:none;font-size:11px;padding:3px 8px;border-radius:8px;background:rgba(94,234,212,.13);color:var(--acc)">NAS 0 首</span>
       <div class="pclose"><kbd>Esc</kbd> 关闭</div>
     </div>
@@ -878,6 +889,13 @@
           <span class="path" id="libPath"></span>
         </div>
         <div id="libCoverNote" style="font-size:11.5px;color:var(--tx3);margin-top:6px"></div>
+      </div>
+
+      <!-- 榜单（QQ + 网易云官方榜；点歌 = 拿歌名+歌手走五源搜索挑版本入队） -->
+      <div id="chartBody">
+        <div class="cchips" id="chartChips"></div>
+        <div class="hint" style="font-size:12px;color:var(--tx3);margin:0 2px 8px;line-height:1.7">点榜单里的歌 = 拿「歌名 + 歌手」走一遍五源搜索，挑最像的版本入队（NAS 里有的直接秒播）。</div>
+        <div class="list" id="chartList"></div>
       </div>
     </div>
   </div>
@@ -1630,7 +1648,7 @@ async function loadSinger(mid, name){
 
 // 音源只剩自建 QQ 与本地曲库；不在表里的源原样显示 id
 // 不在表里的源原样显示 id，避免维护一张永远对不上的映射
-const SOURCE_NAMES = { local: '本地曲库', qq: 'QQ音乐', kugou: '酷狗', kuwo: '酷我', migu: '咪咕' };
+const SOURCE_NAMES = { local: '本地曲库', qq: 'QQ音乐', kugou: '酷狗', kuwo: '酷我', migu: '咪咕', netease: '网易云' };
 function sourceName(s){ return SOURCE_NAMES[s] || s; }
 
 /**
@@ -2089,6 +2107,7 @@ $('btnSetup').onclick = () => {
   if (setupOpen && LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
   if (setupOpen) $('setupCard').scrollIntoView({behavior:'smooth', block:'nearest'});
 };
+
 // ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------
 function fillCommute(){
   const c = (LAST && LAST.commute) || { enabled: true, start: '09:00', end: '18:00' };
@@ -2122,8 +2141,8 @@ $('offSave').onclick = async () => {
 // ---------- 设置：在线音源（按顺序问，某家单独关掉；落服务端） ----------
 function fillSources(){
   const o = (LAST && LAST.sources) || {};
-  const labels = o.labels || { qq:'QQ音乐', kugou:'酷狗', kuwo:'酷我', migu:'咪咕' };
-  const order = (Array.isArray(o.order) && o.order.length) ? o.order : ['qq','kugou','kuwo','migu'];
+  const labels = o.labels || { qq:'QQ音乐', kugou:'酷狗', kuwo:'酷我', migu:'咪咕', netease:'网易云' };
+  const order = (Array.isArray(o.order) && o.order.length) ? o.order : ['qq','kugou','kuwo','migu','netease'];
   const dead = o.dead || [];
   const pos = (i) => i === 0 ? '（最先问）' : (i === order.length - 1 ? '（最后兜底）' : '');
   $('srcRows').innerHTML = order.map((s, i) => {
@@ -3118,11 +3137,16 @@ window.addEventListener('focus', () => live());
   }
   function setTab(which) {
     var wantLib = which === 'lib';
+    var wantChart = which === 'chart';
     setLib(wantLib);
     if (!pal) return;
     pal.classList.toggle('on-lib', wantLib);
-    tabSong.classList.toggle('on', !wantLib);
+    pal.classList.toggle('on-chart', wantChart);
+    tabSong.classList.toggle('on', !wantLib && !wantChart);
     libBtn.classList.toggle('on', wantLib);
+    var cb = document.getElementById('tabChart');
+    if (cb) cb.classList.toggle('on', wantChart);
+    if (wantChart) { try { loadChartPanel(); } catch (e) {} }
   }
   function openPalette(which) {
     if (!pal) return;
@@ -3140,6 +3164,101 @@ window.addEventListener('focus', () => live());
 
   tabSong.onclick = function () { setTab('song'); setTimeout(function () { try { q.focus(); } catch (e) {} }, 30); };
   libBtn.onclick = function () { setTab(pal.classList.contains('on-lib') ? 'song' : 'lib'); };
+  var tabChart = document.getElementById('tabChart');
+  if (tabChart) tabChart.onclick = function () { setTab(pal.classList.contains('on-chart') ? 'song' : 'chart'); };
+
+  /* ---------- 榜单页：QQ + 网易云官方榜 ---------- */
+  var chartDefs = null, chartKey = '', chartLoading = false, chartItems = [];
+  var CHART_SRC_N = { qq: 'QQ', netease: '网易' };
+  function loadChartPanel() {
+    var chips = document.getElementById('chartChips');
+    var list = document.getElementById('chartList');
+    if (!chips || !list) return;
+    if (chartDefs) { renderChartChips(); if (chartKey) return; }
+    if (chartLoading) return;
+    chartLoading = true;
+    if (!chartDefs) list.innerHTML = '<div class="empty"><span class="ico">🏆</span>正在拿榜单…</div>';
+    api('/api/charts').then(function (d) {
+      chartLoading = false;
+      chartDefs = (d && d.charts) || [];
+      renderChartChips();
+      if (!chartKey && chartDefs.length) selectChart(chartDefs[0].key);
+    }).catch(function (e) {
+      chartLoading = false;
+      list.innerHTML = '<div class="empty"><span class="ico">😵</span>榜单加载失败：' + esc(e.message) + '</div>';
+    });
+  }
+  function renderChartChips() {
+    var chips = document.getElementById('chartChips');
+    if (!chips || !chartDefs) return;
+    chips.innerHTML = chartDefs.map(function (c) {
+      var on = c.key === chartKey ? ' class="on"' : '';
+      return '<button type="button" data-key="' + esc(c.key) + '"' + on + '><span class="srcn">' + (CHART_SRC_N[c.src] || esc(c.src)) + '</span>' + esc(c.label) + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(chips.querySelectorAll('button'), function (btn) {
+      btn.onclick = function () { selectChart(btn.dataset.key); };
+    });
+  }
+  function selectChart(key) {
+    chartKey = key;
+    renderChartChips();
+    var list = document.getElementById('chartList');
+    if (!list) return;
+    list.innerHTML = '<div class="empty"><span class="ico">⏳</span>正在拉榜单…</div>';
+    api('/api/charts?key=' + encodeURIComponent(key)).then(function (d) {
+      chartItems = (d && d.items) || [];
+      if (!chartItems.length) {
+        list.innerHTML = '<div class="empty"><span class="ico">🏆</span>这份榜单暂时拿不到，换一张试试</div>';
+        return;
+      }
+      list.innerHTML = chartItems.map(chartRowHtml).join('');
+      Array.prototype.forEach.call(list.querySelectorAll('.add'), function (btn) {
+        btn.onclick = function () { chartPick(chartItems[+btn.dataset.ci], btn); };
+      });
+    }).catch(function (e) {
+      list.innerHTML = '<div class="empty"><span class="ico">😵</span>' + esc(e.message) + '</div>';
+    });
+  }
+  function chartRowHtml(it, i) {
+    var cov = it.picId ? ('/api/cover?id=' + encodeURIComponent(it.picId)) : (it.picUrl || '');
+    var tags = [];
+    if (it.local) tags.push('<span class="tag ok">已在 NAS · 秒播</span>');
+    tags.push('<span class="tag">' + esc(it.artist || '未知歌手') + '</span>');
+    if (it.duration) tags.push('<span class="tag">' + fmtTime(it.duration) + '</span>');
+    if (it.album) tags.push('<span class="tag">' + esc(it.album) + '</span>');
+    var covHtml = cov
+      ? '<img class="cov" loading="lazy" src="' + esc(cov) + '" onerror="this.outerHTML=\'<div class=&quot;cov&quot;>🎵</div\'">'
+      : '<div class="cov">🎵</div>';
+    return '<div class="row">' + covHtml +
+      metaBlock((i + 1) + '. ' + it.name, esc(it.artist || ''), tags.join('')) +
+      '<button class="add" data-ci="' + i + '" title="点这首歌">＋</button></div>';
+  }
+  function chartPick(it, btn) {
+    if (!it) return;
+    var kw = (it.name + ' ' + (it.artist || '')).trim();
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
+    api('/api/search?q=' + encodeURIComponent(kw)).then(function (d) {
+      var list = (d && d.results) || [];
+      if (!list.length) { toast('没找到可播版本：' + it.name); return; }
+      var fa = (it.artist || '').split(' / ')[0].toLowerCase();
+      var pick = null, best = -1e9;
+      list.forEach(function (s) {
+        var sc = 0;
+        var n = (s.name || '').toLowerCase().replace(/\s+/g, '');
+        var want = it.name.toLowerCase().replace(/\s+/g, '');
+        if (n === want) sc += 4; else if (n.indexOf(want) >= 0) sc += 2;
+        var a = (s.artist || '').toLowerCase();
+        if (fa && a.indexOf(fa) >= 0) sc += 3;
+        if (s.local || s.cached) sc += 3;
+        if (s.restricted) sc -= 2;
+        if (sc > best) { best = sc; pick = s; }
+      });
+      enqueue(pick, btn);
+    }).catch(function (e) {
+      toast('点榜失败：' + e.message);
+      if (btn) { btn.disabled = false; btn.textContent = '＋'; }
+    });
+  }
 
   var b1 = document.getElementById('btnOpenPalette');
   var b2 = document.getElementById('btnQueueAdd');

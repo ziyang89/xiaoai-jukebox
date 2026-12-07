@@ -26,13 +26,15 @@
       "qq",
       "kugou",
       "kuwo",
-      "migu"
+      "migu",
+      "netease"
     ],
     "enabled": {
       "qq": true,
       "kugou": true,
       "kuwo": true,
-      "migu": true
+      "migu": true,
+      "netease": true
     },
     "probe": true,
     "searchTimeoutMs": 3200,

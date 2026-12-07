@@ -116,6 +116,7 @@ const DEFAULT_CONFIG = {
    *   酷狗 公开接口（免登录，128k 居多）
    *   酷我 公开接口（免登录，320k/128k，会员歌会给 11 秒试听片段）
    *   咪咕 公开接口（免登录，128k，VIP 歌直接给 cannotCode）
+   *   网易云 公开接口（免登录，128k，outer/url 302 取链；VIP 歌 404/提示音，靠探测拒掉）
    *
    * ⚠️ **取到链接不算数，一律先探测再推给音箱**：
    *    平台会（a）给试听片段（b）给别的曲子的地址（c）给 m4a/flac。
@@ -123,9 +124,9 @@ const DEFAULT_CONFIG = {
    */
   online: {
     /** 顺序 = 优先级：第一名在最前，换源时按这个顺序往后试 */
-    order: ['qq', 'kugou', 'kuwo', 'migu'],
+    order: ['qq', 'kugou', 'kuwo', 'migu', 'netease'],
     /** 单独关掉某一家（顺序保留，只是不参与） */
-    enabled: { qq: true, kugou: true, kuwo: true, migu: true },
+    enabled: { qq: true, kugou: true, kuwo: true, migu: true, netease: true },
     /** 取到链接后是否探测（关掉就退回「平台说能放就信」，不建议） */
     probe: true,
     /** 单源搜索超时 */
@@ -400,15 +401,15 @@ function loadConfig() {
   if (process.env.JB_ADMIN_PIN) cfg.adminPin = process.env.JB_ADMIN_PIN;
 
   // 老配置清洗：GD 时代的 `netease` / `joox` … 已随 GD 一起移除，留着会误导排查。
-  // 2026-12-07 起我们**自己**加了酷狗/酷我/咪咕三个源，所以只认这四家。
-  const KNOWN_SOURCES = ['qq', 'kugou', 'kuwo', 'migu'];
+  // 2026-12-07 起我们**自己**加了酷狗/酷我/咪咕/网易云四个源，所以只认这五家。
+  const KNOWN_SOURCES = ['qq', 'kugou', 'kuwo', 'migu', 'netease'];
   const pickSources = (v) =>
     (Array.isArray(v) ? v : [])
       .map((x) => String(x || '').toLowerCase().trim())
       .filter((x) => KNOWN_SOURCES.includes(x));
   // 老配置里的 sources/searchSources（单源时代）不再单独搬运 —— 一律以 online 段为准
   cfg.online = sanitizeOnlineCfg(cfg.online);
-  cfg.engine.type = 'songloft'; // 引擎只剩 songloft：老配置里的 xiaomusic 一律归一
+  cfg.engine.type = 'songloft'; // 引擎只剩 songloft：老配置里的 xiaomusic / mina 一律归一
 
   // 环境变量（优先级最高）：JB_SOURCES_ORDER=qq,kuwo / JB_SOURCES_OFF=migu / JB_PROBE=0
   if (process.env.JB_SOURCES_ORDER) {
@@ -717,8 +718,9 @@ const ONLINE_SRC = {
   kugou: { label: '酷狗' },
   kuwo: { label: '酷我' },
   migu: { label: '咪咕' },
+  netease: { label: '网易云' },
 };
-const ONLINE_ORDER_DEFAULT = ['qq', 'kugou', 'kuwo', 'migu'];
+const ONLINE_ORDER_DEFAULT = ['qq', 'kugou', 'kuwo', 'migu', 'netease'];
 
 /** 把配置里的 online 段洗成可用形态（缺项补默认，越界值丢掉） */
 function sanitizeOnlineCfg(raw) {
@@ -1016,12 +1018,72 @@ async function miguResolve(item) {
   throw onlineFail(`咪咕没给直链（${last}）`, /cannotCode|版权|会员|收费/.test(last));
 }
 
+// ---- 网易云（免登录公开接口：搜索 music.163.com/api/search/get/web + 取链 outer/url 302）
+async function neteaseSearch(kw, n) {
+  const url =
+    'https://music.163.com/api/search/get/web?s=' +
+    encodeURIComponent(kw) +
+    '&type=1&offset=0&total=true&limit=' +
+    encodeURIComponent(String(n));
+  const d = await onlineJson(url, {
+    headers: { Referer: 'https://music.163.com' },
+    timeoutMs: onlineCfg().searchTimeoutMs,
+  });
+  const songs = d && d.result && Array.isArray(d.result.songs) ? d.result.songs : [];
+  return songs
+    .map((s) => ({
+      source: 'netease',
+      id: String(s.id || ''),
+      urlId: String(s.id || ''),
+      name: String(s.name || '').trim(),
+      artist: (s.artists || [])
+        .map((x) => x.name)
+        .filter(Boolean)
+        .join(' / '),
+      album: String((s.album || {}).name || ''),
+      duration: Math.round(Number(s.duration) / 1000) || 0, // 这个接口时长是毫秒
+      picUrl: String((s.album || {}).picUrl || ''),
+      restricted: Number(s.fee) === 1, // fee=1 是 VIP 歌（免登录拿不到完整版）
+    }))
+    .filter((x) => x.id && x.name);
+}
+
+async function neteaseResolve(item) {
+  const id = String(item.urlId || item.id || '');
+  if (!id) throw new Error('网易云缺少歌曲 id');
+  // outer/url 对免费歌 302 到 mp3 CDN；VIP/无版权 404 或 200 HTML 提示页。
+  // 必须 redirect:'manual' —— 自动跟随会一路把 10MB mp3 读进内存。
+  const url = 'https://music.163.com/song/media/outer/url?id=' + encodeURIComponent(id) + '.mp3';
+  const ac = new AbortController();
+  const ms = Math.max(800, onlineCfg().resolveTimeoutMs);
+  const timer = setTimeout(() => ac.abort(), ms);
+  try {
+    const r = await fetch(url, {
+      headers: { 'User-Agent': ONLINE_UA, Referer: 'https://music.163.com' },
+      redirect: 'manual',
+      signal: ac.signal,
+    });
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location') || '';
+      if (!/^https?:\/\//i.test(loc)) throw onlineFail('网易云没给直链（302 没带地址）', false);
+      return { url: loc, br: 128, quality: '128k', claimedSec: Number(item.duration) || 0 };
+    }
+    if (r.status === 404 || r.status === 460) {
+      throw onlineFail(`网易云无版权/下架（HTTP ${r.status}）`, true);
+    }
+    throw onlineFail(`网易云取链失败（HTTP ${r.status}）`, false);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 按源分派搜索 */
 async function srcSearch(src, kw, n) {
   if (src === 'qq') return qqSearch(kw, n);
   if (src === 'kugou') return kugouSearch(kw, n);
   if (src === 'kuwo') return kuwoSearch(kw, n);
   if (src === 'migu') return miguSearch(kw, n);
+  if (src === 'netease') return neteaseSearch(kw, n);
   return [];
 }
 
@@ -1030,6 +1092,7 @@ async function srcResolve(src, item) {
   if (src === 'kugou') return kugouResolve(item);
   if (src === 'kuwo') return kuwoResolve(item);
   if (src === 'migu') return miguResolve(item);
+  if (src === 'netease') return neteaseResolve(item);
   throw new Error(`不认识的音源 ${src}`);
 }
 
@@ -1325,6 +1388,158 @@ async function resolveFromSource(src, song) {
     }`
   );
   return { ...r, source: src, matched: item, probed: true, probedSec: p.sec };
+}
+
+// ---------------------------------------------------------------- 榜单（QQ + 网易云公开榜）
+/**
+ * trackferry 式「不知道听什么」入口：四张 QQ 巅峰榜 + 四张网易云官方榜。
+ * 点榜单里的歌 = 前端拿「歌名 + 歌手」走一遍 /api/search 挑最像的版本入队，
+ * 等于复用五源瀑布 + 取链探测 + 判死黑名单 —— 榜单本身只是个关键词来源，不承担取链。
+ * 酷狗/酷我的榜单接口有防护（Access Deny / illegal），不硬碰 —— 2026-12-07 实测。
+ * 缓存：内存 Map + <dataDir>/charts-cache.json，TTL 6h（榜单每日更新，够用）。
+ */
+const CHART_DEFS = [
+  { key: 'qq-hot', src: 'qq', label: '热歌榜', qqTopId: 26 },
+  { key: 'qq-pop', src: 'qq', label: '流行指数', qqTopId: 4 },
+  { key: 'qq-rush', src: 'qq', label: '飙升榜', qqTopId: 62 },
+  { key: 'qq-new', src: 'qq', label: '新歌榜', qqTopId: 27 },
+  { key: 'ne-hot', src: 'netease', label: '热歌榜', neId: 3778678 },
+  { key: 'ne-rush', src: 'netease', label: '飙升榜', neId: 19723756 },
+  { key: 'ne-new', src: 'netease', label: '新歌榜', neId: 3779629 },
+  { key: 'ne-orig', src: 'netease', label: '原创榜', neId: 2884035 },
+];
+const chartCache = new Map(); // key -> { fetchedAt, label, items }
+const CHART_TTL_MS = 6 * 60 * 60 * 1000;
+let chartCacheLoaded = false;
+
+function chartFile() {
+  // CONFIG 在测试环境（require 后没起服务）可能是 undefined —— 依次退到 env / 默认值
+  const dir = (CONFIG && CONFIG.dataDir) || process.env.JB_DATA_DIR || DEFAULT_CONFIG.dataDir;
+  return path.join(resolveDir(dir), 'charts-cache.json');
+}
+
+function ensureChartCache() {
+  if (chartCacheLoaded) return;
+  chartCacheLoaded = true;
+  try {
+    const d = JSON.parse(fs.readFileSync(chartFile(), 'utf8'));
+    if (d && typeof d === 'object') {
+      for (const [k, v] of Object.entries(d)) {
+        if (v && Array.isArray(v.items)) {
+          chartCache.set(k, { fetchedAt: Number(v.fetchedAt) || 0, label: v.label, items: v.items });
+        }
+      }
+    }
+  } catch (_) {
+    /* 没有缓存文件很正常 */
+  }
+}
+
+function saveChartCache() {
+  try {
+    const o = {};
+    for (const [k, v] of chartCache) o[k] = { fetchedAt: v.fetchedAt, label: v.label, items: v.items };
+    fs.writeFileSync(chartFile(), JSON.stringify(o));
+  } catch (e) {
+    log('warn', `榜单缓存写盘失败：${e.message}`);
+  }
+}
+
+async function fetchChartQQ(def, n) {
+  const body = JSON.stringify({
+    comm: { ct: 24, cv: 0 },
+    topList: {
+      module: 'musicToplist.ToplistInfoServer',
+      method: 'GetDetail',
+      param: { topId: def.qqTopId, offset: 0, num: n, period: '' },
+    },
+  });
+  const text = await withTimeout(
+    fetch('https://u.y.qq.com/cgi-bin/musicu.fcg?format=json', {
+      method: 'POST',
+      headers: {
+        'User-Agent': ONLINE_UA,
+        Referer: 'https://y.qq.com',
+        'Content-Type': 'application/json',
+      },
+      body,
+    }).then((r) => r.text()),
+    onlineCfg().resolveTimeoutMs,
+    'QQ榜单'
+  );
+  const d = JSON.parse(text);
+  const data = (((d || {}).topList || {}).data || {}).data || {};
+  // 优先 songInfoList（带 interval 时长）；QQ 风控时这个字段会变空，
+  // 但 data.song（rank/title/singerName/albumMid/cover）通常还在 —— 用它兜底，缺时长就不显示。
+  const rich = Array.isArray(data.songInfoList) ? data.songInfoList : [];
+  const list = rich.length
+    ? rich
+    : (Array.isArray(data.song) ? data.song : []);
+  return {
+    label: data.title || def.label,
+    items: list
+      .map((s) =>
+        rich.length
+          ? {
+              source: 'qq',
+              name: String(s.name || s.title || '').trim(),
+              artist: (s.singer || []).map((x) => x.name).filter(Boolean).join(' / '),
+              album: String((s.album || {}).name || ''),
+              duration: Number(s.interval) || 0,
+              singerMid: (s.singer && s.singer[0] && s.singer[0].mid) || '',
+              picId: (s.album && s.album.mid) || '',
+            }
+          : {
+              source: 'qq',
+              name: String(s.title || '').trim(),
+              artist: String(s.singerName || ''),
+              album: '',
+              duration: 0,
+              singerMid: String(s.singerMid || ''),
+              picId: String(s.albumMid || ''),
+            }
+      )
+      .filter((x) => x.name),
+  };
+}
+
+async function fetchChartNE(def, n) {
+  const url = 'https://music.163.com/api/playlist/detail?id=' + def.neId + '&n=' + n;
+  const d = JSON.parse(
+    await onlineGet(url, { headers: { Referer: 'https://music.163.com' }, timeoutMs: onlineCfg().resolveTimeoutMs })
+  );
+  const p = (d || {}).result || {};
+  const tracks = Array.isArray(p.tracks) ? p.tracks : [];
+  return {
+    label: p.name || def.label,
+    items: tracks
+      .slice(0, n)
+      .map((t) => ({
+        source: 'netease',
+        name: String(t.name || '').trim(),
+        artist: (t.artists || []).map((x) => x.name).filter(Boolean).join(' / '),
+        album: String((t.album || {}).name || ''),
+        duration: Math.round(Number(t.duration) / 1000) || 0,
+        picUrl: String((t.album || {}).picUrl || ''),
+      }))
+      .filter((x) => x.name),
+  };
+}
+
+async function getChart(key) {
+  const def = CHART_DEFS.find((x) => x.key === String(key || ''));
+  if (!def) throw new Error('不认识的榜单 ' + key);
+  ensureChartCache();
+  const hit = chartCache.get(key);
+  if (hit && hit.items.length && Date.now() - hit.fetchedAt < CHART_TTL_MS) {
+    return { key, src: def.src, label: hit.label || def.label, fetchedAt: hit.fetchedAt, items: hit.items, cached: true };
+  }
+  const r = def.src === 'qq' ? await fetchChartQQ(def, 100) : await fetchChartNE(def, 100);
+  const items = r.items.map((it) => ({ ...it, local: !!findLocal(it) }));
+  const entry = { fetchedAt: Date.now(), label: r.label, items };
+  chartCache.set(key, entry);
+  saveChartCache();
+  return { key, src: def.src, label: r.label || def.label, fetchedAt: entry.fetchedAt, items, cached: false };
 }
 
 // ---------------------------------------------------------------- QQ 音乐（自建源）
@@ -6265,6 +6480,18 @@ async function handle(req, res) {
     return send(res, 200, queueSnapshot());
   }
 
+  if (p === '/api/charts' && req.method === 'GET') {
+    const key = (u.searchParams.get('key') || '').trim();
+    if (!key) {
+      return send(res, 200, { charts: CHART_DEFS.map(({ key: k, src, label }) => ({ key: k, src, label })) });
+    }
+    try {
+      return send(res, 200, await getChart(key));
+    } catch (e) {
+      return send(res, 502, { error: `榜单拉取失败：${e.message}` });
+    }
+  }
+
   if (p === '/api/search' && (req.method === 'GET' || req.method === 'POST')) {
     const kw = (u.searchParams.get('q') || '').trim();
     if (!kw) return send(res, 400, { error: '请输入歌名或歌手' });
@@ -6685,7 +6912,7 @@ async function handle(req, res) {
 
   /**
    * 管理员：在线音源开关 / 顺序 / 探测开关
-   * body { pin, enabled?: {qq,kugou,kuwo,migu}, order?: string[], probe?: boolean }
+   * body { pin, enabled?: {qq,kugou,kuwo,migu,netease}, order?: string[], probe?: boolean }
    *   order 是**优先级**（第一名为先），传全量顺序；只传部分也行，其余按默认顺序接在后面。
    * 存 runtime-config.json，立即生效不用重启（跟 commute 一样）。
    */
@@ -6702,7 +6929,7 @@ async function handle(req, res) {
     }
     if (Array.isArray(b.order)) {
       const want = b.order.map((x) => String(x || '').toLowerCase()).filter((x) => ONLINE_SRC[x]);
-      if (!want.length) return send(res, 400, { error: '顺序里至少要有一个认识的音源（qq/kugou/kuwo/migu）' });
+      if (!want.length) return send(res, 400, { error: '顺序里至少要有一个认识的音源（qq/kugou/kuwo/migu/netease）' });
       next.order = want.concat(cur.order.filter((s) => !want.includes(s)));
     }
     if (typeof b.probe === 'boolean') next.probe = b.probe;
@@ -7342,6 +7569,7 @@ if (require.main === module) {
 // 供单元测试引用（避免测试时必须起一个真服务）
 module.exports = {
   decideEnd,
+  // 直连小米引擎（协议实现 + 型号判定，单测用）
   // 推流比例：区分「状态读不到」与「确实没推出去」
   pullDeliveredRatio,
   parseStatus,
@@ -7416,6 +7644,11 @@ module.exports = {
   kugouSearch,
   kuwoSearch,
   miguSearch,
+  neteaseSearch,
+  neteaseResolve,
+  getChart,
+  CHART_DEFS,
+  chartCache,
   kugouResolve,
   kuwoResolve,
   miguResolve,
