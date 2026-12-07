@@ -66,16 +66,19 @@ async function main() {
   check('★ 出现 statusLeadSec（进度超前容差，治「时间不动了」的那条规则）',
     Number.isFinite(Number(d.statusLeadSec)), `statusLeadSec=${d.statusLeadSec}`);
 
-  // 音源配置：死源留在列表里只会白烧配额（接口对不支持的 source 直接回 400）
-  check('★ /api/state 暴露 sources（部署后能确认配置真的换了）', Array.isArray(d.sources),
-    JSON.stringify(d.sources));
-  check('★ 搜索源里没有接口已下线的那几个（qq 是自建源，不算 GD 的源名）',
-    Array.isArray(d.searchSources) && !d.searchSources.some((x) => ['kuwo', 'kugou', 'tencent', 'migu'].includes(x)),
-    JSON.stringify(d.searchSources));
-  check('降级链里没有接口已下线的那几个',
-    Array.isArray(d.sources) && !d.sources.some((x) => ['kuwo', 'kugou', 'tencent', 'migu'].includes(x)),
-    JSON.stringify(d.sources));
-  check('熔断名单可读（当前跳过哪些源）', Array.isArray(d.deadSources), JSON.stringify(d.deadSources || []));
+  // 音源配置（2026-12-07 起多源：qq + 酷狗/酷我/咪咕，state.online 是唯一权威）
+  check('★ /api/state 暴露 online 配置（order/enabled/probe）',
+    !!d.online && Array.isArray(d.online.order) && !!d.online.enabled && typeof d.online.probe === 'boolean',
+    JSON.stringify(d.online && { order: d.online.order, enabled: d.online.enabled }));
+  check('★ online.order 恰好是四家已知源（GD 时代的老断言已随多源改造退役）',
+    !!d.online && d.online.order.length === 4 &&
+      d.online.order.every((x) => ['qq', 'kugou', 'kuwo', 'migu'].includes(x)),
+    JSON.stringify(d.online && d.online.order));
+  check('★ 至少有一个源是开着的',
+    !!d.online && Object.values(d.online.enabled).some(Boolean),
+    JSON.stringify(d.online && d.online.enabled));
+  check('熔断名单可读（当前跳过哪些源）',
+    !!d.online && Array.isArray(d.online.dead), JSON.stringify(d.online && d.online.dead));
 
   // QQ 自建源：只暴露"配没配 + 脱敏 QQ 号 + 音质"，绝不回传 key
   check('★ /api/state 暴露 qq 状态（配没配、脱敏号、音质）',

@@ -108,11 +108,37 @@ const DEFAULT_CONFIG = {
    *
    * 想再看它是不是活了，用 `node tests/probe-gd.js`（独立探测脚本，不参与点歌链路）。
    */
-  sources: ['qq'],
-  /** 搜索源：同样只有 qq（它的搜索免费且不限次数） */
-  searchSources: ['qq'],
-  /** QQ 搜索结果达到多少条就不再问后面的源（0 = 每个源都问一遍） */
-  searchEnough: 3,
+  /**
+   * 多在线音源的调度参数（2026-12-07 加，参照 madrays/trackferry 的思路）
+   * ------------------------------------------------------------
+   * 四家并发搜，谁先拿到「能播的完整音频」用谁：
+   *   QQ  自有会员 cookie（最稳，320k）
+   *   酷狗 公开接口（免登录，128k 居多）
+   *   酷我 公开接口（免登录，320k/128k，会员歌会给 11 秒试听片段）
+   *   咪咕 公开接口（免登录，128k，VIP 歌直接给 cannotCode）
+   *
+   * ⚠️ **取到链接不算数，一律先探测再推给音箱**：
+   *    平台会（a）给试听片段（b）给别的曲子的地址（c）给 m4a/flac。
+   *    探测做三件事：拉 128KB 头 → 自己算 MP3 时长 → 时长不足原曲 85% 判片段。
+   */
+  online: {
+    /** 顺序 = 优先级：第一名在最前，换源时按这个顺序往后试 */
+    order: ['qq', 'kugou', 'kuwo', 'migu'],
+    /** 单独关掉某一家（顺序保留，只是不参与） */
+    enabled: { qq: true, kugou: true, kuwo: true, migu: true },
+    /** 取到链接后是否探测（关掉就退回「平台说能放就信」，不建议） */
+    probe: true,
+    /** 单源搜索超时 */
+    searchTimeoutMs: 3200,
+    /** 单源取链超时 */
+    resolveTimeoutMs: 5000,
+    /** 探测时长下限（秒），太短的不要 */
+    minSongSec: 45,
+    /** 探测时长 / 原曲时长 低于这个比例 → 判试听片段 */
+    minFullShare: 0.85,
+    /** 「确定性失败」记忆时长：付费/无版权/片段，这段时间内不再问它 */
+    deadTtlMs: 12 * 60 * 60 * 1000,
+  },
 
   /**
    * QQ 音乐自建音源（用你的会员 cookie 直连官方接口）。
@@ -373,15 +399,30 @@ function loadConfig() {
   // 放在最后：环境变量优先级最高（想用 env 顶掉文件里的值就走这里）
   if (process.env.JB_ADMIN_PIN) cfg.adminPin = process.env.JB_ADMIN_PIN;
 
-  // 老配置清洗：GD 时代的 `netease` / `joox` / `kugou` … 已随 GD 一起移除。
-  // 不清掉的话，`/api/state` 会显示一堆根本不存在的源，排查时非常误导。
-  const onlyQq = (v) =>
-    (Array.isArray(v) ? v : []).map((x) => String(x || '').toLowerCase()).filter((x) => x === 'qq');
-  const cleanedS = onlyQq(cfg.sources);
-  const cleanedSS = onlyQq(cfg.searchSources);
-  cfg.sources = cleanedS.length ? cleanedS : ['qq'];
-  cfg.searchSources = cleanedSS.length ? cleanedSS : ['qq'];
+  // 老配置清洗：GD 时代的 `netease` / `joox` … 已随 GD 一起移除，留着会误导排查。
+  // 2026-12-07 起我们**自己**加了酷狗/酷我/咪咕三个源，所以只认这四家。
+  const KNOWN_SOURCES = ['qq', 'kugou', 'kuwo', 'migu'];
+  const pickSources = (v) =>
+    (Array.isArray(v) ? v : [])
+      .map((x) => String(x || '').toLowerCase().trim())
+      .filter((x) => KNOWN_SOURCES.includes(x));
+  // 老配置里的 sources/searchSources（单源时代）不再单独搬运 —— 一律以 online 段为准
+  cfg.online = sanitizeOnlineCfg(cfg.online);
   cfg.engine.type = 'songloft'; // 引擎只剩 songloft：老配置里的 xiaomusic 一律归一
+
+  // 环境变量（优先级最高）：JB_SOURCES_ORDER=qq,kuwo / JB_SOURCES_OFF=migu / JB_PROBE=0
+  if (process.env.JB_SOURCES_ORDER) {
+    const o = pickSources(process.env.JB_SOURCES_ORDER.split(','));
+    if (o.length) cfg.online.order = o.concat(cfg.online.order.filter((s) => !o.includes(s)));
+  }
+  if (process.env.JB_SOURCES_OFF) {
+    for (const s of pickSources(process.env.JB_SOURCES_OFF.split(','))) cfg.online.enabled[s] = false;
+  }
+  if (process.env.JB_PROBE) cfg.online.probe = !/^(0|false|no|off)$/i.test(process.env.JB_PROBE);
+  if (process.env.JB_MIN_FULL_SHARE) {
+    const v = Number(process.env.JB_MIN_FULL_SHARE);
+    if (v > 0.3 && v <= 1) cfg.online.minFullShare = v;
+  }
 
   return cfg;
 }
@@ -506,11 +547,13 @@ function permanentError(msg) {
 }
 
 /**
- * 搜索（**只有自建 QQ 源**）
+ * 搜索（**多在线音源**：QQ + 酷狗 + 酷我 + 咪咕 并发）
  * ------------------------------------------------------------
- * QQ 的搜索接口免费且不限次数，没有配额顾虑，直接问它就行。
- * ⚠️ 以前这里还会"QQ 不够数就补问 GD"，GD 整天 503 之后那一步纯属白烧时间，
- *    现在已随 GD 一起移除：搜不到就如实返回空，由上层降级到 NAS 曲库。
+ * 2026-12-07 之前这里只有 QQ：它的搜索免费且不限次数，所以"直接问它就行"。
+ * 但只有一家 = 一次风控就全网搜不到。现在四家并发、各自 3.2 秒超时，
+ * 合成一份去重后的列表（同一首歌只显示一条，其它源挂在 `alts` 里备换源）。
+ *
+ * ⚠️ QQ 凭据没配时**跳过 QQ**，而不是让整次搜索抛错 —— 另外三家不需要任何登录。
  */
 async function search(keyword, count = CONFIG.searchCount) {
   const ck = `${count}|${keyword}`;
@@ -520,15 +563,7 @@ async function search(keyword, count = CONFIG.searchCount) {
     return hit.list;
   }
 
-  if (!qqConfigured()) {
-    throw new Error('还没配 QQ 音乐账号（点 🔒 → 🎵 QQ 会员音源，填 qm_keyst 和 QQ 号）');
-  }
-  if (isSourceDead('qq')) {
-    throw new Error('QQ 音源已被熔断（多半是 qm_keyst 失效），重新填一次就能恢复');
-  }
-
-  const list = await qqSearch(keyword, count);
-  log('info', `搜索「${keyword}」→ ${list.length} 条（qq:${list.length}）`);
+  const list = await searchOnline(keyword, count);
   if (list.length) {
     searchCache.set(ck, { at: Date.now(), list });
     if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
@@ -537,7 +572,47 @@ async function search(keyword, count = CONFIG.searchCount) {
 }
 
 /**
- * 取直链（**只有 QQ 源**，不再有逐源降级链）
+ * 取直链（**多源**：先问这首歌原本所属的源，不行再按配置顺序换源）
+ * ------------------------------------------------------------
+ * 2026-12-07 改成多源之后，这里只负责"派活"：
+ *   ① 队列条目自带源内 ID（`source`+`id`）→ 先问这个源，命中就不用再搜一次；
+ *   ② 这个源取不到（会员/片段/风控）→ 按 `online.order` 依次换源；
+ *   ③ QQ 走它自己那套 `resolveQqOnly()`（含"换同歌手另一版本"），其余源走
+ *      `resolveFromSource()`（取链 + **探测**，拒绝试听片段/非 mp3）。
+ *
+ * 换源是有代价的（可能换到翻唱），所以 `locateOn()` 的闸门比 QQ 换版更严：
+ * 歌名必须一致或互为前缀、歌手必须包含、时长最接近的那条。
+ */
+async function resolveWithFallback(song) {
+  const cfg = onlineCfg();
+  const first = ONLINE_SRC[song.source] ? song.source : 'qq';
+  const order = [first].concat(cfg.order.filter((s) => s !== first && cfg.enabled[s] !== false));
+  const errs = [];
+
+  for (const src of order) {
+    if (src === 'qq' && !qqConfigured()) {
+      errs.push('qq:未配置账号');
+      continue;
+    }
+    if (isSourceDead(src)) {
+      errs.push(`${src}:已熔断`);
+      continue;
+    }
+    try {
+      if (src === 'qq') return { ...(await resolveQqOnly(song)), probed: false };
+      const r = await resolveFromSource(src, song);
+      if (r.source !== song.source) log('info', `《${song.name}》改由 ${ONLINE_SRC[r.source].label} 提供`);
+      return r;
+    } catch (e) {
+      errs.push(`${src}:${e.message}`);
+      log('debug', `《${song.name}》${src} 取链失败：${e.message}`);
+    }
+  }
+  throw new Error(`《${song.name}》在线音源都拿不到可播的完整音频（${errs.join('；')}）`);
+}
+
+/**
+ * QQ 一家内部怎么取链
  * ------------------------------------------------------------
  * 老版本这里是一条 "qq → netease(GD) → …" 的降级链，还会在 GD 冷却时提前收手，
  * 结果是 GD 一挂就把整条链掐断（「点一首没一首」）。GD 移除后只剩一个源，
@@ -549,7 +624,7 @@ async function search(keyword, count = CONFIG.searchCount) {
  *
  * 返回 { url, br, quality, source:'qq', matched[, swapped] }
  */
-async function resolveWithFallback(song) {
+async function resolveQqOnly(song) {
   if (!qqConfigured()) throw permanentError('未配置 QQ 音乐账号（qm_keyst / QQ 号）');
   if (isSourceDead('qq')) throw permanentError('QQ 音源已被熔断，稍后再试');
 
@@ -611,6 +686,647 @@ function pickBest(candidates, want) {
   return bestScore > 0 ? best : candidates[0];
 }
 
+// ---------------------------------------------------------------- 多在线音源（酷狗 / 酷我 / 咪咕）
+/**
+ * 为什么加这三家（2026-12-07）
+ * ------------------------------------------------------------
+ * 原来只有 QQ 一家。它音质最好（320k），但有两个硬伤：
+ *   ① 会员曲要靠你自己的 cookie，cookie 一过期整条路就断；
+ *   ② 一被风控（`blockedLeftSec`）就"点一首没一首"，没有任何兜底。
+ *
+ * 思路照 madrays/trackferry 抄：**四家并发搜、谁先给出能播的完整音频用谁**。
+ * 这三家的公开接口都免登录、免密钥，所以永远有一条路是通的。
+ *
+ * 但免费接口给的东西不可信，必须探测才能用：
+ *   · 酷我 会员歌会给 **11 秒试听片段**，`data.duration` 也老老实实写 11；
+ *   · 酷我 某些 rid 用 `br=320kmp3` 会回**另一首歌的 128k 地址**；
+ *   · 咪咕 VIP 歌直接 `cannotCode`；酷狗付费歌 `error=需要付费` + 空 url；
+ *   · 任一家都可能突然给 m4a/flac（音箱只吃 mp3）。
+ * 所以取到链接后一律 `probeAudioUrl()`：拉 128KB 头 → 自己解 MP3 帧算时长 →
+ * 时长不足原曲 85%（`minFullShare`）判片段 → 通过才推给音箱。
+ *
+ * 判死的会记 12 小时（`songDead`），只记**确定性**失败（付费/无版权/片段/非 mp3），
+ * 超时和 5xx 不记 —— 那多半是网络抖动，记了会把好源也拖黑。
+ */
+
+const ONLINE_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+const ONLINE_SRC = {
+  qq: { label: 'QQ音乐' },
+  kugou: { label: '酷狗' },
+  kuwo: { label: '酷我' },
+  migu: { label: '咪咕' },
+};
+const ONLINE_ORDER_DEFAULT = ['qq', 'kugou', 'kuwo', 'migu'];
+
+/** 把配置里的 online 段洗成可用形态（缺项补默认，越界值丢掉） */
+function sanitizeOnlineCfg(raw) {
+  const d = DEFAULT_CONFIG.online;
+  const v = raw && typeof raw === 'object' ? raw : {};
+  const order = (Array.isArray(v.order) ? v.order : [])
+    .map((x) => String(x || '').toLowerCase().trim())
+    .filter((x) => ONLINE_SRC[x]);
+  for (const s of ONLINE_ORDER_DEFAULT) if (!order.includes(s)) order.push(s);
+  const enabled = {};
+  for (const s of ONLINE_ORDER_DEFAULT) {
+    const b = v.enabled && v.enabled[s];
+    enabled[s] = b === undefined ? true : !!b;
+  }
+  const num = (k, lo, hi) => {
+    const n = Number(v[k]);
+    return Number.isFinite(n) && n >= lo && n <= hi ? n : d[k];
+  };
+  return {
+    order,
+    enabled,
+    probe: v.probe === undefined ? d.probe : !!v.probe,
+    searchTimeoutMs: num('searchTimeoutMs', 800, 15000),
+    resolveTimeoutMs: num('resolveTimeoutMs', 1000, 20000),
+    minSongSec: num('minSongSec', 10, 300),
+    minFullShare: num('minFullShare', 0.3, 1),
+    deadTtlMs: num('deadTtlMs', 60000, 7 * 24 * 60 * 60 * 1000),
+  };
+}
+
+/** 当前生效的音源配置（单测里 state 可能还没建好，退回 CONFIG） */
+function onlineCfg() {
+  const src = (typeof state !== 'undefined' && state && state.cfg) || (typeof CONFIG !== 'undefined' ? CONFIG : null);
+  return sanitizeOnlineCfg(src && src.online);
+}
+
+/** 确定性失败（付费/无版权/片段）与"过会儿再来"要分开：只有前者值得记黑名单 */
+function onlineFail(msg, definitive) {
+  const e = new Error(msg);
+  e.definitive = !!definitive;
+  return e;
+}
+
+/** 带超时的 Promise.race，finally 里清定时器（不清会把事件循环多挂 3 秒） */
+function withTimeout(p, ms, label) {
+  let timer = null;
+  const guard = new Promise((_, rej) => {
+    timer = setTimeout(() => rej(new Error(`${label || '请求'}超时（>${ms}ms）`)), ms);
+  });
+  return Promise.race([p, guard]).finally(() => clearTimeout(timer));
+}
+
+/** 通用 GET（fetch + 超时 + UA），返回文本 */
+async function onlineGet(url, opts = {}) {
+  const ac = new AbortController();
+  const ms = Math.max(800, Number(opts.timeoutMs) || onlineCfg().searchTimeoutMs);
+  const timer = setTimeout(() => ac.abort(), ms);
+  try {
+    const r = await fetch(url, {
+      method: opts.method || 'GET',
+      headers: { 'User-Agent': ONLINE_UA, Accept: '*/*', ...(opts.headers || {}) },
+      signal: ac.signal,
+      redirect: 'follow',
+    });
+    const text = await r.text();
+    if (!r.ok) throw new Error(`HTTP ${r.status}${text ? ' ' + text.slice(0, 60) : ''}`);
+    return text;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 通用 GET → JSON（个别接口偶尔裹一层杂字，兜底抠出第一段 JSON） */
+async function onlineJson(url, opts = {}) {
+  const text = await onlineGet(url, opts);
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    const m = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
+    if (m) {
+      try {
+        return JSON.parse(m[0]);
+      } catch (_2) {
+        /* 落到下面报错 */
+      }
+    }
+    throw new Error('音源返回的不是 JSON（接口可能改版了）');
+  }
+}
+
+// ---- 酷狗
+async function kugouSearch(kw, n) {
+  const url =
+    'http://mobilecdn.kugou.com/api/v3/search/song?format=json&page=1&pagesize=' +
+    encodeURIComponent(String(n)) +
+    '&showtype=1&keyword=' +
+    encodeURIComponent(kw);
+  const d = await onlineJson(url, { timeoutMs: onlineCfg().searchTimeoutMs });
+  const info = d && d.data && Array.isArray(d.data.info) ? d.data.info : [];
+  return info
+    .map((s) => ({
+      source: 'kugou',
+      id: String(s.hash || ''),
+      urlId: String(s.hash || ''),
+      name: String(s.songname || '').trim(),
+      // 酷狗的歌手字段是 `singername`（不是 singers），多歌手用「、」连接
+      artist: String(s.singername || '').trim(),
+      album: String(s.album_name || ''),
+      duration: Number(s.duration) || 0,
+      picUrl: s.album_id ? `https://imge.kugou.com/stdmusic/240/${s.album_id}.jpg` : '',
+      // privilege: 0=网友上传 8=正版 ≥10=付费/会员
+      restricted: Number(s.privilege) >= 10,
+    }))
+    .filter((x) => x.id && x.name);
+}
+
+async function kugouResolve(item) {
+  const hash = String(item.urlId || item.id || '');
+  if (!hash) throw new Error('酷狗缺少 hash');
+  const d = await onlineJson(
+    'http://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=' + encodeURIComponent(hash),
+    { headers: { Referer: 'http://m.kugou.com/' }, timeoutMs: onlineCfg().resolveTimeoutMs }
+  );
+  const u = String(d.url || '');
+  const ext = String(d.extName || 'mp3').toLowerCase();
+  if (!u) {
+    const why = String(d.error || (Number(d.privilege) >= 10 ? '需要付费/会员' : '没给直链'));
+    throw onlineFail(`酷狗没给直链（${why}）`, /付费|会员|版权|下架|不存在/.test(why));
+  }
+  if (ext && ext !== 'mp3') throw onlineFail(`酷狗给的是 ${ext}（音箱只吃 mp3）`, true);
+  const br = Number(d.bitRate) || 128;
+  return {
+    url: u,
+    br,
+    quality: `${br}k`,
+    claimedSec: Number(d.timeLength) || Number(item.duration) || 0,
+  };
+}
+
+// ---- 酷我
+async function kuwoSearch(kw, n) {
+  const qs =
+    'client=kt&all=' +
+    encodeURIComponent(kw) +
+    '&pn=0&rn=' +
+    encodeURIComponent(String(n)) +
+    '&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0' +
+    '&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1';
+  const d = await onlineJson('http://search.kuwo.cn/r.s?' + qs, { timeoutMs: onlineCfg().searchTimeoutMs });
+  const list = Array.isArray(d && d.abslist) ? d.abslist : [];
+  return list
+    .map((s) => {
+      const rid = String(s.DC_TARGETID || String(s.MUSICRID || '').replace(/^MUSIC_/, '') || '');
+      const pay = s.payInfo || s;
+      // listen_fragment=1：平台只肯给一小段（会员歌常态），提前标出来省一次白取链
+      const fragment = String(pay.listen_fragment || '') === '1';
+      const blocked = String(pay.cannotOnlinePlay || '') === '1';
+      return {
+        source: 'kuwo',
+        id: rid,
+        urlId: rid,
+        name: String(s.SONGNAME || '').trim(),
+        artist: String(s.ARTIST || '').trim(),
+        album: String(s.ALBUM || ''),
+        duration: Number(s.DURATION) || 0,
+        picUrl: s.web_albumpic_short
+          ? 'https://img1.kuwo.cn/star/albumcover/' + String(s.web_albumpic_short).replace(/^\/+/, '')
+          : '',
+        restricted: fragment || blocked,
+      };
+    })
+    .filter((x) => x.id && x.name);
+}
+
+async function kuwoResolve(item) {
+  const rid = String(item.urlId || item.id || '');
+  if (!rid) throw new Error('酷我缺少 rid');
+  let last = '未知';
+  for (const br of ['320kmp3', '128kmp3']) {
+    const u =
+      'https://mobi.kuwo.cn/mobi.s?f=web&source=kwplayer_ar_9.2.2.1' +
+      '&type=convert_url_with_sign&rid=' +
+      encodeURIComponent(rid) +
+      '&br=' +
+      br;
+    let d = null;
+    try {
+      d = await onlineJson(u, { timeoutMs: onlineCfg().resolveTimeoutMs });
+    } catch (e) {
+      last = e.message;
+      continue;
+    }
+    const dd = (d && d.data) || {};
+    const link = String(dd.url || '');
+    if (!link) {
+      last = `code=${d && d.code}`;
+      continue;
+    }
+    const fmt = String(dd.format || 'mp3').toLowerCase();
+    if (fmt && fmt !== 'mp3') {
+      last = `给的是 ${fmt}`;
+      continue;
+    }
+    const bit = Number(dd.bitrate) || 0;
+    const dur = Number(dd.duration) || 0;
+    // ⚠️ 实测（2026-12-07）：某些 rid 走 320k 档会回「bitrate=1 + 11 秒」，
+    //    而且 url 其实是**另一首歌**的 128k 地址。这种档位直接跳过换 128k 再试。
+    if (bit === 1 && dur && dur < 30 && br === '320kmp3') {
+      last = `320k 档返回异常（${Math.round(dur)}s）`;
+      continue;
+    }
+    return {
+      url: link,
+      br: bit >= 300 ? 320 : bit || 128,
+      quality: bit && bit > 1 ? `${bit}k` : '128k',
+      claimedSec: dur || Number(item.duration) || 0,
+    };
+  }
+  throw onlineFail(`酷我没给直链（${last}）`, !/超时|HTTP|网络/.test(last));
+}
+
+// ---- 咪咕
+async function miguSearch(kw, n) {
+  const url =
+    'https://app.u.nf.migu.cn/pc/resource/song/item/search/v1.0?text=' +
+    encodeURIComponent(kw) +
+    '&pageNo=1&pageSize=' +
+    encodeURIComponent(String(n));
+  const d = await onlineJson(url, { headers: { channel: '014000D' }, timeoutMs: onlineCfg().searchTimeoutMs });
+  // 这个接口正常返回**数组**（老版本裹在 data 里）
+  const list = Array.isArray(d) ? d : Array.isArray(d && d.data) ? d.data : [];
+  return list
+    .map((s) => {
+      const tags = Array.isArray(s.showTags) ? s.showTags : [];
+      return {
+        source: 'migu',
+        // 取链要 copyrightId + contentId 两个，id 用 copyrightId 当主键
+        id: String(s.copyrightId || s.contentId || ''),
+        urlId: String(s.contentId || ''),
+        copyrightId: String(s.copyrightId || ''),
+        contentId: String(s.contentId || ''),
+        name: String(s.songName || '').trim(),
+        artist: (s.singerList || [])
+          .map((x) => x.name)
+          .filter(Boolean)
+          .join(' / '),
+        album: String((s.album || {}).name || s.albumName || ''),
+        duration: Number(s.duration) || 0,
+        picUrl: String(s.img3 || s.img1 || s.albumImg || ''),
+        restricted: tags.includes('vip'),
+      };
+    })
+    .filter((x) => x.id && x.name);
+}
+
+async function miguResolve(item) {
+  const cid = String(item.contentId || item.urlId || '');
+  const copy = String(item.copyrightId || item.id || '');
+  if (!cid && !copy) throw new Error('咪咕缺少 contentId');
+  let last = '未知';
+  for (const tone of ['HQ', 'PQ']) {
+    const url =
+      'https://app.c.nf.migu.cn/MIGUM3.0/strategy/pc/listen/v1.0' +
+      '?scene=&netType=01&resourceType=2&copyrightId=' +
+      encodeURIComponent(copy) +
+      '&contentId=' +
+      encodeURIComponent(cid) +
+      '&toneFlag=' +
+      tone;
+    let d = null;
+    try {
+      d = await onlineJson(url, { headers: { channel: '014000D' }, timeoutMs: onlineCfg().resolveTimeoutMs });
+    } catch (e) {
+      last = e.message;
+      continue;
+    }
+    // 成功是 code:'000000'（字符串，不是数字 0）
+    if (d && d.code !== '000000') {
+      last = `code=${d.code}`;
+      continue;
+    }
+    const dd = (d && d.data) || {};
+    const link = String(dd.url || '');
+    if (!link) {
+      last = dd.cannotCode ? `cannotCode=${dd.cannotCode}` : String(d && d.info) || '没给直链';
+      continue;
+    }
+    return {
+      url: link,
+      br: tone === 'HQ' ? 320 : 128,
+      quality: tone === 'HQ' ? '320k' : '128k',
+      claimedSec: Number(dd.duration) || Number(item.duration) || 0,
+    };
+  }
+  throw onlineFail(`咪咕没给直链（${last}）`, /cannotCode|版权|会员|收费/.test(last));
+}
+
+/** 按源分派搜索 */
+async function srcSearch(src, kw, n) {
+  if (src === 'qq') return qqSearch(kw, n);
+  if (src === 'kugou') return kugouSearch(kw, n);
+  if (src === 'kuwo') return kuwoSearch(kw, n);
+  if (src === 'migu') return miguSearch(kw, n);
+  return [];
+}
+
+/** 按源分派取链（QQ 不在这里：它有自己那套换版逻辑） */
+async function srcResolve(src, item) {
+  if (src === 'kugou') return kugouResolve(item);
+  if (src === 'kuwo') return kuwoResolve(item);
+  if (src === 'migu') return miguResolve(item);
+  throw new Error(`不认识的音源 ${src}`);
+}
+
+// ---- 探测：取到链接不等于能播
+/** 只读前 n 字节然后掐断连接（服务端忽略 Range 时也不会把整首 10MB 拖下来） */
+async function readHead(resp, n) {
+  if (!resp.body || !resp.body.getReader) {
+    const buf = Buffer.from(await resp.arrayBuffer());
+    return buf.subarray(0, n);
+  }
+  const reader = resp.body.getReader();
+  const chunks = [];
+  let got = 0;
+  try {
+    while (got < n) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunks.push(Buffer.from(value));
+      got += value.length;
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch (_) {
+      /* 已经关了 */
+    }
+  }
+  return Buffer.concat(chunks).subarray(0, n);
+}
+
+/**
+ * 探测一条音频直链是否「完整、是 mp3、时长对得上」。
+ * 返回 { ok, sec?, reason?, retryable?, kind? }
+ *   retryable=false 且 kind='fragment' → 试听片段，可以记 12 小时黑名单
+ */
+async function probeAudioUrl(url, opts = {}) {
+  const cfg = onlineCfg();
+  const claimed = Number(opts.claimedSec) || 0;
+  const headBytes = 128 * 1024;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), Math.max(1500, Number(opts.timeoutMs) || 6000));
+  let resp = null;
+  let buf = null;
+  try {
+    resp = await fetch(url, {
+      headers: { 'User-Agent': ONLINE_UA, Range: `bytes=0-${headBytes - 1}` },
+      signal: ac.signal,
+      redirect: 'follow',
+    });
+    if (resp.status >= 400) {
+      // HTTP 错误一律「可重试」：CDN 404 常是临时性的，记黑名单会冤枉一首能放的歌
+      return { ok: false, reason: `取音频头 HTTP ${resp.status}`, retryable: true };
+    }
+    buf = await readHead(resp, headBytes);
+  } catch (e) {
+    return {
+      ok: false,
+      reason: e.name === 'AbortError' ? '取音频头超时' : `取音频头失败（${e.message}）`,
+      retryable: true,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const fmt = sniffAudio(buf);
+  if (!fmt) {
+    return { ok: false, reason: '拿到的不是音频（多半是错误页/HTML）', retryable: false };
+  }
+  if (fmt !== 'mp3') {
+    return { ok: false, reason: `平台给的是 ${fmt}，音箱只吃 mp3`, retryable: false };
+  }
+
+  const cr = String(resp.headers.get('content-range') || '');
+  const total = Number((cr.match(/\/(\d+)\s*$/) || [])[1]) || Number(resp.headers.get('content-length')) || 0;
+  let sec = mp3DurationSec(buf, total || buf.length, 0);
+
+  // 封面图大到超过 128KB（无损专辑图常见 2MB）时头里全是 ID3，按 tagSize 跳过去补一段
+  if (!sec && buf.length > 10 && buf.slice(0, 3).toString('latin1') === 'ID3') {
+    const tagSize = ((buf[6] & 0x7f) << 21) | ((buf[7] & 0x7f) << 14) | ((buf[8] & 0x7f) << 7) | (buf[9] & 0x7f);
+    const off = 10 + tagSize + (buf[5] & 0x10 ? 10 : 0);
+    if (off > 0 && (!total || off < total)) {
+      try {
+        const r2 = await fetch(url, {
+          headers: { 'User-Agent': ONLINE_UA, Range: `bytes=${off}-${off + 65535}` },
+          redirect: 'follow',
+        });
+        if (r2.ok) {
+          const b2 = await readHead(r2, 65536);
+          sec = mp3DurationSec(b2, total || off + b2.length, off);
+        }
+      } catch (_) {
+        /* 补读失败就按"算不出时长"处理 */
+      }
+    }
+  }
+
+  if (!sec) return { ok: false, reason: '算不出时长（码流异常）', retryable: true };
+  if (sec < cfg.minSongSec) {
+    return { ok: false, reason: `只有 ${Math.round(sec)}s，太短（试听片段）`, retryable: false, kind: 'fragment' };
+  }
+  if (claimed && sec < claimed * cfg.minFullShare) {
+    return {
+      ok: false,
+      reason: `${Math.round(sec)}s / 原曲 ${Math.round(claimed)}s（${Math.round((sec / claimed) * 100)}%），是试听片段`,
+      retryable: false,
+      kind: 'fragment',
+    };
+  }
+  return { ok: true, sec, total, bytes: buf.length, fmt };
+}
+
+// ---- 判死缓存（只记确定性失败）
+const songDead = new Map(); // "source:id" -> { until, reason }
+function isSongDead(src, id) {
+  const k = `${src}:${String(id || '')}`;
+  const r = songDead.get(k);
+  if (!r) return false;
+  if (Date.now() >= r.until) {
+    songDead.delete(k);
+    return false;
+  }
+  return true;
+}
+function markSongDead(src, id, reason, ttlMs) {
+  if (!id) return;
+  const ttl = Number(ttlMs) || onlineCfg().deadTtlMs;
+  songDead.set(`${src}:${String(id)}`, { until: Date.now() + ttl, reason: String(reason || '') });
+  if (songDead.size > 800) songDead.delete(songDead.keys().next().value);
+  log('debug', `《${id}》在 ${src} 判不可播（${reason}），${Math.round(ttl / 60000)} 分钟内跳过`);
+}
+
+// ---- 合并：同一首只留一条，其它源进 alts 备着换源
+function mergeOnline(groups, kw) {
+  const orderIdx = {};
+  onlineCfg().order.forEach((s, i) => {
+    orderIdx[s] = i;
+  });
+  const merged = [];
+  const byKey = new Map(); // "歌名|主歌手" -> [条目]
+  for (const g of groups) {
+    for (const it of g.list) {
+      const k = normStr(it.name) + '|' + normStr(primarySinger(it.artist));
+      const bucket = byKey.get(k) || [];
+      let hit = null;
+      for (const c of bucket) {
+        // 时长差 ≤6 秒才认为是同一首（防「晴天」和「晴天 Live」被合并）
+        if (!c.duration || !it.duration || Math.abs(c.duration - it.duration) <= 6) {
+          hit = c;
+          break;
+        }
+      }
+      if (!hit) {
+        const item = { ...it, alts: [] };
+        merged.push(item);
+        bucket.push(item);
+        byKey.set(k, bucket);
+        continue;
+      }
+      hit.alts.push({
+        source: it.source,
+        id: it.id,
+        urlId: it.urlId,
+        copyrightId: it.copyrightId,
+        contentId: it.contentId,
+        name: it.name,
+        artist: it.artist,
+        duration: it.duration,
+        restricted: !!it.restricted,
+      });
+      // 优先级更高的源（或当前这条是受限、新来的不限）就换成主条目，alts 保留
+      const better = (orderIdx[it.source] ?? 9) < (orderIdx[hit.source] ?? 9);
+      if ((better && !it.restricted) || (hit.restricted && !it.restricted)) {
+        const keep = hit.alts;
+        // ⚠️ Object.assign 不会覆盖 it 里**缺失**的键 —— qq 的 restricted=true 会残留到换上来的酷狗条目上
+        Object.assign(hit, it, { alts: keep, restricted: !!it.restricted });
+      }
+    }
+  }
+
+  const q = normStr(kw);
+  const scored = merged.map((x) => {
+    const n = normStr(x.name);
+    const a = normStr(x.artist);
+    let score = 0;
+    if (n === q) score += 60;
+    else if (n.startsWith(q) || n.includes(q)) score += 30;
+    else if (q.includes(n) && n) score += 12;
+    if (a && (a.includes(q) || q.includes(a))) score += 25;
+    score += Math.max(0, 12 - (orderIdx[x.source] ?? 9) * 2);
+    if (x.restricted) score -= 18;
+    if (Number(x.duration) >= 60) score += 2;
+    return { x, score };
+  });
+  scored.sort((p, q2) => q2.score - p.score);
+  return scored.map((s) => s.x);
+}
+
+/**
+ * 四家并发搜（各自超时，互不连坐），合并去重后按「对不对得上」排序。
+ * 一家挂了只影响自己 —— 这是跟以前"整条降级链连坐"最大的区别。
+ */
+async function searchOnline(kw, count) {
+  const cfg = onlineCfg();
+  const srcs = cfg.order.filter(
+    (s) => cfg.enabled[s] !== false && !isSourceDead(s) && (s !== 'qq' || qqConfigured())
+  );
+  if (!srcs.length) {
+    throw new Error(
+      qqConfigured() ? '在线音源都被关掉了（顶栏 ⚙ → 🎧 在线音源 里可以打开）' : '还没配 QQ 音乐账号，其余音源也都被关掉了'
+    );
+  }
+
+  const jobs = srcs.map((s) =>
+    withTimeout(srcSearch(s, kw, count), cfg.searchTimeoutMs, `${s} 搜索`)
+      .then((list) => ({ src: s, list: Array.isArray(list) ? list : [] }))
+      .catch((e) => {
+        if (e && (e.permanent || /凭据|熔断|未配置/.test(e.message))) markSourceDead(s, e.message);
+        log('debug', `音源 ${s} 搜索「${kw}」失败：${e.message}`);
+        return { src: s, list: [], err: e };
+      })
+  );
+
+  const settled = await Promise.all(jobs);
+  const groups = settled.filter((x) => x.list.length);
+  const list = mergeOnline(groups, kw).slice(0, Math.max(1, count));
+  const stats = settled.map((x) => `${x.src}:${x.list.length}`).join(',');
+
+  if (!list.length) {
+    // 全都没结果：如果每一家都报错，那是真挂了，抛出去让路由降级到本地曲库
+    const bad = settled.filter((x) => x.err);
+    if (bad.length === settled.length) {
+      const first = bad.find((x) => x.src === 'qq') || bad[0];
+      throw new Error(first.err.message || '所有在线音源都没响应');
+    }
+    log('warn', `搜索「${kw}」四家在线的源都返回空（${stats}）`);
+    return [];
+  }
+  log('info', `搜索「${kw}」→ ${list.length} 条（${stats}）`);
+  return list;
+}
+
+/** 在这个源里定位「同一首歌」（歌名对得上 + 歌手包含 + 时长最接近） */
+async function locateOn(src, song) {
+  if (song.source === src && (song.urlId || song.id)) return song;
+  const kw = `${song.name} ${primarySinger(song.artist)}`.trim();
+  let hits = [];
+  try {
+    hits = await withTimeout(srcSearch(src, kw, 8), onlineCfg().searchTimeoutMs, `${src} 搜索`);
+  } catch (e) {
+    log('debug', `${src} 定位《${song.name}》失败：${e.message}`);
+    return null;
+  }
+  const wantName = normStr(song.name);
+  const wantArtist = normStr(primarySinger(song.artist));
+  const pool = hits.filter((c) => {
+    const cn = normStr(c.name);
+    if (!cn) return false;
+    // 歌名必须一致或互为前缀（允许「K歌之王」→「K歌之王 AIR」，不允许沾一点就算）
+    if (!(cn === wantName || cn.startsWith(wantName) || wantName.startsWith(cn))) return false;
+    const ca = normStr(c.artist);
+    // 歌手必须包含原歌手 —— 这条是「绝不换翻唱」的硬闸门
+    if (wantArtist && !ca.includes(wantArtist)) return false;
+    return true;
+  });
+  const base = Number(song.duration) || 0;
+  pool.sort((a, b) => {
+    const da = base && a.duration ? Math.abs(a.duration - base) : 999;
+    const db = base && b.duration ? Math.abs(b.duration - base) : 999;
+    return da - db;
+  });
+  return pool[0] || null;
+}
+
+/** 从某个源取链 + 探测，成功返回 { url, br, quality, source, matched, probedSec } */
+async function resolveFromSource(src, song) {
+  const cfg = onlineCfg();
+  const item = await locateOn(src, song);
+  if (!item) throw onlineFail(`${src} 里找不到《${song.name}》`, false);
+  if (isSongDead(src, item.id)) throw onlineFail(`${src} 的这个版本已判不可播（12 小时内不再试）`, false);
+
+  const r = await srcResolve(src, item);
+  if (cfg.probe === false) return { ...r, source: src, matched: item, probed: false };
+
+  const p = await probeAudioUrl(r.url, { claimedSec: r.claimedSec || item.duration });
+  if (!p.ok) {
+    if (!p.retryable) markSongDead(src, item.id, p.reason);
+    throw onlineFail(`${src} 的链接不可用：${p.reason}`, !p.retryable);
+  }
+  log(
+    'debug',
+    `${src}《${item.name}》探测通过 ${Math.round(p.sec)}s / 声称 ${
+      r.claimedSec ? Math.round(r.claimedSec) + 's' : '未知'
+    }`
+  );
+  return { ...r, source: src, matched: item, probed: true, probedSec: p.sec };
+}
+
 // ---------------------------------------------------------------- QQ 音乐（自建源）
 /**
  * 为什么要有这一段
@@ -667,18 +1383,6 @@ function qqConfigured() {
   return !!(c.key && c.uin);
 }
 
-/**
- * 生效的音源列表（取链 `sources` / 搜索 `searchSources`）—— 现在恒为 `['qq']`。
- *
- * 保留这一层是为了**兼容旧配置文件**：老配置里可能写着 `["netease"]`（QQ 源还不存在
- * 那会儿的写法）。要是照搬配置，用户在页面上填了 QQ 账号也不生效，排查起来极难发现。
- * 所以只要配了 QQ 账号，就强制把 `qq` 放进列表并排在最前。
- */
-function effectiveSources(key) {
-  const list = Array.isArray(CONFIG[key]) ? CONFIG[key].slice() : [];
-  if (!qqConfigured()) return list;
-  return ['qq', ...list.filter((s) => s !== 'qq')];
-}
 
 /** QQ 号脱敏，日志和接口里都只出现这个形态 */
 function qqMaskUin(uin) {
@@ -3768,6 +4472,21 @@ function queueSnapshot() {
     preferCache: state.cfg.preferCache !== false,
     /** 右栏「下班倒计时」：enabled=false 时前端整张卡不渲染；start/end 是本地 'HH:MM' */
     commute: commuteCfg(),
+    /**
+     * 在线音源：前端设置面板要显示"开了哪几家、顺序是什么"，搜索结果也要标来源。
+     * 只下发顺序 / 开关 / 是否探测，不下发任何凭据。
+     */
+    online: (() => {
+      const o = onlineCfg();
+      return {
+        order: o.order,
+        enabled: o.enabled,
+        probe: o.probe,
+        labels: Object.fromEntries(Object.entries(ONLINE_SRC).map(([k, v]) => [k, v.label])),
+        dead: [...deadSources.keys()],
+        qqReady: qqConfigured(),
+      };
+    })(),
     /** 管理员口令是否已设置（前端据此决定"引导设置"还是"输入口令"）。
      *  只给布尔值与来源，绝不下发口令本身。 */
     adminConfigured: adminConfigured(),
@@ -3815,15 +4534,6 @@ function queueSnapshot() {
      * 10-30 从 25s 收到 12s（配合 decideEnd 的「挂钟判尾」），暴露出来便于线上核对版本。
      */
     overtimeGraceSec: Math.max(0, Number(state.cfg.overtimeGraceSec) || 12),
-    /**
-     * 当前生效的音源（取链降级顺序 + 搜索并行源）。
-     * 部署后可以直接看这里确认配置是否真的换过来了 —— 接口不支持的死源留在列表里
-     * 只会白烧配额，所以这两项值得摆到明面上。
-     */
-    sources: effectiveSources('sources'),
-    searchSources: effectiveSources('searchSources'),
-    /** 已判定不可用、正在熔断跳过的源（1 小时后自动重试） */
-    deadSources: [...deadSources.keys()],
     /** QQ 自建音源状态（是否已配、音质、最近一次失败原因；绝不含凭据） */
     qq: qqStatus(),
 
@@ -3912,6 +4622,8 @@ function enqueue(song, requester) {
     //    退回用 songmid 拼 `F000<mid>.mp3`，vkey 可能拿不到直链（result=104003）。
     //    `duration` 漏了则"换可播版本"没法按时长筛，也影响前端显示。
     mediaMid: song.mediaMid || song.media_mid || '',
+    // 酷狗/酷我/咪咕给的是**完整封面 URL**（不是 QQ 那种 CDN mid），单独存一份
+    picUrl: song.picUrl || '',
     duration: Number(song.duration) || 0,
     // 从「NAS 曲库」面板点进来的会带 key；带着它就不怕歌手/歌名对不上
     localKey: song.localKey || '',
@@ -5568,15 +6280,24 @@ async function handle(req, res) {
       // 本地优先：已缓存的置顶并打标，曲库里独有的（在线源搜不到/已下架）也一并列出来
       const list = decorateWithLocal(kw, online);
       state.runtime.searchCount += 1;
+      // 这次实际问过哪几家（前端把"关掉的源"显示在搜索框下面，避免用户以为坏了）
+      const ocfg = onlineCfg();
+      const liveSrcs = ocfg.order.filter(
+        (s) => ocfg.enabled[s] !== false && !isSourceDead(s) && (s !== 'qq' || qqConfigured())
+      );
+      const bySource = {};
+      for (const x of online) bySource[x.source] = (bySource[x.source] || 0) + 1;
       return send(res, 200, {
         q: kw,
         count: list.length,
         localCount: list.filter((x) => x.cached).length,
         onlineCount: online.length,
+        sources: liveSrcs,
+        bySource,
         warning: !online.length
-          ? 'QQ 音源这次没返回结果（多半是短暂限流），已自动重试；稍后再点一次搜索即可。下面只显示 NAS 曲库里的结果'
+          ? `在线音源（${liveSrcs.map((s) => ONLINE_SRC[s].label).join('/')}）这次都没返回结果，已重试过；稍后再搜一次。下面只显示 NAS 曲库里的结果`
           : undefined,
-        retryable: !online.length && qqUsable(),
+        retryable: !online.length && liveSrcs.length > 0,
         results: list,
         stats: libraryStats(),
       });
@@ -5959,6 +6680,43 @@ async function handle(req, res) {
     state.cfg.commute = next;      // 立即生效，不必重启
     log('info', `下班倒计时：${next.enabled ? next.start + ' → ' + next.end : '已关闭'}`);
     return send(res, 200, { ok: true, commute: commuteCfg() });
+  }
+
+  /**
+   * 管理员：在线音源开关 / 顺序 / 探测开关
+   * body { pin, enabled?: {qq,kugou,kuwo,migu}, order?: string[], probe?: boolean }
+   *   order 是**优先级**（第一名为先），传全量顺序；只传部分也行，其余按默认顺序接在后面。
+   * 存 runtime-config.json，立即生效不用重启（跟 commute 一样）。
+   */
+  if (p === '/api/admin/sources' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+
+    const cur = onlineCfg();
+    const next = { ...cur, enabled: { ...cur.enabled } };
+    if (b.enabled && typeof b.enabled === 'object') {
+      for (const [k, v] of Object.entries(b.enabled)) {
+        if (ONLINE_SRC[k]) next.enabled[k] = !!v;
+      }
+    }
+    if (Array.isArray(b.order)) {
+      const want = b.order.map((x) => String(x || '').toLowerCase()).filter((x) => ONLINE_SRC[x]);
+      if (!want.length) return send(res, 400, { error: '顺序里至少要有一个认识的音源（qq/kugou/kuwo/migu）' });
+      next.order = want.concat(cur.order.filter((s) => !want.includes(s)));
+    }
+    if (typeof b.probe === 'boolean') next.probe = b.probe;
+    if (!Object.values(next.enabled).some(Boolean)) {
+      return send(res, 400, { error: '至少要留一个音源，不然就只能放 NAS 曲库里的歌了' });
+    }
+
+    const clean = sanitizeOnlineCfg(next);
+    await saveRuntimeConfig({ online: clean });
+    state.cfg.online = clean;      // 立即生效
+    log(
+      'info',
+      `在线音源：${clean.order.filter((s) => clean.enabled[s]).join(' > ')}${clean.probe ? '' : '（探测已关）'}`
+    );
+    return send(res, 200, { ok: true, online: onlineCfg() });
   }
 
   /**
@@ -6407,14 +7165,15 @@ async function handle(req, res) {
       sleep: sleepSnapshot(),
       /** 最近一次「停止」是谁按的（排障：明明没人点歌为什么安静） */
       stop: state.lastStop ? { by: state.lastStop.by, at: state.lastStop.at, cleared: state.lastStop.cleared } : null,
-      /** 音源侧现状：只剩自建 QQ 源（GD 已于 2026-10-29 移除） */
+      /** 音源侧现状：QQ + 酷狗 + 酷我 + 咪咕（2026-12-07 起） */
       sources: {
         qq: qqStatus(),
-        /** 被熔断的源（现在只可能是 qq —— 凭据被彻底吊销时会熔断 1 小时） */
+        /** 被熔断的源（凭据被彻底吊销 / 接口整段回不了时熔断 1 小时） */
         dead: [...deadSources.keys()],
+        /** 被判「放不了」的单曲数（只记付费/无版权/试听片段，12 小时自动过期） */
+        songDead: songDead.size,
         config: {
-          sources: CONFIG.sources,
-          searchSources: CONFIG.searchSources,
+          online: onlineCfg(),
           /** 切歌相关阈值：排查"放完了不切/切早了"时先看这三个数 */
           overtimeGraceSec: CONFIG.overtimeGraceSec,
           minPlaySec: CONFIG.minPlaySec,
@@ -6643,4 +7402,24 @@ module.exports = {
   qrSessions,
   qqResolve,
   qqSelfTest,
+  // 多在线音源（酷狗/酷我/咪咕）：配置清洗、合并去重、探测、判死都是纯函数，可离线校验
+  ONLINE_SRC,
+  sanitizeOnlineCfg,
+  onlineCfg,
+  mergeOnline,
+  probeAudioUrl,
+  readHead,
+  isSongDead,
+  markSongDead,
+  songDead,
+  kugouSearch,
+  kuwoSearch,
+  miguSearch,
+  kugouResolve,
+  kuwoResolve,
+  miguResolve,
+  searchOnline,
+  locateOn,
+  resolveFromSource,
+  resolveWithFallback,
 };

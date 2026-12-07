@@ -315,7 +315,7 @@ curl http://192.168.1.100:58092/api/state      # engine.ready 应为 true
 | `port` | 58092 | 网页端口 |
 | `publicBase` | 自动探测 | **音箱能访问到的**本服务地址，写内网 IP |
 | `engine.base` / `engine.deviceId` | — | 播放引擎地址与音箱 ID |
-| `sources` / `searchSources` | `["qq"]` | 音源列表。现在只有 QQ 一个源，公共源（网易云/GD）已整体移除 |
+| `online.order` / `online.enabled` | 四家全开 | 在线音源：QQ（自建）+ 酷狗/酷我/咪咕（公开接口）。`order` 是点歌时问的先后；某家抽风在 ⚙ 设置里单独关掉。取链后本地探测（试听片段 / 非 MP3 / 付费歌一律拒放） |
 | `volume` | 15 | 音量（0–100），`forceVolume` 开启时每首歌都拉回这个值 |
 | `autoRadio` | true | 队列空了自动续播本地曲库 |
 | `sleepMaxMin` | 720 | 定时关闭最长可设多少分钟 |

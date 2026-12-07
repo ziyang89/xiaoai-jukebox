@@ -925,6 +925,14 @@
       <button class="btn sm" id="offSave" type="button">保存</button>
     </div>
     <div class="msg" id="offMsg"></div>
+    <div class="secthr"></div>
+    <div class="secttl">🎧 在线音源</div>
+    <div class="desc">
+      点歌时按这个顺序问：前面的搜到就用前面的，后面的只当备胎（同一首多家都给的先挂「备选」，前面放不了自动换源）。<br>
+      某家抽风就单独关掉它，不用动整条链。<b>改这里要先解锁管理员</b>。
+    </div>
+    <div class="offrow" id="srcRows" style="flex-wrap:wrap;gap:10px 14px"></div>
+    <div class="msg" id="srcMsg"></div>
   </div>
 </div>
 
@@ -1622,7 +1630,7 @@ async function loadSinger(mid, name){
 
 // 音源只剩自建 QQ 与本地曲库；不在表里的源原样显示 id
 // 不在表里的源原样显示 id，避免维护一张永远对不上的映射
-const SOURCE_NAMES = { local: '本地曲库' };
+const SOURCE_NAMES = { local: '本地曲库', qq: 'QQ音乐', kugou: '酷狗', kuwo: '酷我', migu: '咪咕' };
 function sourceName(s){ return SOURCE_NAMES[s] || s; }
 
 /**
@@ -2078,7 +2086,7 @@ function showSetup(on){
 }
 $('btnSetup').onclick = () => {
   showSetup(!setupOpen);
-  if (setupOpen && LAST) { fillSetup(LAST); fillCommute(); }
+  if (setupOpen && LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
   if (setupOpen) $('setupCard').scrollIntoView({behavior:'smooth', block:'nearest'});
 };
 // ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------
@@ -2111,6 +2119,42 @@ $('offSave').onclick = async () => {
     btn.disabled = false; btn.textContent = '保存';
   }
 };
+// ---------- 设置：在线音源（按顺序问，某家单独关掉；落服务端） ----------
+function fillSources(){
+  const o = (LAST && LAST.online) || {};
+  const labels = o.labels || { qq:'QQ音乐', kugou:'酷狗', kuwo:'酷我', migu:'咪咕' };
+  const order = (Array.isArray(o.order) && o.order.length) ? o.order : ['qq','kugou','kuwo','migu'];
+  const dead = o.dead || [];
+  const pos = (i) => i === 0 ? '（最先问）' : (i === order.length - 1 ? '（最后兜底）' : '');
+  $('srcRows').innerHTML = order.map((s, i) => {
+    const on = o.enabled ? o.enabled[s] !== false : true;
+    const bad = dead.includes(s) ? ' <span style="color:var(--err)" title="该源暂时被熔断，稍后自动恢复">⛔</span>' : '';
+    return '<label class="sw"><input type="checkbox" data-src="' + s + '"' + (on ? ' checked' : '') + '> '
+      + esc(labels[s] || s) + pos(i) + bad + '</label>';
+  }).join('') + '<button class="btn sm" id="srcSave" type="button">保存</button>';
+  $('srcMsg').textContent = '';
+}
+$('srcRows').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('#srcSave');
+  if (!btn) return;
+  const msg = $('srcMsg');
+  if (!adminPin) { msg.innerHTML = '<span style="color:var(--err)">先解锁管理员（上面 🔒）</span>'; openAdminModal().catch(() => {}); return; }
+  const enabled = {};
+  $('srcRows').querySelectorAll('input[data-src]').forEach((cb) => { enabled[cb.dataset.src] = cb.checked; });
+  if (!Object.values(enabled).some(Boolean)) { msg.innerHTML = '<span style="color:var(--err)">至少要留一个音源</span>'; return; }
+  btn.disabled = true; btn.textContent = '保存中…';
+  try {
+    const r = await post('/api/admin/sources', { pin: adminPin, enabled });
+    if (r && r.online && LAST) LAST.online = r.online;
+    fillSources();
+    msg.innerHTML = '<span style="color:var(--ok)">✅ 已保存</span>';
+    toast('在线音源已更新', 'ok');
+  } catch (e) {
+    msg.innerHTML = '<span style="color:var(--err)">❌ ' + esc(e.message || '保存失败') + '</span>';
+  } finally {
+    btn.disabled = false; btn.textContent = '保存';
+  }
+});
 
 $('suGo').onclick = async () => {
   const msg = $('suMsg');

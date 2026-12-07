@@ -25,7 +25,7 @@ ok('空列表读取改成了可覆盖的 let', src.includes('let list = json?.re
 ok('空列表会 650ms 重问一次', src.includes('if (!list.length) {') && src.includes('await sleep(650)'));
 ok('重问仍空才落到免签名通道', src.includes('签名通道两次空列表，改走免签名接口'));
 ok('风控窗口内不换域名猛撞', src.includes('if (QQG.blockedUntil > Date.now()) throw signedErr;'));
-ok('/api/search 带 retryable 标记', src.includes('retryable: !online.length && qqUsable()'));
+ok('/api/search 带 retryable 标记', src.includes('retryable: !online.length && liveSrcs.length > 0'));
 ok('warning 不再误导成 qm_keyst 失效', !src.includes('qm_keyst 需要重填'));
 
 // ---- 前端：别把限流说成「没搜到」，给一次自动补搜 ----
