@@ -340,14 +340,14 @@ async function main() {
     /async function resolveWithFallback/.test(srvSrc) && srvSrc.includes('await resolveQqOnly(song)'));
   check('enqueue 白名单带上了 picUrl（非 QQ 源的封面是完整 URL）',
     /picUrl: song\.picUrl/.test(srvSrc));
-  check('/api/state 下发 online（前端要靠它画开关）', /online: \(\(\) => \{/.test(srvSrc));
+  check('/api/state 下发 sources（online 已被在线人数占用）', /sources: \(\(\) => \{/.test(srvSrc));
   check('后台支持 JB_SOURCES_OFF / JB_SOURCES_ORDER 覆盖',
     srvSrc.includes('JB_SOURCES_OFF') && srvSrc.includes('JB_SOURCES_ORDER'));
 
   const idx = require('fs').readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   check('前端设置面板有「在线音源」一节', idx.includes('🎧 在线音源'));
   check('前端按 LAST.online 画开关并保存（fillSources）',
-    idx.includes('LAST.online') && idx.includes('function fillSources'));
+    idx.includes('LAST.sources') && idx.includes('function fillSources'));
   check('搜索结果徽标认得四家源',
     idx.includes("kugou") && idx.includes("kuwo") && idx.includes("migu"));
 

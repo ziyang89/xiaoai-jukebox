@@ -2121,7 +2121,7 @@ $('offSave').onclick = async () => {
 };
 // ---------- 设置：在线音源（按顺序问，某家单独关掉；落服务端） ----------
 function fillSources(){
-  const o = (LAST && LAST.online) || {};
+  const o = (LAST && LAST.sources) || {};
   const labels = o.labels || { qq:'QQ音乐', kugou:'酷狗', kuwo:'酷我', migu:'咪咕' };
   const order = (Array.isArray(o.order) && o.order.length) ? o.order : ['qq','kugou','kuwo','migu'];
   const dead = o.dead || [];
@@ -2145,7 +2145,7 @@ $('srcRows').addEventListener('click', async (ev) => {
   btn.disabled = true; btn.textContent = '保存中…';
   try {
     const r = await post('/api/admin/sources', { pin: adminPin, enabled });
-    if (r && r.online && LAST) LAST.online = r.online;
+    if (r && r.sources && LAST) LAST.sources = r.sources;
     fillSources();
     msg.innerHTML = '<span style="color:var(--ok)">✅ 已保存</span>';
     toast('在线音源已更新', 'ok');

@@ -4476,7 +4476,8 @@ function queueSnapshot() {
      * 在线音源：前端设置面板要显示"开了哪几家、顺序是什么"，搜索结果也要标来源。
      * 只下发顺序 / 开关 / 是否探测，不下发任何凭据。
      */
-    online: (() => {
+    /** 在线音源配置（online 这个名字已被「在线人数」占用） */
+    sources: (() => {
       const o = onlineCfg();
       return {
         order: o.order,
@@ -6716,7 +6717,7 @@ async function handle(req, res) {
       'info',
       `在线音源：${clean.order.filter((s) => clean.enabled[s]).join(' > ')}${clean.probe ? '' : '（探测已关）'}`
     );
-    return send(res, 200, { ok: true, online: onlineCfg() });
+    return send(res, 200, { ok: true, sources: onlineCfg() });
   }
 
   /**
