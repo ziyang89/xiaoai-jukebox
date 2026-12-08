@@ -89,12 +89,6 @@
     box-shadow:inset 0 0 60px rgba(0,0,0,.6);
   }
   .disc .ph:after{content:"";display:inline-block;height:100%;vertical-align:middle}
-  /* 黑胶中心孔：用一个小圆盖住，比 mask 便宜得多，老盒子转起来才不卡 */
-  .disc .hole{
-    position:absolute;left:46.9%;top:46.9%;width:6.2%;height:6.2%;
-    border-radius:50%;background:#05060b;
-    box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 0 12px rgba(0,0,0,.9);
-  }
 
   .meta{flex:1 1 auto;min-width:0}
   .live{display:flex;align-items:center;margin-bottom:.6vh}
@@ -305,7 +299,6 @@
         <div class="disc" id="disc">
           <img class="art" id="cover" alt="" style="display:none">
           <div class="ph" id="coverPh">🎵</div>
-          <div class="hole"></div>
         </div>
       </div>
       <div class="meta">
