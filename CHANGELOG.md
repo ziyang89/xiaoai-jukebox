@@ -2,11 +2,37 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
 
-## [未发布]
+## [2.0.0] - 2026-12-08
+
+**不再依赖任何第三方播放服务。** 引擎改为直连小米官方接口，部署从两个容器变回一个，顺手修掉了「进度条永远 0:00」。
+
+### 变更（不兼容）
+
+- **引擎直连小米（MIoT / UBus）**：登录 `account.xiaomi.com` 拿 serviceToken，再用 UBus 给音箱下发指令 —— L17A（Sound Pro）等型号走 `player_play_music`，其余型号走 `player_play_url`；播放状态也从 UBus 读回。songloft 与 xiaomusic 两套引擎代码全部删除，`engine.type` / `engine.base` / `engine.prefix` 一起退役。
+- **首次配置改为三步向导**（`/setup.html`）：小米账号登录（支持图形验证码与短信/邮箱二次验证）→ 选择设备 → 完成试连。接口从 `/api/setup` 换成 `/api/mi/login` · `/api/mi/devices` · `/api/mi/device`。
+- ⚠️ **同名不同义**：`engine.username` / `engine.password` 两个键**保留但换了语义**（从「播放引擎账号」变成「小米账号」）。从 1.x 升级时旧值会被当成小米账号，第一次打开必然登录失败，必须重走一遍向导。
+- 设置面板里的「连接小爱音箱」改成跳转向导页。
+
+### 修复
+
+- **进度条永远 0:00**：L17A / LX06 等型号用 `player_play_music` 推流时，`player_get_play_status` 的响应里没有 `play_song_detail`，`position` / `duration` 恒为 0 —— 于是「有没有看到进度在走」永远为假，展示层把进度整个屏蔽。现在播放中且进度恒零时**用挂钟推算并注入**，同时标记 `sawProgress` 放行，进度条与判尾都恢复正常。
+- **进度精度**：推流指令下达到音箱真正来取流之间有 1~3 秒缓冲。现在以**音箱实际发来 `GET /audio/<file>` 的那一刻**为计时零点（`_fetchAnchoredAt`，含 Range 首包校验、15 秒门槛、每首只锚一次），误差从 2~3 秒压到半秒内；重推与切歌都会重新锚定。
+
+### 清理
+
+- 删掉 `deviceIdOf()`（全文零调用的孤儿函数）与 `guardIdleBlip` 里「用 /mina/status 补回」的整段不可达分支。
+- `minaGuard` 的僵尸字段 `hits` / `lastResult`（永远返回 0 和空串）从对象与 `/api/diag` 一并移除。
+- 全库清零 songloft / xiaomusic 的历史注释（`server.js`、`index.html`、测试、配置一起清）。
+
+### 测试
+
+- 所有测试迁到 `tests/mock-xiaomi.js`（小米账号 + UBus 打桩），**删除 `tests/mock-songloft.js`**；依赖旧 mock 专属端点（`/__stuck`、`/__fakeIdle`、`/__statusMode`、`/__nostop`）的测试段整体删除，核心流程断言保留。`mina-idle-guard` 按直连后的行为重写，`smoke` 改测 `/api/mi/*` 三步向导。22 个脚本全绿。
 
 ### 文档
 
-- **README 新增「致谢」与「相关项目」两节**：写清这个项目站在谁的肩膀上——[xiaomusic](https://github.com/hanxi/xiaomusic)（源头，其停更公告把本项目列为推荐的社区接力项目之一）、[Songloft](https://github.com/songloft-org/songloft)（**本项目的播放引擎，直接依赖**）、[TrackFerry](https://github.com/madrays/trackferry)（1.3.0 的多音源与榜单思路来源）。另附同类项目卡片与三方对比表，方便读者按需要挑选。
+- 根 README 的**安装 / 架构 / 配置**三段重写为直连版 —— 原来还在教用户先起一个 songloft 容器、填 `JB_ENGINE_BASE` 和 `engine.base`，按那个装会白装一个用不上的服务。新增「从旧版本升级」一节，写明两个账号字段的同名不同义陷阱。
+- `docker-compose.yml` 与 `.env.example` 去掉 `JB_ENGINE_BASE` / `JB_ENGINE_DEVICE`（已是死变量），补上 `JB_MI_USER` / `JB_MI_PASS` / `JB_MI_DEVICE`，并删掉「songloft 需要单独起」的说明。
+- **README 新增「致谢」与「相关项目」两节**：写清这个项目站在谁的肩膀上——[xiaomusic](https://github.com/hanxi/xiaomusic)（源头，其停更公告把本项目列为推荐的社区接力项目之一）、[Songloft](https://github.com/songloft-org/songloft)（第一个播放引擎，2.0.0 起已移除）、[TrackFerry](https://github.com/madrays/trackferry)（1.3.0 的多音源与榜单思路来源）。另附同类项目卡片与三方对比表。
 
 ## [1.3.0] - 2026-12-07
 

@@ -128,7 +128,7 @@ trim-cli docker container create \
 | `forceVolume` | true | 是否每次推流都强制设音量 |
 | `pollIntervalMs` | 2000 | 播放状态轮询间隔 |
 | `minPlaySec` | 12 | **防误判**：新推流后这段时间内绝不因为状态接口而切歌（音箱起播有延迟） |
-| `overtimeGraceSec` | 25 | 超时兜底：超过**实测时长**这么多秒仍无结束信号就强制切 |
+| `overtimeGraceSec` | 12 | 超时兜底：超过**实测时长**这么多秒仍无结束信号就强制切 |
 | `prefetchCount` | 2 | 队列预下载数（减少点歌后的等待） |
 | `preferCache` | true | **缓存优先**：曲库里已有的歌直接用 NAS 文件，不回音源（设为 `false` 则每次都重新下载） |
 | `autoRadio` | true | **随机电台**：待播队列播空时自动从 NAS 曲库随机挑一首接着放（只放已缓存的歌，不碰音源） |

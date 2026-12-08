@@ -4,8 +4,8 @@
 #   1. 复制 .env.example 为 .env，填好你自己的地址和音箱 ID
 #   2. docker compose up -d
 #
-# 说明：本文件只起点歌台，不包含播放引擎。
-#      songloft 需要单独起（compose 片段见 README「安装 → 第 1 步」）。
+# 说明：点歌台直连小米官方接口，**不需要任何播放引擎容器**。
+#      小米账号在网页「初始化向导」里登录一次即可，凭据落在数据卷。
 
 services:
   jukebox:
@@ -20,10 +20,11 @@ services:
       JB_PORT: 58092
       # 音箱能访问到的本服务地址（写你的内网 IP）
       JB_PUBLIC_BASE: ${JB_PUBLIC_BASE:-http://192.168.1.100:58092}
-      # 播放引擎（songloft）地址
-      JB_ENGINE_BASE: ${JB_ENGINE_BASE:-http://192.168.1.100:58091}
-      # 音箱 device_id（在播放引擎里能看到）
-      JB_ENGINE_DEVICE: ${JB_ENGINE_DEVICE:-}
+      # 小米账号（可选）：一般留空，走网页向导；预置时才填
+      # JB_MI_USER: ${JB_MI_USER:-}
+      # JB_MI_PASS: ${JB_MI_PASS:-}
+      # 音箱 deviceID：留空 = 自动挑在线的 Sound Pro（L17A）
+      # JB_MI_DEVICE: ${JB_MI_DEVICE:-}
       # 音量：每首歌都拉回这个值
       JB_VOLUME: ${JB_VOLUME:-15}
       # 曲库缓存目录
