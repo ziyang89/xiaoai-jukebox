@@ -81,6 +81,12 @@ const DEFAULT_CONFIG = {
   port: 58092,
   /** 音箱能访问到的本服务地址。留空则自动探测本机内网 IP */
   publicBase: '',
+  /**
+   * 电视端「扫码点歌」二维码里的地址。留空则用 publicBase（局域网 IP）。
+   * 只影响二维码，不改音频流地址 —— 音箱仍然走局域网直连，
+   * 所以手机能访问的外网域名不会连带影响播放。
+   */
+  qrBase: '',
   /** 音频落地目录（网络音频下载到这里，也扫描这里已有的本地音乐） */
   musicDir: path.join(ROOT, 'music'),
   /** 运行数据目录 */
@@ -351,6 +357,7 @@ function loadConfig() {
   if (process.env.JB_STATUS_BLIP_HOLD) cfg.statusBlipHold = Number(process.env.JB_STATUS_BLIP_HOLD);
   if (process.env.JB_STATUS_LEAD_SEC) cfg.statusLeadSec = Number(process.env.JB_STATUS_LEAD_SEC);
   if (process.env.JB_PUBLIC_BASE) cfg.publicBase = process.env.JB_PUBLIC_BASE;
+  if (process.env.JB_QR_BASE) cfg.qrBase = process.env.JB_QR_BASE;
   if (process.env.JB_MUSIC_DIR) cfg.musicDir = process.env.JB_MUSIC_DIR;
   if (process.env.JB_DATA_DIR) cfg.dataDir = process.env.JB_DATA_DIR;
   // 想强制"每次都重新下载"时设 JB_PREFER_CACHE=0（默认开启缓存优先）
@@ -5215,6 +5222,8 @@ function queueSnapshot() {
     adminConfigured: adminConfigured(),
     adminSource: adminSource(),
     publicBase: publicBase(),
+    /** 二维码专用地址（电视端点歌码），为空表示跟随 publicBase */
+    qrBase: String(state.cfg.qrBase || '').replace(/\/+$/, ''),
     volume: state.cfg.volume,
     // 给用户看的提示（正在重试 / 最终失败）
     notice: state.notice,

@@ -110,6 +110,7 @@ trim-cli docker container create \
 |---|---|---|
 | `port` | 58092 | 服务端口 |
 | `publicBase` | 自动探测 | **音箱能访问到**的地址，务必填内网 IP |
+| `qrBase` | 空（跟随 `publicBase`） | **电视端点歌二维码**里的地址（如 `http://hicar.zhutihome.cn:58092`）。只影响二维码，不改音频流地址 —— 音箱仍走局域网直连 |
 | `musicDir` | `/music` | 音频落地目录，容器内路径 |
 | `dataDir` | `/data` | 队列持久化 + 配置目录 |
 | `engine.username` | — | 小米账号（手机号 / 邮箱） |
@@ -152,7 +153,7 @@ trim-cli docker container create \
 `JB_MI_USER` `JB_MI_PASS` `JB_MI_DEVICE`（小米账号）
 `JB_ENGINE_USER` `JB_ENGINE_PASS` `JB_ENGINE_DEVICE`（老变量名别名，同上）
 `JB_VOLUME` `JB_MIN_PLAY_SEC` `JB_POLL_MS` `JB_STATUS_BLIP_HOLD` `JB_STATUS_LEAD_SEC` `JB_MAX_TRIES`
-`JB_RATE_COOLDOWN_MS` `JB_PUBLIC_BASE` `JB_MUSIC_DIR` `JB_DATA_DIR` `JB_PREFER_CACHE` `JB_LIBRARY_INDEX`
+`JB_RATE_COOLDOWN_MS` `JB_PUBLIC_BASE` `JB_QR_BASE` `JB_MUSIC_DIR` `JB_DATA_DIR` `JB_PREFER_CACHE` `JB_LIBRARY_INDEX`
 `JB_CHAT_MAX` `JB_NICK_MAX` `JB_NICK_TTL_SEC` `JB_ONLINE_WINDOW_MS` `JB_SKIP_VOTE`
 `JB_ADMIN_PIN`（管理员口令，配了就以此为准、页面不可改）
 `JB_QQ_KEY` `JB_QQ_UIN` `JB_QQ_GUID` `JB_QQ_QUALITY`（在线音源凭据，可选；变量名沿用历史命名）。
@@ -762,7 +763,8 @@ probeLan()  →  GET http://<内网IP>:58092/api/health   (AbortController, 1.5s
 
 电视上不放死网址，直接调 `GET /api/qr.svg?text=<点歌页地址>` 生成 SVG：
 
-- 地址优先取 `/api/state` 的 `publicBase`（`JB_PUBLIC_BASE`），没配才回退 `location.origin` ——
+- 地址优先取 `/api/state` 的 `qrBase`（`JB_QR_BASE`，如 `http://hicar.zhutihome.cn:58092`），
+  没配才用 `publicBase`（`JB_PUBLIC_BASE`），再没配才回退 `location.origin` ——
   否则用 `localhost` 打开电视页时，二维码会指向电视自己，手机扫了打不开；
 - 编码器 `jukebox/lib/qrcode.js` 是内嵌的 `qrcode-generator@1.4.4`（MIT），**不引 npm 依赖**；
 - 服务端把二维码合并成一条 `<path>` 再输出，37 模块的码约 3 KB。

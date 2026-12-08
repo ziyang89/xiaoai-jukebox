@@ -647,20 +647,20 @@
     failCount = 0;
 
     if (d && d.needSetup) {
-      var host = d.publicBase || (location.protocol + '//' + location.host);
+      var host = d.qrBase || d.publicBase || (location.protocol + '//' + location.host);
       host = String(host).replace(/\/+$/, '');
       showOverlay('setup',
         '<div class="ico">⚙️</div><h3>点歌台还没配置</h3>' +
         '<p>在手机上打开<br><code>' + esc(host) + '/setup</code><br>' +
         '登录小米账号并选择音箱后，这里会自动开始。</p>');
-      setQr(d.publicBase);
+      setQr(d.qrBase || d.publicBase);
       return;
     }
 
     var q = (d && d.queue) || [];
     checkNewRequests(q);
     renderQueue(q, d && d.queueTopNeed);
-    setQr(d && d.publicBase);
+    setQr(d && (d.qrBase || d.publicBase));
     renderNow(d && d.current, d && d.status);
   }
 
