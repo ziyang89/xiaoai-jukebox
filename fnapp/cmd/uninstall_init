@@ -1,0 +1,8 @@
+#!/bin/bash
+# 卸载前停止进程（系统会调用 main stop，这里做兜底）
+PID_FILE="${TRIM_PKGVAR}/jukebox.pid"
+if [ -f "$PID_FILE" ]; then
+  PID=$(cat "$PID_FILE")
+  kill "$PID" 2>/dev/null || true
+  rm -f "$PID_FILE"
+fi

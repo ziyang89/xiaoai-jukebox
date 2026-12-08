@@ -1,0 +1,24 @@
+#!/bin/bash
+# 安装完成后初始化数据目录结构
+mkdir -p "${TRIM_PKGVAR}/covers" \
+         "${TRIM_PKGVAR}/music" \
+         "${TRIM_PKGETC}"
+
+# 如果用户配置文件不存在，写入一份注释版模板（让用户知道可以改哪些）
+CFG="${TRIM_PKGETC}/config.json"
+if [ ! -f "$CFG" ]; then
+  cat > "$CFG" << 'EOF'
+{
+  "_说明": "小爱点歌台配置。修改后在飞牛应用中心重启应用即可生效。",
+  "_publicBase说明": "音箱能访问到的 NAS 地址（留空则自动探测内网 IP）",
+  "publicBase": "",
+  "_qrBase说明": "电视端二维码里的地址（如外网域名），留空则跟随 publicBase",
+  "qrBase": "",
+  "engine": {
+    "_说明": "小米账号通过应用内的「设置 → 连接小爱音箱」向导填写，不用在这里填",
+    "username": "",
+    "password": ""
+  }
+}
+EOF
+fi

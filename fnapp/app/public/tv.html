@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05060b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<title>小爱点歌台 · 电视</title>
+<style>
+  /* ================================================================
+     电视端（10 英尺 UI）
+     ----------------------------------------------------------------
+     · 只读：没有任何按钮、输入框、弹窗，遥控器怎么按都不会误操作
+     · 左边一整块「正在播放」，右边一条侧栏「待播列表 + 点歌二维码」
+     · 全部分寸用 vw/vh，1080p / 4K 构图完全一致；四周留 4vh/3.6vw
+       安全边距，电视普遍有 3-5% 过扫描，不留会被切边
+     · 兼容性：只用老内核也认的属性（不用 flex-gap / clamp / min()），
+       国产电视盒子的 WebView 常年冻结在 Chrome 5x~7x
+     ================================================================ */
+  :root{
+    --amb1:#5eead4; --amb2:#7c5cff;
+    --bg:#05060b;
+    --panel:rgba(255,255,255,.045);
+    --line:rgba(255,255,255,.10);
+    --tx:#eef1fb; --tx2:#a3adc8; --tx3:#6a7594;
+    --acc:#5eead4; --warn:#fbbf24;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--tx)}
+  body{
+    font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+    cursor:none; /* 电视上没有鼠标 */
+  }
+  ::-webkit-scrollbar{width:0;height:0}
+
+  /* ---------- 氛围灯：颜色跟着封面走 ---------- */
+  .amb{position:fixed;top:0;left:0;right:0;bottom:0;z-index:0;pointer-events:none;overflow:hidden}
+  .amb i{position:absolute;border-radius:50%;display:block;transition:background .8s ease}
+  .amb i.a{left:-18vw;top:-30vh;width:80vw;height:80vw;
+    background:radial-gradient(circle,var(--amb1) 0%,rgba(0,0,0,0) 64%);opacity:.34}
+  .amb i.b{right:-20vw;bottom:-34vh;width:74vw;height:74vw;
+    background:radial-gradient(circle,var(--amb2) 0%,rgba(0,0,0,0) 64%);opacity:.30}
+  .amb .vig{position:absolute;top:0;left:0;right:0;bottom:0;
+    background:radial-gradient(ellipse 82% 74% at 50% 46%,rgba(0,0,0,0) 34%,rgba(4,5,10,.80) 100%)}
+
+  /* ---------- 主舞台 ---------- */
+  /* 用 flex 而不是 grid：电视盒子的 WebView 可能冻结在 Chrome 5x，那时还没有 grid */
+  .stage{
+    position:relative;z-index:1;height:100%;
+    padding:4vh 3.6vw;                 /* 过扫描安全区 */
+    display:flex;align-items:stretch;
+  }
+
+  /* ================= 左：正在播放 ================= */
+  .hero{
+    flex:1 1 auto;min-width:0;min-height:0;
+    display:flex;align-items:center;margin-right:2.8vw;
+  }
+  .discwrap{flex:0 0 auto;margin-right:3.2vw}
+  .disc{
+    width:40vh;height:40vh;border-radius:50%;position:relative;
+    background:repeating-radial-gradient(circle at 50% 50%,#15161d 0 3px,#1d1f28 3px 6px);
+    box-shadow:0 0 0 1px rgba(255,255,255,.08),
+               0 40px 100px -30px var(--amb1),
+               inset 0 0 80px rgba(0,0,0,.9);
+    -webkit-animation:spin 26s linear infinite;
+            animation:spin 26s linear infinite;
+    -webkit-animation-play-state:paused;
+            animation-play-state:paused;
+    transition:box-shadow .8s ease;
+  }
+  .hero.playing .disc{
+    -webkit-animation-play-state:running;
+            animation-play-state:running;
+  }
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @-webkit-keyframes spin{to{-webkit-transform:rotate(360deg)}}
+  .disc .art{
+    position:absolute;left:13%;top:13%;width:74%;height:74%;
+    border-radius:50%;object-fit:cover;display:block;
+    background:#0d0f16;box-shadow:0 0 0 1px rgba(255,255,255,.10);
+  }
+  .disc .ph{
+    position:absolute;left:13%;top:13%;width:74%;height:74%;
+    border-radius:50%;text-align:center;line-height:0;
+    font-size:4vw;color:#dfe6ff;
+    background:linear-gradient(140deg,rgba(94,234,212,.20),rgba(124,92,255,.20));
+    box-shadow:inset 0 0 60px rgba(0,0,0,.6);
+  }
+  .disc .ph:after{content:"";display:inline-block;height:100%;vertical-align:middle}
+  /* 黑胶中心孔：用一个小圆盖住，比 mask 便宜得多，老盒子转起来才不卡 */
+  .disc .hole{
+    position:absolute;left:46.9%;top:46.9%;width:6.2%;height:6.2%;
+    border-radius:50%;background:#05060b;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 0 12px rgba(0,0,0,.9);
+  }
+
+  .meta{flex:1 1 auto;min-width:0}
+  .live{display:flex;align-items:center;margin-bottom:.6vh}
+  .pill{
+    font:800 1.05vw/1 system-ui;letter-spacing:.14em;
+    padding:.7vh .8vw;border-radius:6px;
+    background:linear-gradient(140deg,var(--amb1),var(--amb2));color:#05060b;
+    opacity:0;transition:opacity .4s;
+  }
+  .hero.playing .pill{opacity:1}
+  .eq{display:flex;align-items:flex-end;height:2.1vh;margin-left:1vw}
+  .hero.playing .pill + .eq i{-webkit-animation:eq .9s ease-in-out infinite alternate;animation:eq .9s ease-in-out infinite alternate}
+  .eq i{display:block;width:.3vw;height:100%;margin-right:.22vw;border-radius:2px;
+    background:var(--amb1);transform-origin:50% 100%;transform:scaleY(.25);opacity:.85}
+  .eq i:nth-child(1){-webkit-animation-delay:0s;animation-delay:0s}
+  .eq i:nth-child(2){-webkit-animation-delay:.18s;animation-delay:.18s}
+  .eq i:nth-child(3){-webkit-animation-delay:.36s;animation-delay:.36s}
+  .eq i:nth-child(4){-webkit-animation-delay:.12s;animation-delay:.12s}
+  .eq i:nth-child(5){-webkit-animation-delay:.30s;animation-delay:.30s}
+  @keyframes eq{from{transform:scaleY(.25)}to{transform:scaleY(1)}}
+  @-webkit-keyframes eq{from{-webkit-transform:scaleY(.25)}to{-webkit-transform:scaleY(1)}}
+
+  h1{
+    margin:0;font-size:4.4vw;font-weight:800;line-height:1.12;letter-spacing:-.01em;
+    /* 超长歌名最多两行，绝不挤爆布局 */
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  }
+  .artist{
+    font-size:1.9vw;color:var(--tx2);font-weight:600;margin-top:.6vh;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .req{font-size:1.5vw;color:var(--acc);font-weight:600;margin-top:.7vh;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:0}
+  .req.on{opacity:1}
+
+  .bar{margin-top:1.6vh;height:.9vh;border-radius:99px;background:rgba(255,255,255,.10);overflow:hidden}
+  .bar > div{height:100%;width:0;border-radius:99px;
+    background:linear-gradient(90deg,var(--amb1),var(--amb2));
+    transition:width .95s linear}
+  .times{display:flex;justify-content:space-between;margin-top:.5vh;
+    font-size:1.4vw;color:var(--tx3);font-variant-numeric:tabular-nums;font-weight:600}
+
+  /* ================= 右侧栏：待播列表 + 扫码点歌 ================= */
+  .rail{
+    flex:0 0 27vw;min-height:0;min-width:0;
+    display:flex;flex-direction:column;
+    background:var(--panel);border:1px solid var(--line);
+    border-radius:1.2vw;
+    padding:1.5vh 1.15vw;
+  }
+  .rail h2{
+    margin:0 0 .9vh;flex:0 0 auto;
+    font-size:1.35vw;font-weight:700;color:var(--tx2);letter-spacing:.04em;
+  }
+  .rail h2 .n{
+    font-size:1vw;color:var(--acc);font-weight:800;
+    background:rgba(94,234,212,.14);border-radius:99px;
+    padding:.25vh .5vw;margin-left:.4vw;font-variant-numeric:tabular-nums;
+  }
+  .list{
+    flex:1 1 auto;min-height:0;overflow:hidden;
+    display:flex;flex-direction:column;justify-content:center;
+  }
+  /* 真的差几个像素放不下时才做渐隐，否则最后一条明明完整也会发灰 */
+  .list.clip{
+    -webkit-mask-image:linear-gradient(to bottom,#000 90%,rgba(0,0,0,0) 100%);
+  }
+  .qi{
+    flex:0 0 auto;display:flex;align-items:center;
+    padding:.62vh .8vw;border-radius:.7vw;background:rgba(255,255,255,.028);
+    min-width:0;
+  }
+  .qi + .qi{margin-top:.7vh}
+  .qi.next{background:linear-gradient(90deg,rgba(94,234,212,.14),rgba(124,92,255,.10));
+    box-shadow:inset 0 0 0 1px rgba(94,234,212,.25)}
+  .qi .idx{
+    flex:0 0 auto;width:1.7vw;text-align:center;
+    font-size:1.2vw;font-weight:800;color:var(--tx3);font-variant-numeric:tabular-nums;
+  }
+  .qi.next .idx{color:var(--acc)}
+  .qi .info{flex:1 1 auto;min-width:0;padding-left:.7vw}
+  .qi .nm{font-size:1.24vw;font-weight:700;line-height:1.35;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .qi .sub{font-size:.92vw;color:var(--tx3);line-height:1.35;margin-top:.15vh;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .qi .who{color:var(--acc);opacity:.9}
+  .qi .tops{
+    flex:0 0 auto;margin-left:.5vw;font-size:.86vw;font-weight:700;color:var(--warn);
+    background:rgba(251,191,36,.13);border-radius:99px;
+    padding:.3vh .5vw;font-variant-numeric:tabular-nums;
+  }
+  .qempty{
+    flex:1 1 auto;display:flex;align-items:center;justify-content:center;
+    text-align:center;color:var(--tx3);font-size:1.15vw;line-height:1.7;
+  }
+  .more{
+    flex:0 0 auto;margin-top:.5vh;text-align:center;
+    font-size:.92vw;color:var(--tx3);font-weight:700;letter-spacing:.04em;
+    /* 预留一行高度：否则「还有 N 首」出现时会突然把列表挤矮，测量就不准了 */
+    min-height:1.4em;
+  }
+
+  /* 侧栏底部：扫码点歌 */
+  .qrcard{
+    flex:0 0 auto;margin-top:1.1vh;padding-top:1.1vh;
+    border-top:1px solid var(--line);text-align:center;
+    /* 防 OLED 烧屏：JS 每 5 分钟轻微平移一次 */
+    transition:transform 1.2s ease;
+  }
+  .qrcard .qr{
+    width:14.6vw;height:14.6vw;display:block;margin:0 auto;
+    border-radius:.5vw;background:#fff;
+    box-shadow:0 10px 30px -12px rgba(0,0,0,.9);
+  }
+  .qrcard .qrtitle{
+    font-size:1.2vw;font-weight:800;letter-spacing:.02em;margin-top:.6vh;
+  }
+  .qrcard .qrurl{
+    font-size:.9vw;color:var(--tx3);margin-top:.2vh;
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+
+  /* ================= 空状态 ================= */
+  .hero-idle{display:none;width:100%}
+  .stage.is-idle .hero-idle{display:block}
+  .stage.is-idle .hero-live{display:none}
+  .hero-idle .big{
+    font-size:4vw;font-weight:800;line-height:1.15;
+    background:linear-gradient(120deg,var(--amb1),var(--amb2));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .hero-idle .tip{font-size:1.5vw;color:var(--tx2);line-height:1.6;margin-top:1.6vh}
+  .hero-idle .arrow{
+    font-size:2.6vw;color:var(--acc);margin-top:2vh;display:inline-block;
+    -webkit-animation:bob 2.2s ease-in-out infinite;animation:bob 2.2s ease-in-out infinite;
+  }
+  @keyframes bob{0%,100%{transform:translate(0,0)}50%{transform:translate(6px,-6px)}}
+  .hero-live{display:flex;align-items:center;width:100%;min-width:0}
+
+  /* 断线 / 未配置 遮罩 */
+  .overlay{
+    position:fixed;top:0;left:0;right:0;bottom:0;z-index:50;display:none;
+    text-align:center;padding:6vw;background:rgba(5,6,11,.94);
+  }
+  .overlay.show{display:block}
+  .overlay .box{position:relative;top:50%;transform:translateY(-50%);
+    margin:0 auto;max-width:70vw}
+  .overlay .ico{font-size:4.4vw;line-height:1.1}
+  .overlay h3{margin:1.4vh 0;font-size:2.4vw;font-weight:800}
+  .overlay p{margin:0;font-size:1.5vw;color:var(--tx2);line-height:1.7}
+  .overlay code{
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+    color:var(--acc);background:rgba(94,234,212,.10);
+    padding:.15em .45em;border-radius:.3em;word-break:break-all;
+  }
+  .overlay .spin{
+    display:inline-block;width:2vw;height:2vw;margin-bottom:1.4vh;border-radius:50%;
+    border:.2vw solid rgba(255,255,255,.14);border-top-color:var(--acc);
+    -webkit-animation:rot .9s linear infinite;animation:rot .9s linear infinite;
+  }
+  @keyframes rot{to{transform:rotate(360deg)}}
+
+  /* ================= 点歌提示 ================= */
+  .toast{
+    position:fixed;left:50%;bottom:12vh;z-index:40;
+    transform:translate(-50%,24px);opacity:0;pointer-events:none;
+    padding:1.2vh 1.5vw;border-radius:1vw;
+    background:rgba(13,17,29,.94);border:1px solid rgba(94,234,212,.35);
+    box-shadow:0 24px 70px -24px rgba(94,234,212,.55);
+    font-size:1.45vw;font-weight:700;white-space:nowrap;
+    max-width:86vw;overflow:hidden;
+    transition:opacity .28s,transform .28s;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .toast .who{color:var(--acc)}
+  .toast .sub{font-size:.72em;color:var(--tx3);font-weight:600}
+
+  /* 竖屏兜底：右栏落到下面 */
+  @media (max-aspect-ratio:1/1){
+    .stage{display:block;padding:3vh 5vw}
+    .hero{margin-right:0}
+    .rail{margin-top:2vh;flex:none;width:100%}
+    .list{max-height:30vh}
+    .hero-idle .big{font-size:8vw}
+    .hero-idle .tip{font-size:3.4vw}
+    .overlay p,.overlay h3{font-size:4vw}
+    .overlay code{font-size:3.4vw}
+    .toast{font-size:3.6vw}
+  }
+</style>
+</head>
+<body>
+
+<div class="amb" aria-hidden="true"><i class="a"></i><i class="b"></i><span class="vig"></span></div>
+
+<main class="stage" id="stage">
+  <!-- 左：正在播放 -->
+  <section class="hero" id="hero">
+    <div class="hero-idle" id="heroIdle">
+      <div class="big">现在没有在播放</div>
+      <div class="tip">扫右下角二维码，点一首想听的歌</div>
+      <div class="arrow">↘</div>
+    </div>
+
+    <div class="hero-live" id="heroLive">
+      <div class="discwrap">
+        <div class="disc" id="disc">
+          <img class="art" id="cover" alt="" style="display:none">
+          <div class="ph" id="coverPh">🎵</div>
+          <div class="hole"></div>
+        </div>
+      </div>
+      <div class="meta">
+        <div class="live">
+          <span class="pill">LIVE</span>
+          <span class="eq"><i></i><i></i><i></i><i></i><i></i></span>
+        </div>
+        <h1 id="title">—</h1>
+        <div class="artist" id="artist">—</div>
+        <div class="req" id="req"></div>
+        <div class="bar"><div id="bar"></div></div>
+        <div class="times"><span id="pos">--:--</span><span id="dur">--:--</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 右：待播列表 + 点歌二维码（一条侧栏） -->
+  <aside class="rail" id="rail">
+    <h2>待播放 <span class="n" id="qn">0</span></h2>
+    <div class="list" id="queue"></div>
+    <div class="more" id="qmore"></div>
+    <div class="qrcard" id="qrCard">
+      <img class="qr" id="qr" alt="扫码点歌">
+      <div class="qrtitle">扫码点歌</div>
+      <div class="qrurl" id="qrUrl"></div>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast"></div>
+<div class="overlay" id="overlay"><div class="box" id="overlayBox"></div></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var root = document.documentElement;
+  var stage = $('stage');
+
+  var POLL_MS = 2000;          // 与网页端一致：2s 拉一次
+  var TICK_MS = 1000;          // 进度条本地插值
+  var MAX_QUEUE = 10;          // 渲染上限，实际显示几条由可用高度自动决定
+
+  var last = { queueIds: {}, ready: false };
+  var base = { pos: 0, at: 0, dur: 0, playing: false };
+  var failCount = 0;
+  var overlayMode = '';
+  var qAll = [], qNeed = 3, qSig = '';
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function mmss(sec) {
+    if (!isFinite(sec) || sec < 0) sec = 0;
+    var m = Math.floor(sec / 60);
+    var s = Math.floor(sec % 60);
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  /* ---------------- 遮罩 ---------------- */
+  function showOverlay(mode, html) {
+    if (overlayMode === mode) return;
+    overlayMode = mode;
+    $('overlayBox').innerHTML = html;
+    $('overlay').className = 'overlay show';
+  }
+  function hideOverlay() {
+    if (!overlayMode) return;
+    overlayMode = '';
+    $('overlay').className = 'overlay';
+  }
+
+  /* ---------------- 二维码 ---------------- */
+  var qrText = '';
+  function setQr(baseUrl) {
+    // 优先用服务端算好的 publicBase（手机真正能访问的地址）；
+    // 没配或配成了本机回环时，退回本页面自己的 origin —— 电视上打开的就是 NAS 的局域网 IP。
+    var b = String(baseUrl || '').replace(/\/+$/, '');
+    if (!b || /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(b)) {
+      b = location.protocol + '//' + location.host;
+    }
+    var url = b + '/m';
+    if (url === qrText) return;
+    qrText = url;
+    $('qr').src = '/api/qr.svg?text=' + encodeURIComponent(url) + '&ec=M';
+    $('qrUrl').textContent = url.replace(/^https?:\/\//, '');
+  }
+
+  /* ---------------- 封面 + 氛围灯 ---------------- */
+  var coverSrc = '';
+  var DEF = ['#5eead4', '#7c5cff'];
+  function setAmb(a, b) {
+    root.style.setProperty('--amb1', a);
+    root.style.setProperty('--amb2', b);
+  }
+  function cssOf(c, k) {
+    var f = function (v) { return Math.max(0, Math.min(255, Math.round(v * k + 18))); };
+    return 'rgb(' + f(c[0]) + ',' + f(c[1]) + ',' + f(c[2]) + ')';
+  }
+  // 把封面缩到 18×18，丢掉过暗/过亮的像素，按「数量 × 饱和度」挑主色，
+  // 第二色取离主色最远的 —— 与网页端同一套取色逻辑，两屏观感一致。
+  function extractColors(img) {
+    try {
+      var cv = document.createElement('canvas');
+      cv.width = cv.height = 18;
+      var cx = cv.getContext('2d');
+      cx.drawImage(img, 0, 0, 18, 18);
+      var d = cx.getImageData(0, 0, 18, 18).data;
+      var map = {};
+      for (var i = 0; i < d.length; i += 4) {
+        var r = d[i], g = d[i + 1], b = d[i + 2];
+        var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        var l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (l < 28 || l > 238) continue;
+        var sat = mx === 0 ? 0 : (mx - mn) / mx;
+        var key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+        if (!map[key]) map[key] = { n: 0, r: 0, g: 0, b: 0, sat: 0 };
+        var o = map[key];
+        o.n++; o.r += r; o.g += g; o.b += b; o.sat += sat;
+      }
+      var list = [];
+      for (var k in map) {
+        var v = map[k];
+        if (v.n < 2) continue;
+        list.push({ n: v.n, c: [v.r / v.n, v.g / v.n, v.b / v.n], score: v.n * (v.sat / v.n) });
+      }
+      if (!list.length) return DEF;
+      list.sort(function (x, y) { return y.score - x.score; });
+      var first = list[0].c;
+      var second = null, best = -1;
+      for (var j = 1; j < list.length; j++) {
+        var c = list[j].c;
+        var dist = Math.pow(c[0] - first[0], 2) + Math.pow(c[1] - first[1], 2) + Math.pow(c[2] - first[2], 2);
+        if (dist > best) { best = dist; second = c; }
+      }
+      if (!second || best < 1800) second = [124, 92, 255];
+      return [cssOf(first, .95), cssOf(second, .95)];
+    } catch (e) {
+      return DEF;
+    }
+  }
+
+  function setCover(cur) {
+    var src = '';
+    if (cur) {
+      if (cur.picId) src = '/api/cover?id=' + encodeURIComponent(cur.picId);
+      else if (cur.localKey) src = '/api/cover?local=' + encodeURIComponent(cur.localKey);
+    }
+    if (src === coverSrc) return;
+    coverSrc = src;
+    var img = $('cover');
+    if (!src) {
+      img.style.display = 'none';
+      img.removeAttribute('src');
+      $('coverPh').style.display = '';
+      setAmb(DEF[0], DEF[1]);
+      return;
+    }
+    img.onload = function () {
+      var c = extractColors(img);
+      setAmb(c[0], c[1]);
+    };
+    img.onerror = function () {
+      // 封面挂了不影响播放：退回占位 + 默认配色
+      img.style.display = 'none';
+      $('coverPh').style.display = '';
+      coverSrc = '';
+      setAmb(DEF[0], DEF[1]);
+    };
+    $('coverPh').style.display = 'none';
+    img.style.display = '';
+    img.src = src;
+  }
+
+  /* ---------------- 渲染 ---------------- */
+  function renderNow(cur, st) {
+    var playing = !!cur && !!st && !!st.playing;
+    $('hero').className = 'hero' + (playing ? ' playing' : '');
+    stage.className = 'stage' + (cur ? '' : ' is-idle');
+
+    if (!cur) {
+      base = { pos: 0, at: Date.now(), dur: 0, playing: false };
+      return;
+    }
+
+    if ($('title').textContent !== cur.name) $('title').textContent = cur.name || '未知曲目';
+    if ($('artist').textContent !== (cur.artist || '未知歌手')) $('artist').textContent = cur.artist || '未知歌手';
+
+    var req = $('req');
+    if (cur.requester) {
+      var rtxt = '👤 由 ' + cur.requester + ' 点播';
+      if (req.textContent !== rtxt) req.textContent = rtxt;
+      req.className = 'req on';
+    } else {
+      req.className = 'req';
+      req.textContent = '';
+    }
+
+    // 进度基准：优先用服务端平滑后的 position（已处理假 idle），
+    // 没有就退回「起播时刻 + 挂钟」。之后每 1s 本地插值，2s 一次校准。
+    var dur = Number(cur.duration) || (st && Number(st.duration)) || 0;
+    var pos = st && typeof st.position === 'number' ? st.position : 0;
+    if (!st || !st.live) {
+      if (cur.startedAt) pos = Math.max(0, (Date.now() - cur.startedAt) / 1000);
+    }
+    pos = Math.max(0, Math.min(pos, dur > 0 ? dur : pos));
+    base = { pos: pos, at: Date.now(), dur: dur, playing: playing };
+    paintProgress();
+
+    setCover(cur);
+  }
+
+  function paintProgress() {
+    var dur = base.dur;
+    var pos = base.pos;
+    if (base.playing) pos += (Date.now() - base.at) / 1000;
+    if (dur > 0) pos = Math.min(pos, dur);
+    var pct = dur > 0 ? (pos / dur) * 100 : 0;
+    $('bar').style.width = Math.max(0, Math.min(100, pct)).toFixed(2) + '%';
+    $('pos').textContent = mmss(pos);
+    $('dur').textContent = dur > 0 ? mmss(dur) : '--:--';
+  }
+
+  function qiHtml(q, i, topNeed) {
+    var tops = q.tops && q.tops.votes ? q.tops.votes : 0;
+    return '<div class="qi' + (i === 0 ? ' next' : '') + '">' +
+      '<div class="idx">' + (i + 1) + '</div>' +
+      '<div class="info">' +
+        '<div class="nm">' + esc(q.name || '未知曲目') + '</div>' +
+        '<div class="sub">' + esc(q.artist || '未知歌手') +
+          (q.requester ? '<span class="who"> · 👤 ' + esc(q.requester) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+      (tops > 0 ? '<div class="tops">👍 ' + tops + '/' + (topNeed || 3) + '</div>' : '') +
+    '</div>';
+  }
+
+  function paintItems(n) {
+    var box = $('queue');
+    var html = '';
+    for (var i = 0; i < n; i++) html += qiHtml(qAll[i], i, qNeed);
+    box.innerHTML = html;
+  }
+
+  /**
+   * 待播列表：先按上限铺满，量出「一条占多高」，把条数裁到能整条放下为止。
+   * 不用 flex-gap（老内核没有），条间距由 .qi + .qi 的 margin 提供，
+   * 所以用相邻两条的 top 差算节距。
+   */
+  function renderQueue(queue, topNeed) {
+    qAll = queue || [];
+    qNeed = topNeed || 3;
+
+    var box = $('queue');
+    var more = $('qmore');
+    var total = qAll.length;
+    $('qn').textContent = total;
+
+    if (!total) {
+      if (qSig !== 'empty') {
+        qSig = 'empty';
+        box.innerHTML = '<div class="qempty">队列是空的<br>扫码点一首吧</div>';
+        more.textContent = '';
+        box.className = 'list';
+      }
+      return;
+    }
+
+    var show = Math.min(total, MAX_QUEUE);
+    var sig = '';
+    for (var i = 0; i < show; i++) {
+      var q = qAll[i];
+      sig += q.qid + '|' + q.name + '|' + q.artist + '|' + q.requester +
+        '|' + (q.tops && q.tops.votes || 0) + '~';
+    }
+    sig += '#' + show + '#' + box.clientHeight;
+    if (sig === qSig) return;
+
+    paintItems(show);
+
+    var first = box.firstElementChild;
+    if (first && first.offsetHeight > 0) {
+      var h = first.offsetHeight;
+      var pitch = h;
+      if (box.children.length > 1) {
+        pitch = box.children[1].getBoundingClientRect().top - first.getBoundingClientRect().top;
+      }
+      if (pitch > 0) {
+        var cap = Math.floor((box.clientHeight + (pitch - h)) / pitch);
+        if (cap < 1) cap = 1;
+        if (cap > show) cap = show;
+        if (cap < show) {
+          paintItems(cap);
+          show = cap;
+        }
+      }
+    }
+
+    more.textContent = total > show ? '还有 ' + (total - show) + ' 首在排队…' : '';
+    var clipped = box.scrollHeight > box.clientHeight + 4;
+    box.className = clipped ? 'list clip' : 'list';
+    qSig = sig;
+  }
+
+  /* ---------------- 点歌提示 ---------------- */
+  var toastTimer = 0;
+  function toast(who, name, position) {
+    var el = $('toast');
+    el.innerHTML = '🎵 <span class="who">' + esc(who || '有人') + '</span> 点了一首《' +
+      esc(name || '') + '》' +
+      (position > 0 ? ' <span class="sub">排在第 ' + position + ' 位</span>' : '');
+    el.className = 'toast show';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = 'toast'; }, 4200);
+  }
+
+  function checkNewRequests(queue) {
+    var ids = {};
+    var fresh = null;
+    for (var i = 0; i < queue.length; i++) {
+      var q = queue[i] || {};
+      ids[q.qid] = true;
+      // 首次加载不提示；之后出现的新 qid 才提示
+      if (last.ready && q.qid && !last.queueIds[q.qid] && !fresh) {
+        fresh = { q: q, pos: i + 1 };
+      }
+    }
+    last.queueIds = ids;
+    if (fresh && fresh.q.requester) toast(fresh.q.requester, fresh.q.name, fresh.pos);
+    last.ready = true;
+  }
+
+  /* ---------------- 拉取状态 ---------------- */
+  function apply(d) {
+    hideOverlay();
+    failCount = 0;
+
+    if (d && d.needSetup) {
+      var host = d.qrBase || d.publicBase || (location.protocol + '//' + location.host);
+      host = String(host).replace(/\/+$/, '');
+      showOverlay('setup',
+        '<div class="ico">⚙️</div><h3>点歌台还没配置</h3>' +
+        '<p>在手机上打开<br><code>' + esc(host) + '/setup</code><br>' +
+        '登录小米账号并选择音箱后，这里会自动开始。</p>');
+      setQr(d.qrBase || d.publicBase);
+      return;
+    }
+
+    var q = (d && d.queue) || [];
+    checkNewRequests(q);
+    renderQueue(q, d && d.queueTopNeed);
+    setQr(d && (d.qrBase || d.publicBase));
+    renderNow(d && d.current, d && d.status);
+  }
+
+  function fail(kind) {
+    failCount += 1;
+    // 偶发一次失败不打扰（电视常年在跑，网络抖动很常见），连续 3 次才提示
+    if (failCount < 3) return;
+    if (kind === 404) {
+      showOverlay('noserver',
+        '<div class="ico">🧩</div><h3>服务端版本不支持电视端</h3>' +
+        '<p>NAS 上的点歌台还是旧版本，请更新后再打开本页。</p>');
+    } else {
+      showOverlay('offline',
+        '<div class="spin"></div><h3>正在重新连接…</h3>' +
+        '<p>连不上点歌台，请检查电视和 NAS 是否在同一个局域网。<br>' +
+        '地址：<code>' + esc(location.host) + '</code></p>');
+    }
+  }
+
+  function poll() {
+    // 用 XHR 而不是 fetch：老盒子的 WebView 可能没有 fetch/Promise，
+    // 但一定有 XMLHttpRequest。这里的请求极简，不值得为它引依赖。
+    var x = new XMLHttpRequest();
+    try {
+      x.open('GET', '/api/state?_=' + Date.now(), true);
+      x.timeout = 8000;
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4) return;
+        if (x.status === 200) {
+          try { apply(JSON.parse(x.responseText)); } catch (e) { fail(0); }
+        } else {
+          fail(x.status);
+        }
+      };
+      x.ontimeout = function () { fail(0); };
+      x.onerror = function () { fail(0); };
+      x.send();
+    } catch (e) {
+      fail(0);
+    }
+  }
+
+  /* ---------------- 启动 ---------------- */
+  function boot() {
+    setQr('');                       // 先用本页面 origin 兜底显示二维码，避免首屏空白
+    setAmb(DEF[0], DEF[1]);
+    poll();
+    setInterval(poll, POLL_MS);
+    setInterval(paintProgress, TICK_MS);
+
+    // 防 OLED 烧屏：二维码卡片每 5 分钟轻微平移 3px
+    var drift = 0;
+    setInterval(function () {
+      drift = drift ? 0 : 3;
+      $('qrCard').style.transform = 'translate(' + drift + 'px,' + (-drift) + 'px)';
+    }, 5 * 60 * 1000);
+
+    // 断网恢复后立刻刷新一次，不用等下一个轮询周期
+    window.addEventListener('online', poll);
+
+    // 窗口尺寸变了（电视盒子改分辨率 / 投屏）重新量一次能放几首
+    var rzTimer = 0;
+    window.addEventListener('resize', function () {
+      if (rzTimer) clearTimeout(rzTimer);
+      rzTimer = setTimeout(function () { qSig = ''; renderQueue(qAll, qNeed); }, 200);
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
+</script>
+</body>
+</html>

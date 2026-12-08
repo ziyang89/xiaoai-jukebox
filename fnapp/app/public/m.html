@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e0c18">
+<meta name="format-detection" content="telephone=no">
+<title>点歌台 · 手机点歌</title>
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="点歌台">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root{
+  /* 氛围灯：--amb1/--amb2 由 JS 从当前封面取色后写入，默认青/紫（与主页面一致） */
+  --amb1:#5eead4; --amb2:#7c5cff;
+  --bg:#05060b; --tx:#eef1fb; --tx2:#a3adc8; --tx3:#6a7594;
+  --pri:#7c5cff; --pri2:#a78bfa; --acc:#5eead4; --acc2:#38bdf8;
+  --ok:#34d399; --warn:#fbbf24; --err:#f87171;
+  --panel:rgba(255,255,255,.038); --panel2:rgba(255,255,255,.055);
+  --line:rgba(255,255,255,.085); --line2:rgba(255,255,255,.14);
+  --r:22px; --r2:14px; --r3:10px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+::selection{background:rgba(94,234,212,.3);color:#fff}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg);color:var(--tx);
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  min-height:100vh;padding-bottom:calc(74px + env(safe-area-inset-bottom));
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+/* 氛围灯：两层大光晕，颜色跟着封面走；网格用白色低透明度（主页面同款） */
+.amb{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+.amb i{position:absolute;border-radius:50%;display:block}
+.amb i.a{left:-32vw;top:-42vw;width:92vw;height:92vw;
+  background:radial-gradient(circle,var(--amb1) 0%,transparent 66%);opacity:.4}
+.amb i.b{right:-32vw;bottom:-46vw;width:92vw;height:92vw;
+  background:radial-gradient(circle,var(--amb2) 0%,transparent 66%);opacity:.34}
+.amb::before{content:"";position:absolute;inset:0;opacity:.55;
+  background-image:
+    linear-gradient(rgba(255,255,255,.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.03) 1px, transparent 1px);
+  background-size:44px 44px}
+.amb::after{content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse 90% 70% at 50% 40%,transparent 55%,rgba(5,6,11,.5) 100%)}
+.wrap{position:relative;z-index:1;max-width:560px;margin:0 auto;padding:0 14px}
+header{position:sticky;top:0;z-index:20;background:rgba(5,6,11,.86);padding:12px 0 10px;
+  display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+header .logo{width:32px;height:32px;border-radius:11px;flex:0 0 auto;
+  background:linear-gradient(140deg,var(--amb1),var(--amb2));
+  display:flex;align-items:center;justify-content:center;font-size:17px;
+  box-shadow:0 6px 18px -6px var(--amb1),inset 0 1px 0 rgba(255,255,255,.18)}
+header h1{font-size:16px;margin:0;font-weight:700;letter-spacing:.3px;flex:1}
+header .who{font-size:11px;color:var(--tx2);max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok);flex:0 0 auto}
+.dot.bad{background:var(--err);box-shadow:0 0 8px var(--err)}
+.net{font-size:10px;color:var(--acc);border:1px solid var(--line2);background:var(--panel2);border-radius:8px;
+  padding:2px 6px;white-space:nowrap;flex:0 0 auto;max-width:104px;overflow:hidden;text-overflow:ellipsis;
+  transition:background-color .15s,border-color .15s}
+.net:active{background:rgba(94,234,212,.14)}
+
+.nowwrap{position:sticky;top:53px;z-index:12;background:rgba(5,6,11,.86);padding:0 0 10px}
+.now{position:relative;display:flex;gap:12px;align-items:center;
+  border-radius:var(--r);border:1px solid var(--line);background:var(--panel);
+  padding:12px 14px;box-shadow:0 24px 50px -30px rgba(0,0,0,.95),0 0 34px -16px var(--amb1)}
+.now .cov{flex:0 0 auto;width:56px;height:56px;border-radius:var(--r2);object-fit:cover;
+  background:linear-gradient(140deg,var(--amb1),var(--amb2));box-shadow:0 8px 22px -8px rgba(0,0,0,.8)}
+.now .cov.off{display:flex;align-items:center;justify-content:center;font-size:22px;color:#05060b}
+.now .txt{flex:1;min-width:0}
+.now .lbl{font-size:11px;color:var(--acc);letter-spacing:.08em;display:flex;align-items:center;gap:6px;font-weight:700}
+.now .lbl::before{content:"LIVE";font-size:9px;font-weight:800;letter-spacing:1.1px;padding:1px 5px;border-radius:5px;
+  color:#05060b;background:linear-gradient(90deg,var(--amb1),var(--amb2));box-shadow:0 0 10px rgba(94,234,212,.45)}
+.now .nm{font-size:17px;font-weight:700;margin:4px 0 1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.now .sub{font-size:12px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.now .bar{height:4px;background:rgba(255,255,255,.1);border-radius:2px;margin-top:9px;overflow:hidden}
+.now .bar>i{display:block;height:100%;border-radius:2px;
+  background:linear-gradient(90deg,var(--amb1),var(--amb2));transition:width 1s linear}
+.now .tm{font-size:10px;color:var(--tx3);text-align:right;margin-top:4px;font-variant-numeric:tabular-nums}
+.offline{display:none;background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.36);color:#fecaca;padding:10px 12px;border-radius:var(--r2);font-size:13px;margin:0 0 10px}
+.offline.show{display:block}
+
+.searchbox{position:sticky;top:0;z-index:10;padding:2px 0 10px;background:var(--bg)}
+.sfield{display:flex;gap:8px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r2);padding:5px 6px 5px 13px;
+  transition:border-color .15s,box-shadow .15s,background-color .15s}
+.sfield:focus-within{border-color:var(--acc);background:var(--panel);box-shadow:0 0 0 3px rgba(94,234,212,.12),0 0 20px -6px rgba(94,234,212,.4)}
+.sfield input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--tx);font-size:16px;height:40px}
+.sfield input::placeholder{color:var(--tx3)}
+.clr{border:0;background:transparent;color:var(--tx2);font-size:20px;width:30px;height:40px;display:none;flex:0 0 auto}
+.sbtn{height:40px;padding:0 16px;border:0;border-radius:var(--r3);background:linear-gradient(135deg,var(--pri),#5b3fe0);color:#fff;font-size:15px;font-weight:700;flex:0 0 auto;
+  box-shadow:0 6px 18px -6px rgba(124,92,255,.8),inset 0 1px 0 rgba(255,255,255,.2);transition:transform .12s,box-shadow .15s}
+.sbtn:active{transform:scale(.95);box-shadow:0 4px 12px -6px rgba(124,92,255,.9)}
+.sect{font-size:12px;color:var(--tx3);margin:4px 2px 9px;letter-spacing:.04em}
+.warn{background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.34);color:#fde68a;padding:9px 11px;border-radius:var(--r3);font-size:12px;margin-bottom:10px}
+.empty{text-align:center;color:var(--tx2);font-size:13px;padding:38px 14px;line-height:1.9}
+.empty span{color:var(--tx3);font-size:12px}
+
+.row{display:flex;align-items:center;gap:10px;position:relative;
+  border:1px solid var(--line);background:var(--panel);border-radius:var(--r2);
+  padding:10px 10px 10px 13px;margin-bottom:8px;
+  box-shadow:0 14px 30px -24px rgba(0,0,0,.95);transition:transform .14s,box-shadow .14s,border-color .14s}
+.row:active{transform:scale(.99);border-color:var(--line2)}
+.row::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;border-radius:2px;
+  background:linear-gradient(180deg,var(--acc),var(--pri));opacity:.55}
+.row .txt{flex:1;min-width:0}
+.row .nm{font-size:15px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .sub{font-size:12px;color:var(--tx2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{display:inline-block;font-size:10px;padding:1px 6px;border-radius:6px;background:rgba(52,211,153,.16);color:#6ee7b7;margin-left:5px;vertical-align:1px}
+.dur{color:var(--tx3);margin-left:6px;font-variant-numeric:tabular-nums}
+.add{flex:0 0 auto;min-width:64px;height:44px;padding:0 10px;border:0;border-radius:var(--r3);
+  background:linear-gradient(135deg,var(--pri),#5b3fe0);color:#fff;font-size:13px;font-weight:700;
+  box-shadow:0 6px 18px -6px rgba(124,92,255,.8),inset 0 1px 0 rgba(255,255,255,.2);transition:transform .12s,box-shadow .15s,background-color .15s}
+.add:active{transform:scale(.94)}
+.add:disabled{background:var(--panel2);color:var(--tx2);box-shadow:none}
+.add.done{background:rgba(52,211,153,.16);color:#6ee7b7;box-shadow:none}
+.qrow .no{flex:0 0 auto;width:26px;height:26px;border-radius:8px;background:rgba(124,92,255,.24);color:var(--pri2);
+  font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:rgba(5,6,11,.92);border-top:1px solid var(--line);
+  padding:6px 8px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -14px 30px -24px rgba(0,0,0,.95)}
+.tabbar .inner{max-width:560px;margin:0 auto;display:flex;gap:8px}
+.tab{flex:1;height:46px;border:0;border-radius:var(--r3);background:transparent;color:var(--tx2);font-size:14px;font-weight:700;
+  display:flex;align-items:center;justify-content:center;gap:7px;transition:background-color .15s,color .15s,transform .12s}
+.tab:active{transform:scale(.97)}
+.tab.on{background:linear-gradient(135deg,rgba(124,92,255,.32),rgba(94,234,212,.18));color:var(--tx);
+  box-shadow:inset 0 0 0 1px var(--line2),0 0 18px -6px rgba(94,234,212,.45)}
+.badge{background:linear-gradient(135deg,var(--amb1),var(--amb2));color:#05060b;font-size:11px;font-weight:800;min-width:20px;height:20px;line-height:20px;border-radius:10px;padding:0 5px;text-align:center}
+.toast{position:fixed;left:50%;bottom:calc(82px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(12px);
+  background:rgba(16,23,48,.97);border:1px solid var(--line2);color:#fff;padding:11px 17px;border-radius:var(--r3);font-size:14px;
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50;max-width:86vw;text-align:center;
+  box-shadow:0 14px 36px rgba(0,0,0,.65),0 0 0 1px rgba(94,234,212,.1)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.err{background:rgba(61,32,44,.97);border-color:rgba(248,113,113,.5)}
+@media (prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important}}
+</style>
+</head>
+<body>
+<div class="amb"><i class="a"></i><i class="b"></i></div>
+<div class="wrap">
+  <header>
+    <div class="logo">🎵</div>
+    <h1>点歌台</h1>
+    <span class="who" id="who"></span>
+    <span class="net" id="net">检测中</span>
+    <span class="dot" id="dot"></span>
+  </header>
+
+  <div class="offline" id="offline">连不上点歌台了。在家请连<strong>家里 WiFi</strong>，在外请用外网地址打开；会自动重试。</div>
+
+  <div class="nowwrap"><div class="now" id="now"></div></div>
+
+  <div id="pSearch">
+    <div class="searchbox">
+      <div class="sfield">
+        <input id="q" type="search" autocomplete="off" placeholder="歌名或歌手，搜了就能点" enterkeyhint="search">
+        <button class="clr" id="clr" aria-label="清空">×</button>
+        <button class="sbtn" id="sbtn">搜索</button>
+      </div>
+    </div>
+    <div id="results"><div class="empty">输入歌名或歌手开始找歌</div></div>
+  </div>
+
+  <div id="pQueue" style="display:none"><div id="queue"></div></div>
+</div>
+
+<div class="tabbar"><div class="inner">
+  <button class="tab on" id="tSearch">🔍 点歌</button>
+  <button class="tab" id="tQueue">☰ 待播 <span class="badge" id="qcount" style="display:none"></span></button>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+'use strict';
+var $ = function(id){ return document.getElementById(id); };
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function fmt(sec){ sec = Math.max(0, Math.round(Number(sec) || 0));
+  return Math.floor(sec/60) + ':' + ('0' + sec%60).slice(-2); }
+function setHtml(id, html){ var el = $(id); if (el._h !== html){ el._h = html; el.innerHTML = html; } }
+function setText(id, text){ var el = $(id); text = String(text); if (el.textContent !== text) el.textContent = text; }
+function emptyHtml(msg){ return '<div class="empty">' + msg + '</div>'; }
+
+/* 不依赖 AbortController，老版微信内置浏览器也能跑 */
+function timed(promise, ms){
+  return new Promise(function(res, rej){
+    var t = setTimeout(function(){ rej(new Error('请求超时')); }, ms);
+    promise.then(function(v){ clearTimeout(t); res(v); }, function(e){ clearTimeout(t); rej(e); });
+  });
+}
+/* ---------- 内外网自动识别：入口地址固定，数据通道自动选 ---------- */
+function qs(k){
+  var m = new RegExp('[?&]' + k + '=([^&]*)').exec(location.search);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+function baseOf(v){
+  v = String(v || '').trim().replace(/\/+$/, '');
+  return /^https?:\/\//i.test(v) ? v : '';
+}
+var K_LAN = 'jb_m_lan', K_WAN = 'jb_m_wan';
+/* 页面里不写死任何地址：
+ *   LAN —— ?lan= / localStorage / 启动时问服务端（/api/state 的 publicBase）
+ *   WAN —— ?wan= / localStorage；留空就等于"同源"，也就是二维码里那个地址本身 */
+var LAN = baseOf(qs('lan') || localStorage.getItem(K_LAN) || '');
+var WAN = baseOf(qs('wan') || localStorage.getItem(K_WAN) || '');
+if (qs('lan')) localStorage.setItem(K_LAN, LAN);
+if (qs('wan')) localStorage.setItem(K_WAN, WAN);
+var API_BASE = '', NET_LABEL = '检测中', probeAt = 0, probing = false, lanFails = 0;
+function lanPage(){
+  if (location.protocol === 'https:') return false;
+  var h = location.hostname;
+  return h === 'localhost' || h === '127.0.0.1' || /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h);
+}
+function setNet(t){ NET_LABEL = t; var el = $('net'); if (el) setText('net', t); }
+/* 服务端知道自己被配置成哪个内网地址（publicBase）——问它比自己猜可靠，
+ * 也让这个页面可以原样给任何人用，不用改代码填 IP。 */
+function learnLan(){
+  if (LAN) return Promise.resolve();
+  return timed(fetch('/api/state?_=' + Date.now(), { cache: 'no-store' }), 2500).then(function(r){
+    return r.json();
+  }).then(function(d){
+    var pb = baseOf(d && d.publicBase);
+    if (pb && pb !== location.origin && !/^https:/i.test(pb)){
+      LAN = pb;
+      try { localStorage.setItem(K_LAN, LAN); } catch(e){}
+    }
+  }, function(){});
+}
+function probeLan(force){
+  var now = Date.now();
+  if (probing || (!force && now - probeAt < 8000)) return Promise.resolve();
+  probeAt = now; probing = true;
+  var done = function(v){
+    API_BASE = v; probing = false;
+    setNet(v ? '局域网 · 直连' : (lanPage() ? '局域网' : '外网'));
+  };
+  /* HTTPS 页面不允许请求 http 内网；内网页面本身已是最短路径 */
+  if (location.protocol === 'https:' || lanPage()){ done(''); return Promise.resolve(); }
+  return learnLan().then(function(){
+    if (!LAN){ done(''); return; }   /* 服务端没配内网地址 → 就按外网走 */
+    return timed(fetch(LAN + '/api/health?_=' + now, { cache: 'no-store' }), 1500).then(function(r){
+      return r.json();
+    }).then(function(d){
+      done(d && d.ok ? LAN : '');
+    }, function(){ done(''); });
+  });
+}
+function onApiFail(){
+  /* 用内网码装的桌面图标，出门后内网失联 → 带着身份跳到外网入口 */
+  if (lanPage() && WAN && ++lanFails >= 2 && qs('from') !== 'wan'){
+    location.replace(WAN + '/m.html?from=wan&cid=' + encodeURIComponent(CID) + '&nick=' + encodeURIComponent(NICK));
+  }
+}
+function raw(base, path, opts){
+  opts = opts || {};
+  var init = { method: opts.body ? 'POST' : 'GET' };
+  if (opts.body){ init.body = JSON.stringify(opts.body); init.headers = {'Content-Type':'application/json'}; }
+  return timed(fetch(base + path, init), opts.timeout || 12000).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(d){
+      if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+      return d;
+    });
+  });
+}
+function api(path, opts){
+  return raw(API_BASE, path, opts).catch(function(e){
+    if (!API_BASE){ onApiFail(); throw e; }
+    API_BASE = ''; setNet('外网 · 已切换');   /* 离开 WiFi：立刻回落同源，不等下次轮询 */
+    return raw('', path, opts).catch(function(e2){ onApiFail(); throw e2; });
+  });
+}
+function post(path, body){ return api(path, { body: body }); }
+
+/* ---------- 身份：自动生成昵称，扫码即用，不弹输入框 ---------- */
+var CID_KEY = 'jb_m_client_id', NICK_KEY = 'jb_m_nick';
+function rnd(n){ var s = '', a = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  for (var i=0;i<n;i++) s += a.charAt(Math.floor(Math.random()*a.length)); return s; }
+var CID = localStorage.getItem(CID_KEY);
+if (!CID){ CID = 'm' + Date.now().toString(36) + rnd(6); localStorage.setItem(CID_KEY, CID); }
+var NICK = localStorage.getItem(NICK_KEY) || '';
+/* 从另一个域名跳过来时继承身份，昵称不会变成新的客人 */
+var _cid = qs('cid'), _nick = qs('nick');
+if (_cid){ CID = _cid; localStorage.setItem(CID_KEY, CID); }
+if (_nick){ NICK = _nick; localStorage.setItem(NICK_KEY, NICK); }
+if (_cid || _nick){ try{ history.replaceState(null, '', location.pathname + location.hash); }catch(e){} }
+function ensureNick(){
+  var tries = NICK ? [NICK] : [];
+  while (tries.length < 6) tries.push('客人' + Math.floor(1000 + Math.random()*9000));
+  return tries.reduce(function(chain, n){
+    return chain.then(function(done){
+      if (done) return true;
+      return post('/api/nick/claim', { clientId: CID, nick: n }).then(function(r){
+        NICK = r.nick; localStorage.setItem(NICK_KEY, NICK); setText('who', NICK); return true;
+      }, function(e){
+        if (/已经有人|昵称|HTTP 4/.test(e.message)) return false;  /* 撞名 → 换一个 */
+        throw e;                                                    /* 网络问题 → 交给定时重试 */
+      });
+    });
+  }, Promise.resolve(false)).catch(function(){ return false; });
+}
+
+/* ---------- 搜索 ---------- */
+var results = [], searchSeq = 0, searchTimer = null, lastQuery = '', adding = {};
+function rowHtml(s, i){
+  var sub = esc(s.artist || '未知歌手');
+  if (s.local) sub += '<span class="tag">曲库</span>';
+  else if (s.cached) sub += '<span class="tag">已缓存</span>';
+  if (s.duration) sub += '<span class="dur">' + fmt(s.duration) + '</span>';
+  return '<div class="row"><div class="txt"><div class="nm">' + esc(s.name) +
+         '</div><div class="sub">' + sub + '</div></div>' +
+         '<button class="add" data-i="' + i + '">＋ 点歌</button></div>';
+}
+function doSearch(){
+  var q = $('q').value.trim(); lastQuery = q;
+  if (!q){ results = []; setHtml('results', emptyHtml('输入歌名或歌手开始找歌')); return; }
+  var seq = ++searchSeq;
+  setHtml('results', '<div class="empty">正在找…</div>');
+  api('/api/search?q=' + encodeURIComponent(q)).then(function(d){
+    if (seq !== searchSeq) return;
+    results = d.results || [];
+    if (!results.length){
+      var w = d.warning;
+      setHtml('results', emptyHtml((w ? '⏳ ' + esc(w) : '没找到「' + esc(q) + '」') +
+        '<br><span>' + (w ? '稍等几秒会自动重试，也可以再点搜索' : '换个关键词试试') + '</span>'));
+      if (w && d.retryable) setTimeout(function(){
+        if ($('q').value.trim() === q && seq === searchSeq) doSearch();
+      }, 8000);
+      return;
+    }
+    var html = d.warning ? '<div class="warn">' + esc(d.warning) + '</div>' : '';
+    html += '<div class="sect">找到 ' + results.length + ' 首</div>';
+    for (var i=0;i<results.length;i++) html += rowHtml(results[i], i);
+    setHtml('results', html);
+  }, function(e){ if (seq === searchSeq) setHtml('results', emptyHtml('搜索失败：' + esc(e.message))); });
+}
+function schedule(){ clearTimeout(searchTimer); searchTimer = setTimeout(doSearch, 480); }
+$('q').addEventListener('input', function(){
+  var v = $('q').value.trim();
+  $('clr').style.display = v ? 'block' : 'none';
+  if (v !== lastQuery) schedule();
+});
+$('q').addEventListener('keydown', function(e){
+  if (e.key === 'Enter'){ e.preventDefault(); $('q').blur(); clearTimeout(searchTimer); doSearch(); }
+});
+$('sbtn').addEventListener('click', function(){ clearTimeout(searchTimer); doSearch(); });
+$('clr').addEventListener('click', function(){
+  $('q').value = ''; $('clr').style.display = 'none'; results = []; lastQuery = '';
+  setHtml('results', emptyHtml('输入歌名或歌手开始找歌')); $('q').focus();
+});
+$('results').addEventListener('click', function(e){
+  var b = e.target.closest ? e.target.closest('.add') : null;
+  if (b) addSong(Number(b.getAttribute('data-i')), b);
+});
+
+var toastTimer = null;
+function toast(msg, kind){
+  var t = $('toast'); t.textContent = msg; t.className = 'toast show' + (kind === 'err' ? ' err' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.className = 'toast'; }, 2600);
+}
+function addSong(i, btn){
+  var s = results[i];
+  if (!s || adding[i]) return;
+  var go = NICK ? Promise.resolve(true) : ensureNick();
+  go.then(function(ok){
+    if (!ok){ toast('还没连上点歌台，稍后再点一次', 'err'); return; }
+    adding[i] = 1; btn.disabled = true; btn.textContent = '…';
+    post('/api/enqueue', { song: s, requester: NICK }).then(function(r){
+      btn.textContent = '✓ 已点'; btn.className = 'add done';
+      toast('《' + s.name + '》已排队（第 ' + (r.queueLength || 1) + ' 位）');
+      setTimeout(function(){
+        if (btn.isConnected){ btn.disabled = false; btn.textContent = '＋ 点歌'; btn.className = 'add'; }
+      }, 2400);
+      loadState();
+    }, function(e){
+      btn.disabled = false; btn.textContent = '＋ 点歌';
+      toast('点歌失败：' + e.message, 'err');
+    }).then(function(){ delete adding[i]; });
+  });
+}
+
+/* ---------- 封面取色 → 氛围灯（与主页面同一套算法） ---------- */
+var DEF_AMB = ['#5eead4', '#7c5cff'];
+var lastCovSrc = null;
+function setAmb(a, b){
+  var root = document.documentElement.style;
+  root.setProperty('--amb1', a); root.setProperty('--amb2', b);
+}
+function cssOf(c, k){
+  var f = function(v){ return Math.max(0, Math.min(255, Math.round(v * k + 18))); };
+  return 'rgb(' + f(c[0]) + ',' + f(c[1]) + ',' + f(c[2]) + ')';
+}
+// 封面缩到 20×20 按色桶统计：丢太暗/太亮，按「像素数 × 饱和度」挑主色，
+// 第二个取与主色差得最远的 —— 两团光有对比，不会糊成一片。
+function extract(img){
+  try {
+    var cv = document.createElement('canvas'); cv.width = cv.height = 20;
+    var cx = cv.getContext('2d');
+    cx.drawImage(img, 0, 0, 20, 20);
+    var d = cx.getImageData(0, 0, 20, 20).data;
+    var map = {};
+    for (var i = 0; i < d.length; i += 4) {
+      var r = d[i], g = d[i+1], b = d[i+2];
+      var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      var l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (l < 30 || l > 236) continue;
+      var sat = mx === 0 ? 0 : (mx - mn) / mx;
+      var key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+      var o = map[key] || (map[key] = { n: 0, r: 0, g: 0, b: 0, s: 0 });
+      o.n++; o.r += r; o.g += g; o.b += b; o.s += sat;
+    }
+    var arr = [];
+    for (var k in map) {
+      var o2 = map[k];
+      arr.push({ n: o2.n, r: o2.r / o2.n, g: o2.g / o2.n, b: o2.b / o2.n, s: o2.s / o2.n });
+    }
+    if (!arr.length) return null;
+    arr.sort(function(p, z){ return (z.n * (0.3 + z.s)) - (p.n * (0.3 + p.s)); });
+    var a = arr[0], best = null, bd = -1;
+    for (var j = 1; j < Math.min(arr.length, 14); j++) {
+      var c2 = arr[j];
+      var dist = Math.abs(c2.r - a.r) + Math.abs(c2.g - a.g) + Math.abs(c2.b - a.b);
+      var sc = dist * Math.sqrt(c2.n) * (0.5 + c2.s);
+      if (sc > bd) { bd = sc; best = c2; }
+    }
+    return [[a.r, a.g, a.b], best ? [best.r, best.g, best.b] : [a.b, a.r, a.g]];
+  } catch (e) { return null; }   // 跨域污染 canvas 会抛异常 → 退回默认色
+}
+function applyCover(src){
+  if (src === lastCovSrc) return;
+  lastCovSrc = src;
+  if (!src) { setAmb(DEF_AMB[0], DEF_AMB[1]); return; }
+  var img = new Image();
+  img.onload = function(){
+    var p = extract(img);
+    if (!p) { setAmb(DEF_AMB[0], DEF_AMB[1]); return; }
+    setAmb(cssOf(p[0], 1.2), cssOf(p[1], 1.35));
+  };
+  img.onerror = function(){ setAmb(DEF_AMB[0], DEF_AMB[1]); };
+  img.src = src;
+}
+
+/* ---------- 正在播放 + 待播列表 ---------- */
+function paintNow(d){
+  var c = d.current, html;
+  if (!c){
+    html = '<div class="cov off">🎵</div><div class="txt"><div class="lbl">● 待机中</div>' +
+           '<div class="nm">还没有播放</div>' +
+           '<div class="sub">点一首歌，马上开唱</div><div class="bar"><i style="width:0%"></i></div></div>';
+    applyCover('');
+  } else {
+    var st = d.status || {}, dur = Number(st.duration) || Number(c.duration) || 0, pos = Number(st.position) || 0;
+    var pct = dur ? Math.max(0, Math.min(100, pos / dur * 100)) : 0;
+    var cov = c.picId ? '/api/cover?id=' + encodeURIComponent(c.picId) :
+              (c.localKey ? '/api/cover?local=' + encodeURIComponent(c.localKey) : '');
+    html = '<img class="cov" src="' + esc(cov) + '" alt="">' +
+           '<div class="txt"><div class="lbl">♪ ' + (d.playing ? '正在播放' : '已暂停') + '</div>' +
+           '<div class="nm">' + esc(c.name) + '</div>' +
+           '<div class="sub">' + esc(c.artist || '') + (c.requester ? ' · ' + esc(c.requester) + ' 点的' : '') + '</div>' +
+           '<div class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+           '<div class="tm">' + (dur ? fmt(pos) + ' / ' + fmt(dur) : '') + '</div></div>';
+    applyCover(cov);
+  }
+  setHtml('now', html);
+}
+function paintQueue(d){
+  var q = d.queue || [];
+  if (!q.length){ setHtml('queue', emptyHtml('待播放列表是空的<br><span>去「点歌」页找一首吧</span>')); return; }
+  var html = '<div class="sect">接下来 ' + q.length + ' 首</div>';
+  for (var i=0;i<q.length;i++){
+    var x = q[i], sub = esc(x.artist || '');
+    if (x.requester) sub += ' · ' + esc(x.requester);
+    if (x.cached) sub += '<span class="tag">已缓存</span>';
+    if (x.status === 'downloading' || (x.progress && x.status !== 'pending')) sub += '<span class="dur">准备中</span>';
+    html += '<div class="row qrow"><div class="no">' + (i+1) + '</div><div class="txt">' +
+            '<div class="nm">' + esc(x.name) + '</div><div class="sub">' + sub + '</div></div></div>';
+  }
+  setHtml('queue', html);
+}
+var stateFail = 0;
+function loadState(){
+  api('/api/state', { timeout: 8000 }).then(function(d){
+    stateFail = 0; $('offline').className = 'offline'; $('dot').className = 'dot';
+    paintNow(d); paintQueue(d);
+    var n = (d.queue || []).length;
+    $('qcount').style.display = n ? 'block' : 'none';
+    if (n) setText('qcount', n);
+  }, function(){
+    if (++stateFail >= 2){ $('offline').className = 'offline show'; $('dot').className = 'dot bad'; }
+  });
+}
+
+/* ---------- 两个页签 ---------- */
+function tab(which){
+  var isQ = which === 'queue';
+  $('pSearch').style.display = isQ ? 'none' : 'block';
+  $('pQueue').style.display = isQ ? 'block' : 'none';
+  $('tSearch').className = isQ ? 'tab' : 'tab on';
+  $('tQueue').className = isQ ? 'tab on' : 'tab';
+  window.scrollTo(0, 0);
+}
+$('tSearch').addEventListener('click', function(){ tab('search'); });
+$('tQueue').addEventListener('click', function(){ tab('queue'); });
+
+/* ---------- 启动 ---------- */
+setText('who', NICK || '连接中…');
+setNet('检测中…');
+$('net').addEventListener('click', function(){
+  probeLan(true); toast('当前：' + NET_LABEL + '（已重新检测）');
+});
+probeLan(true).then(function(){
+  ensureNick().then(function(){ loadState(); });
+  setInterval(loadState, 4000);
+  setInterval(function(){ if (NICK) post('/api/nick/claim', { clientId: CID, nick: NICK }).catch(function(){}); }, 20000);
+  setInterval(function(){ if (!lanPage()) probeLan(true); }, 45000);  /* 回家/出门自动切回 */
+});
+})();
+</script>
+</body>
+</html>

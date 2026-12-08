@@ -1,0 +1,3359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05060b">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>小爱点歌台</title>
+<style>
+  :root{
+    /* 氛围灯：--amb1/--amb2 由 JS 从当前封面取色后写入，默认青/紫 */
+    --amb1:#5eead4; --amb2:#7c5cff;
+    --bg:#05060b; --panel:rgba(255,255,255,.038); --panel2:rgba(255,255,255,.055);
+    --line:rgba(255,255,255,.085); --line2:rgba(255,255,255,.14);
+    --tx:#eef1fb; --tx2:#a3adc8; --tx3:#6a7594;
+    --pri:#7c5cff; --pri2:#a78bfa; --acc:#5eead4; --acc2:#38bdf8;
+    --ok:#34d399; --warn:#fbbf24; --err:#f87171;
+    --r:22px; --r2:14px; --r3:10px;
+    --shadow:0 30px 80px -30px rgba(0,0,0,.9);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg); color:var(--tx);
+    font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    height:100vh; overflow:hidden; display:flex; flex-direction:column;
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+    position:relative;
+  }
+  button,input,select,textarea{font-family:inherit;color:inherit}
+  button{cursor:pointer}
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.11);border-radius:9px;border:2px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.24);border:2px solid transparent;background-clip:content-box}
+
+  /* ---------- 氛围灯：两层大光晕，颜色跟着封面走（渐变不用 filter，零重绘） ---------- */
+  .amb{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+  .amb i{position:absolute;border-radius:50%;display:block}
+  .amb i.a{left:-16vw;top:-24vh;width:78vw;height:78vw;max-width:1100px;max-height:1100px;
+    background:radial-gradient(circle,var(--amb1) 0%,transparent 66%);opacity:.42}
+  .amb i.b{right:-18vw;bottom:-30vh;width:72vw;height:72vw;max-width:1000px;max-height:1000px;
+    background:radial-gradient(circle,var(--amb2) 0%,transparent 66%);opacity:.36}
+  .amb::after{content:"";position:absolute;inset:0;
+    background:
+      radial-gradient(ellipse 80% 70% at 50% 45%,transparent 38%,rgba(4,5,10,.72) 100%),
+      linear-gradient(180deg,rgba(5,6,11,.30) 0%,rgba(5,6,11,.62) 100%)}
+  .amb::before{content:"";position:absolute;inset:0;opacity:.5;
+    background-image:linear-gradient(rgba(255,255,255,.028) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.028) 1px,transparent 1px);
+    background-size:56px 56px;
+    -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,.9),transparent 70%);
+            mask-image:linear-gradient(180deg,rgba(0,0,0,.9),transparent 70%)}
+  @keyframes ambIn{from{opacity:.35}to{opacity:1}}
+  .amb.flash{animation:ambIn .9s ease-out}
+
+  header,main{position:relative;z-index:1}
+
+  /* ================= 顶栏 ================= */
+  header{position:relative;z-index:30;flex:0 0 auto}
+  .hd{display:flex;align-items:center;gap:12px;padding:13px 18px 0}
+  .logo{
+    width:38px;height:38px;flex:0 0 38px;border-radius:13px;display:grid;place-items:center;font-size:19px;
+    background:linear-gradient(140deg,var(--amb1),var(--amb2));box-shadow:0 8px 24px -8px var(--amb1);
+  }
+  .ttl{min-width:0}
+  h1{margin:0;font-size:16px;font-weight:700;letter-spacing:.3px;white-space:nowrap}
+  .sub{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34vw}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--warn);flex:0 0 7px}
+  .dot.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+  .dot.off{background:var(--err);box-shadow:0 0 10px var(--err)}
+  .grow{flex:1 1 auto}
+
+  /* 搜索入口：点歌台最常用的动作，做成一条明显的「命令条」 */
+  .omni{
+    flex:0 1 430px;min-width:0;display:flex;align-items:center;gap:10px;height:42px;padding:0 12px 0 15px;
+    border-radius:21px;border:1px solid var(--line);background:var(--panel);
+    font-size:13.5px;color:var(--tx2);text-align:left;
+    transition:background .18s,border-color .18s,transform .12s,box-shadow .18s;
+  }
+  .omni:hover{background:var(--panel2);border-color:var(--line2);color:var(--tx);box-shadow:0 0 0 4px rgba(94,234,212,.08)}
+  .omni:active{transform:scale(.985)}
+  .omni .ico{font-size:15px;flex:0 0 auto}
+  .omni .ph{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  kbd{
+    font:600 11px/1 ui-monospace,SFMono-Regular,Consolas,monospace;padding:4px 7px;border-radius:7px;
+    background:rgba(255,255,255,.07);border:1px solid var(--line);color:var(--tx2);flex:0 0 auto;
+  }
+
+  .online{
+    display:flex;align-items:center;gap:5px;padding:8px 12px;border-radius:13px;background:var(--panel);
+    border:1px solid var(--line);font-size:12.5px;color:var(--tx2);white-space:nowrap;
+  }
+  .online b{color:var(--tx);font-variant-numeric:tabular-nums}
+  .me{display:flex;align-items:center;gap:6px;padding:5px 5px 5px 12px;border-radius:13px;background:var(--panel);border:1px solid var(--line)}
+  .me .nick{font-size:13px;font-weight:600;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .me button{
+    width:27px;height:27px;border-radius:9px;border:0;background:rgba(255,255,255,.07);font-size:12px;
+    display:grid;place-items:center;transition:background .15s,transform .12s;
+  }
+  .me button:hover{background:rgba(94,234,212,.22)}
+  .me button:active{transform:scale(.92)}
+
+  /* 通用按钮 */
+  .btn{
+    border:1px solid var(--line);background:var(--panel2);color:var(--tx);border-radius:13px;
+    padding:10px 16px;font-size:13.5px;font-weight:600;white-space:nowrap;
+    transition:background .16s,border-color .16s,color .16s,transform .12s,box-shadow .16s;
+  }
+  .btn:hover{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.4);box-shadow:0 0 22px -6px var(--acc)}
+  .btn:active{transform:scale(.96)}
+  .btn.ghost{background:transparent}
+  .btn.sm{padding:8px 12px;font-size:12.5px;border-radius:11px}
+  .btn:disabled{opacity:.45;cursor:default;transform:none;box-shadow:none}
+  .btn:focus-visible,.omni:focus-visible,.mini:focus-visible,.add:focus-visible,.schip:focus-visible,.vbtn:focus-visible{
+    outline:2px solid var(--acc);outline-offset:2px;
+  }
+
+  /* ---------- 音量下拉 ---------- */
+  .volwrap{position:relative;flex:0 0 auto}
+  .volbtn{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+  .volbtn .vp{min-width:20px;text-align:right}
+  .volbtn.open{background:rgba(94,234,212,.18);border-color:rgba(94,234,212,.45)}
+  .volpop{
+    display:none;position:absolute;right:0;top:calc(100% + 9px);width:236px;z-index:40;
+    padding:14px 15px 12px;border-radius:18px;background:#0d111d;border:1px solid var(--line2);
+    box-shadow:var(--shadow);
+  }
+  .volpop.show{display:block}
+  .volph{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--tx2)}
+  .volph b{color:var(--tx);font-size:15px;font-variant-numeric:tabular-nums}
+  .vrow{margin-top:11px}
+  .vrow input[type=range]{
+    -webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;margin:0;cursor:pointer;
+  }
+  .vrow input[type=range]::-webkit-slider-runnable-track{
+    height:6px;border-radius:6px;background:linear-gradient(90deg,var(--acc) var(--vp,15%),rgba(255,255,255,.12) var(--vp,15%));
+  }
+  .vrow input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;appearance:none;width:18px;height:18px;border-radius:50%;margin-top:-6px;
+    background:#fff;box-shadow:0 0 0 4px rgba(94,234,212,.25),0 4px 12px rgba(0,0,0,.6);
+  }
+  .vrow input[type=range]::-moz-range-track{height:6px;border-radius:6px;background:rgba(255,255,255,.12)}
+  .vrow input[type=range]::-moz-range-progress{height:6px;border-radius:6px;background:var(--acc)}
+  .vrow input[type=range]::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#fff}
+  .vtip{margin-top:8px;font-size:11.5px;color:var(--tx3)}
+
+  /* 定时关闭徽标 */
+  .slbtn{display:flex;align-items:center;gap:5px;flex:0 0 auto;font-size:13px;font-variant-numeric:tabular-nums;padding:8px 11px}
+  .slbtn.on{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.45);color:var(--warn)}
+  .slbtn.hold{background:rgba(248,113,113,.14);border-color:rgba(248,113,113,.42);color:var(--err)}
+  .slbtn #slTop:empty{display:none}
+  .slbtn #slTop{margin-left:1px;display:inline-block;min-width:44px;text-align:center}
+
+  /* ================= 主舞台 ================= */
+  .stage{
+    flex:1 1 auto;min-height:0;display:grid;gap:14px;padding:14px 18px 18px;
+    grid-template-columns:minmax(0,4.4fr) minmax(0,3.5fr) minmax(0,3fr);
+    max-width:1640px;width:100%;margin:0 auto;
+  }
+  .col{display:flex;flex-direction:column;gap:14px;min-height:0;min-width:0}
+  .card{
+    position:relative;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);
+    padding:16px 18px;min-height:0;
+  }
+  .card h2{
+    margin:0 0 12px;font-size:13px;font-weight:700;color:var(--tx2);letter-spacing:.4px;
+    display:flex;align-items:center;gap:8px;white-space:nowrap;
+  }
+  .card h2 .n{
+    font-size:11px;font-weight:700;padding:2px 8px;border-radius:8px;background:rgba(94,234,212,.13);
+    color:var(--acc);font-variant-numeric:tabular-nums;
+  }
+
+  /* ---------- 舞台：正在播放 ---------- */
+  .hero{
+    position:relative;border-radius:26px;border:1px solid var(--line);overflow:hidden;
+    background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+    padding:20px 26px 22px;display:flex;flex-direction:column;min-height:0;
+    box-shadow:0 40px 90px -50px var(--amb1);
+  }
+  .hero::before{  /* 顶部一条极细的氛围光带 */
+    content:"";position:absolute;left:0;right:0;top:0;height:2px;
+    background:linear-gradient(90deg,transparent,var(--amb1),var(--amb2),transparent);opacity:.75;
+  }
+  .hero > *{position:relative;z-index:1}
+  #nowLive{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+  .hero-top{display:flex;align-items:center;gap:10px;flex:0 0 auto}
+  .livepill{
+    display:none;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:1.4px;
+    padding:4px 10px;border-radius:9px;color:#04110d;background:var(--acc);
+    box-shadow:0 0 22px -4px var(--acc);
+  }
+  .hero.playing .livepill{display:inline-flex}
+  .livepill::before{content:"";width:6px;height:6px;border-radius:50%;background:#04110d;animation:blip 1.4s ease-in-out infinite}
+  @keyframes blip{0%,100%{opacity:1}50%{opacity:.25}}
+  .eq{display:inline-flex;align-items:flex-end;gap:3px;height:18px;margin-left:auto}
+  .eq i{display:block;width:3px;height:100%;border-radius:2px;background:var(--amb1);transform-origin:50% 100%;
+    transform:scaleY(.25);animation:eq 1.2s ease-in-out infinite}
+  .eq i:nth-child(2){animation-delay:-.35s}
+  .eq i:nth-child(3){animation-delay:-.7s}
+  .eq i:nth-child(4){animation-delay:-.15s}
+  .eq i:nth-child(5){animation-delay:-.55s}
+  @keyframes eq{0%,100%{transform:scaleY(.22)}50%{transform:scaleY(1)}}
+  .hero:not(.playing) .eq i{animation-play-state:paused}
+
+  /* 黑胶：封面在中间慢慢转 */
+  .discwrap{flex:1 1 auto;min-height:0;display:grid;place-items:center;padding:18px 0 14px}
+  .disc{
+    position:relative;width:min(380px,40vh,46vw);aspect-ratio:1/1;border-radius:50%;display:grid;place-items:center;
+    background:
+      repeating-radial-gradient(circle at 50% 50%,rgba(255,255,255,.055) 0 1px,transparent 1px 6px),
+      radial-gradient(circle at 50% 50%,#141826 0%,#080a12 72%);
+    box-shadow:0 0 0 1px rgba(255,255,255,.09),0 40px 90px -30px var(--amb1),inset 0 0 60px rgba(0,0,0,.85);
+    animation:spin 26s linear infinite;animation-play-state:paused;
+  }
+  .hero.playing .disc{animation-play-state:running}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .disc .cov{
+    width:62%;height:62%;border-radius:50%;overflow:hidden;display:grid;place-items:center;font-size:60px;
+    background:rgba(255,255,255,.06);box-shadow:0 0 0 7px #05060b,0 0 0 8px rgba(255,255,255,.12);
+  }
+  .cov>img{width:100%;height:100%;object-fit:cover;display:block}
+
+  .hero-meta{text-align:center;flex:0 0 auto}
+  .hero-meta .nm{
+    font-size:clamp(22px,2.5vw,34px);font-weight:800;letter-spacing:.2px;line-height:1.2;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .hero-meta .ar{margin-top:5px;font-size:14px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hero-meta .tags{display:flex;justify-content:center;gap:6px;margin-top:10px}
+
+  .bar{height:6px;border-radius:6px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:18px;flex:0 0 auto}
+  .bar > div{height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,var(--amb1),var(--amb2));
+    transition:width 2s linear}
+  .barinfo{display:flex;justify-content:space-between;margin-top:7px;font-size:12px;color:var(--tx2);
+    font-variant-numeric:tabular-nums;flex:0 0 auto}
+
+  .votebar{display:flex;align-items:center;gap:10px;margin-top:16px;flex:0 0 auto}
+  .votebar > div:first-child{flex:1 1 auto;min-width:0}
+  .votebar .vtxt{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .votebar .vtxt b{color:var(--acc);font-variant-numeric:tabular-nums}
+  .votebar .vwho{min-height:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;height:15px;
+    font-size:11.5px;color:var(--tx3);margin-top:2px}
+  .vbtn{
+    flex:0 0 auto;border:1px solid rgba(248,113,113,.42);background:rgba(248,113,113,.14);color:#fecdd3;
+    border-radius:14px;padding:11px 16px;font-size:13px;font-weight:700;white-space:nowrap;
+    transition:background .16s,border-color .16s,transform .12s,box-shadow .16s;
+  }
+  .vbtn:hover{background:rgba(248,113,113,.26);box-shadow:0 0 26px -8px var(--err)}
+  .vbtn:active{transform:scale(.96)}
+  .vbtn.voted{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:#bff5ea}
+  .vbtn.stop{border-color:var(--line);background:transparent;color:var(--tx2)}
+  .vbtn.stop:hover{background:rgba(255,255,255,.08);color:var(--tx);box-shadow:none}
+
+  /* 空态 */
+  .empty{
+    text-align:center;color:var(--tx2);font-size:13.5px;line-height:1.6;padding:22px 12px;
+    display:flex;flex-direction:column;align-items:center;gap:2px;
+  }
+  .empty .ico{font-size:26px;margin-bottom:6px;opacity:.85}
+  .hero-idle{flex:1 1 auto;justify-content:center}
+  .hero-idle .ico{font-size:52px}
+  .hero-idle #idleHead{font-size:19px;font-weight:700;color:var(--tx)}
+
+  /* ---------- 列表通用（搜索结果 / 曲库 / 待播） ---------- */
+  .list{display:flex;flex-direction:column;gap:4px;min-height:0}
+  #queue,#libList{overflow-y:auto;flex:1 1 auto}
+  .list .row{
+    position:relative;display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:var(--r2);
+    transition:background .15s,transform .12s;
+  }
+  .list .row:hover{background:rgba(255,255,255,.055)}
+  .list .row::before{  /* hover 左侧光条 */
+    content:"";position:absolute;left:0;top:22%;bottom:22%;width:3px;border-radius:3px;
+    background:var(--acc);opacity:0;transform:scaleY(.4);transition:opacity .15s,transform .15s;
+  }
+  .list .row:hover::before{opacity:1;transform:none}
+  .list .cov{
+    width:42px;height:42px;flex:0 0 42px;border-radius:11px;overflow:hidden;display:grid;place-items:center;
+    background:rgba(255,255,255,.06);font-size:17px;
+  }
+  .list .idx{
+    width:26px;flex:0 0 26px;text-align:center;font-size:12.5px;font-weight:700;color:var(--tx3);
+    font-variant-numeric:tabular-nums;
+  }
+  .list .meta{flex:1 1 auto;min-width:0}
+  .list .nm{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .list .ar{font-size:12px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .arLink{color:var(--tx2);text-decoration:none;border-bottom:1px dashed rgba(255,255,255,.25);cursor:pointer;
+    transition:color .15s,border-color .15s}
+  .arLink:hover{color:var(--acc);border-color:var(--acc)}
+  .tags{flex-wrap:nowrap;height:19px;overflow:hidden;display:flex;gap:5px;align-items:center;margin-top:3px}
+  .tag{
+    flex:none;font-size:10.5px;font-weight:600;padding:2px 7px;border-radius:7px;white-space:nowrap;
+    background:rgba(255,255,255,.07);color:var(--tx2);
+  }
+  .tag.ok{background:rgba(52,211,153,.15);color:#86efac}
+  .tag.p{background:rgba(124,92,255,.2);color:#c9b8ff}
+  .tag.w{background:rgba(251,191,36,.16);color:#fde68a}
+  .tag.e{background:rgba(248,113,113,.16);color:#fca5a5}
+  .add{
+    width:34px;height:34px;flex:0 0 34px;border-radius:11px;border:1px solid rgba(94,234,212,.35);
+    background:rgba(94,234,212,.12);color:var(--acc);font-size:17px;font-weight:700;line-height:1;
+    display:grid;place-items:center;transition:background .15s,transform .12s,box-shadow .15s;
+  }
+  .add:hover{background:var(--acc);color:#04110d;box-shadow:0 0 22px -6px var(--acc)}
+  .add:active{transform:scale(.9)}
+  .add.done{background:rgba(52,211,153,.2);border-color:rgba(52,211,153,.5);color:#86efac}
+  .mini{
+    flex:0 0 auto;border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--tx2);
+    border-radius:9px;padding:6px 9px;font-size:11.5px;font-weight:600;white-space:nowrap;
+    font-variant-numeric:tabular-nums;transition:background .15s,color .15s,border-color .15s,transform .12s;
+  }
+  .mini:hover{background:rgba(255,255,255,.11);color:var(--tx)}
+  .mini:active{transform:scale(.94)}
+  .mini.on{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:var(--acc)}
+  .mini.top.voted{background:rgba(251,191,36,.16);border-color:rgba(251,191,36,.45);color:var(--warn)}
+  .mini.danger:hover{background:rgba(248,113,113,.2);border-color:rgba(248,113,113,.45);color:#fca5a5}
+  .rank{width:22px;flex:0 0 22px;text-align:center;font-size:12.5px;font-weight:800;color:var(--tx3);
+    font-variant-numeric:tabular-nums}
+  .rank.top1{color:#fbbf24}
+  .rank.top2{color:#cbd5e1}
+  .rank.top3{color:#f59e6c}
+
+  .sk{height:13px;border-radius:7px;background:rgba(255,255,255,.08);animation:pl 1.4s ease-in-out infinite}
+  @keyframes pl{0%,100%{opacity:.45}50%{opacity:1}}
+  .spin{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.25);border-top-color:var(--acc);
+    border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  /* ---------- 搜索条 + 建议面板 ---------- */
+  .searchbar{position:relative;display:flex;gap:8px;align-items:center}
+  .searchbar input{
+    flex:1 1 auto;min-width:0;height:44px;padding:0 15px;border-radius:14px;
+    border:1px solid var(--line);background:rgba(255,255,255,.05);font-size:14.5px;
+    transition:border-color .15s,box-shadow .15s,background .15s;
+  }
+  .searchbar input::placeholder{color:var(--tx3)}
+  .searchbar input:focus{outline:none;border-color:rgba(94,234,212,.55);background:rgba(255,255,255,.07);
+    box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .sugpop{
+    display:none;position:absolute;left:0;right:0;top:calc(100% + 7px);z-index:20;
+    border-radius:16px;background:#0d111d;border:1px solid var(--line2);box-shadow:var(--shadow);
+    padding:6px;max-height:52vh;overflow-y:auto;
+  }
+  .sugpop.on{display:block}
+  .sg{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;font-size:13.5px;cursor:pointer}
+  .sg .ico{flex:0 0 auto;opacity:.8}
+  .sg .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sg .txt em{font-style:normal;color:var(--tx3)}
+  .sg:hover,.sg.on{background:rgba(94,234,212,.16);color:var(--tx)}
+
+  /* ---------- 打榜 ---------- */
+  .slist{min-height:0}
+  /* 横向滑动轨道：卡片高度固定，滑多少都不会挤到上面的待播列表 */
+  .shrow{
+    display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;padding:2px 2px 6px;margin:0 -2px;
+    scroll-snap-type:x proximity;overscroll-behavior-x:contain;
+    scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent;cursor:grab;
+  }
+  .shrow::-webkit-scrollbar{height:5px}
+  .shrow::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:4px}
+  .shrow::-webkit-scrollbar-track{background:transparent}
+  .shrow.dragging{cursor:grabbing;scroll-snap-type:none}
+  .shrow img{-webkit-user-drag:none}
+  .schip{flex:0 0 66px;scroll-snap-align:start;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer;
+    border-radius:14px;padding:6px 2px;user-select:none;transition:background .15s,transform .12s}
+  .schip:hover{background:rgba(255,255,255,.06);transform:translateY(-2px)}
+  .sav2{
+    position:relative;width:58px;height:58px;border-radius:50%;display:grid;place-items:center;
+    font-size:20px;font-weight:700;color:#fff;overflow:visible;
+  }
+  .sav2 img{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
+  .schip.live .sav2{box-shadow:0 0 0 3px var(--amb1),0 0 26px -4px var(--amb1)}
+  .srk{
+    position:absolute;right:-4px;bottom:-4px;min-width:20px;height:20px;border-radius:10px;padding:0 5px;
+    display:grid;place-items:center;font-size:11px;font-weight:800;background:#1b2233;color:var(--tx2);
+    border:2px solid #05060b;
+  }
+  .srk.r1{background:#fbbf24;color:#2a1a00}
+  .srk.r2{background:#cbd5e1;color:#10151f}
+  .srk.r3{background:#f59e6c;color:#2a1200}
+  .snm2{font-size:12px;color:var(--tx2);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .shint{font-size:11.5px;color:var(--tx3);margin:7px 2px 0;letter-spacing:.2px}
+  .sempty{padding:18px 8px;text-align:center;font-size:12.5px;color:var(--tx3);line-height:1.7}
+
+  /* ---------- 下班倒计时 ---------- */
+  .offcard{
+    position:relative;flex:0 0 auto;border-radius:var(--r);border:1px solid var(--line);overflow:hidden;
+    padding:15px 18px 14px;background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+  }
+  .offcard::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;
+    background:linear-gradient(90deg,transparent,var(--acc),transparent);opacity:.6}
+  .offhead{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--tx2)}
+  .offhead .lbl{font-weight:700;letter-spacing:.6px}
+  .offmain{display:flex;align-items:flex-end;gap:9px;margin-top:7px}
+  .offnum{
+    font-size:34px;font-weight:800;line-height:1;letter-spacing:-.5px;font-variant-numeric:tabular-nums;
+    font-feature-settings:"tnum";white-space:nowrap;color:var(--tx);
+  }
+  .offcard:not(.rest) .offnum:not(.txt){min-width:132px;text-align:right}
+  .offnum.txt{font-size:26px}
+  .offside{font-size:12px;color:var(--tx2);padding-bottom:9px;white-space:nowrap}
+  .offtrack{position:relative;height:5px;border-radius:5px;background:rgba(255,255,255,.1);margin-top:12px}
+  .offfill{height:100%;border-radius:5px;background:linear-gradient(90deg,var(--acc),var(--acc2));
+    transition:width 1s linear}
+  .offdot{position:absolute;top:50%;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:50%;
+    background:#fff;box-shadow:0 0 0 4px rgba(94,234,212,.28);transition:left 1s linear}
+  .offfoot{display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:var(--tx3)}
+  .offcard.lunch::before{background:linear-gradient(90deg,transparent,var(--warn),transparent)}
+  .offcard.gold{background:linear-gradient(180deg,rgba(251,191,36,.2),rgba(251,191,36,.06));border-color:rgba(251,191,36,.4)}
+  .offcard.gold .offnum{color:#fde68a;text-shadow:0 0 26px rgba(251,191,36,.55)}
+  .offcard.gold .offfill{background:linear-gradient(90deg,#f59e0b,#fde68a)}
+  .offcard.gold::before{background:linear-gradient(90deg,transparent,#fbbf24,transparent)}
+  .offcard.done .offfill{background:linear-gradient(90deg,var(--pri),var(--pri2))}
+  .offcard.done .offnum{color:var(--tx2)}
+  .offcard.rest .offnum,.offcard.before .offnum{color:var(--tx2)}
+  /* 设置面板 → ⏰ 下班倒计时：开关 + 两个时间输入 */
+  .offrow{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .offrow .sw{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 13px;border-radius:14px;
+    border:1px solid var(--line);background:rgba(255,255,255,.05);font-size:13.5px;color:var(--tx2);cursor:pointer;
+    transition:border-color .15s,color .15s,background .15s;flex:0 0 auto}
+  .offrow .sw:hover{border-color:var(--line2);color:var(--tx)}
+  .offrow .sw input{width:15px;height:15px;margin:0;accent-color:var(--acc);cursor:pointer}
+  .offrow input[type=time]{flex:0 0 112px;height:44px;padding:0 11px;border-radius:13px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);color:var(--tx);font-size:14px;font-variant-numeric:tabular-nums;
+    color-scheme:dark}
+  .offrow input[type=time]:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .offrow input[type=time]:disabled{opacity:.45}
+  .offrow .arrow{color:var(--tx3);font-size:13px;flex:0 0 auto}
+  .offrow .btn{flex:0 0 auto;height:44px}
+
+  /* ---------- 聊天室 ---------- */
+  .chatcard{
+    flex:1 1 auto;min-height:0;display:flex;flex-direction:column;border-radius:var(--r);
+    border:1px solid var(--line);background:var(--panel);padding:14px 16px 14px;
+  }
+  .chathead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .chathead h2{margin:0;font-size:13px;font-weight:700;color:var(--tx2);letter-spacing:.4px;white-space:nowrap}
+  .users{font-size:11.5px;color:var(--tx3);margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .chatscroll{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:9px;padding-right:4px}
+  .msg{display:flex;gap:8px;align-items:flex-start}
+  .msg.me{justify-content:flex-end}
+  .msg .avt{
+    width:28px;height:28px;flex:0 0 28px;border-radius:50%;display:grid;place-items:center;font-size:12.5px;font-weight:700;
+    background:linear-gradient(140deg,var(--amb1),var(--amb2));color:#05060b;
+  }
+  .msg .bub{max-width:78%;min-width:0}
+  .msg .who{font-size:10.5px;color:var(--tx3);margin-bottom:3px}
+  .msg.me .who{text-align:right}
+  .msg .txt{
+    padding:9px 12px;border-radius:14px;font-size:13.5px;line-height:1.5;word-break:break-word;
+    background:rgba(255,255,255,.07);border:1px solid var(--line);
+  }
+  .msg.me .txt{background:linear-gradient(140deg,var(--pri),#5b3fe0);border-color:transparent;color:#fff}
+  .msg.sys{justify-content:center}
+  .msg.sys .txt{background:transparent;border:0;color:var(--tx3);font-size:11.5px;padding:2px 8px;text-align:center}
+  .chatbar{display:flex;gap:8px;margin-top:11px}
+  .chatbar input{
+    flex:1 1 auto;min-width:0;height:40px;padding:0 13px;border-radius:13px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);font-size:13.5px;transition:border-color .15s,box-shadow .15s;
+  }
+  .chatbar input:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .chatbar .btn{height:40px;padding:0 15px}
+
+  /* ---------- 横幅 ---------- */
+  #banner:empty{display:none}
+  .banner{
+    background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.32);color:#fecaca;
+    border-radius:14px;padding:11px 14px;font-size:13px;display:flex;gap:9px;align-items:center;
+  }
+  .banner.warn{background:rgba(251,191,36,.1);border-color:rgba(251,191,36,.3);color:#fde68a}
+
+  /* ================= 命令面板（点歌 / NAS 曲库） ================= */
+  .palette{
+    position:fixed;inset:0;z-index:70;display:none;align-items:flex-start;justify-content:center;
+    padding:7vh 18px 24px;background:rgba(3,4,9,.78);
+  }
+  .palette.show{display:flex}
+  @keyframes pIn{from{opacity:0;transform:translateY(-14px) scale(.975)}to{opacity:1;transform:none}}
+  .pbox{
+    width:min(820px,100%);max-height:86vh;display:flex;flex-direction:column;border-radius:26px;
+    background:#0b0e19;border:1px solid var(--line2);box-shadow:0 60px 140px -30px rgba(0,0,0,.95);
+    animation:pIn .18s ease-out;overflow:hidden;
+  }
+  .ptabs{display:flex;align-items:center;gap:8px;padding:14px 18px 0}
+  .ptab{
+    border:1px solid var(--line);background:transparent;color:var(--tx2);border-radius:12px;padding:8px 14px;
+    font-size:13px;font-weight:700;display:inline-flex;align-items:center;gap:6px;
+    transition:background .15s,color .15s,border-color .15s;
+  }
+  .ptab:hover{background:rgba(255,255,255,.07);color:var(--tx)}
+  .ptab.on{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:var(--acc)}
+  .ptab .n{font-size:11px;padding:1px 7px;border-radius:7px;background:rgba(255,255,255,.08);font-variant-numeric:tabular-nums}
+  #libBadge{display:none !important}   /* 页签上已经有数量了，这个徽标是重复信息 */
+  .pclose{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--tx3)}
+  .pbody{flex:1 1 auto;min-height:0;overflow-y:auto;padding:14px 18px 18px}
+  .palette.on-lib .p-song{display:none}
+  .palette:not(.on-lib) #libBody{display:none !important}
+  .p-song .hint{font-size:12px;color:var(--tx3);margin:11px 2px 0;line-height:1.7}
+  .singerHead{
+    display:flex;align-items:center;gap:10px;margin:12px 2px 8px;font-size:13px;font-weight:700;color:var(--tx2);
+  }
+  .singerHead .btn{margin-left:auto}
+  .libsort{display:flex;gap:6px;margin:11px 0 8px;flex-wrap:wrap}
+  .libnote{font-size:12.5px;color:var(--tx2);margin:2px 2px 0;line-height:1.6}
+  .libnote b{color:var(--tx)}
+  .libfoot{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+  .libfoot .path{font-size:11.5px;color:var(--tx3)}
+  .palette.on-chart .p-song{display:none}
+  .palette:not(.on-chart) #chartBody{display:none !important}
+  .cchips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+  .cchips button{
+    border:1px solid var(--line);background:transparent;color:var(--tx2);border-radius:10px;padding:6px 12px;
+    font-size:12.5px;font-weight:700;cursor:pointer;transition:background .15s,color .15s,border-color .15s;
+  }
+  .cchips button:hover{background:rgba(255,255,255,.07);color:var(--tx)}
+  .cchips button.on{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:var(--acc)}
+  .cchips .srcn{opacity:.65;font-weight:400;margin-right:3px}
+
+  /* ================= 设置面板（⚙ 打开，浮层） ================= */
+  .sheet{
+    position:fixed;inset:0;z-index:75;display:flex;align-items:center;justify-content:center;padding:24px 18px;
+    background:rgba(3,4,9,.8);
+  }
+  .sheet .sbox{
+    width:min(620px,100%);max-height:88vh;overflow-y:auto;border-radius:26px;background:#0b0e19;
+    border:1px solid var(--line2);box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:20px 22px 22px;
+    animation:pIn .18s ease-out;
+  }
+  .sheet h2{margin:0 0 14px;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px}
+  .sheet .x{
+    margin-left:auto;width:32px;height:32px;border-radius:11px;border:1px solid var(--line);background:transparent;
+    color:var(--tx2);font-size:15px;display:grid;place-items:center;
+  }
+  .sheet .x:hover{background:rgba(255,255,255,.08);color:var(--tx)}
+  .secttl{font-size:12.5px;font-weight:700;color:var(--tx2);margin:14px 0 9px;letter-spacing:.3px}
+  .secthr{height:1px;background:var(--line);margin:16px 0}
+  .sheet .desc{font-size:12.5px;color:var(--tx2);margin:-4px 0 11px;line-height:1.65}
+  .sheet input{
+    width:100%;height:44px;padding:0 14px;border-radius:13px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);font-size:14px;transition:border-color .15s,box-shadow .15s;
+  }
+  .sheet input:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .sheet .searchbar{flex-wrap:wrap}
+  .sheet .searchbar input{flex:1 1 100%}
+  .sheet .searchbar input.h{flex:1 1 42%}
+  .sheet .msg{font-size:12.5px;margin-top:9px;min-height:16px;color:var(--tx2)}
+  .sheet .admline{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+  .sheet .admline span{font-size:11.5px;color:var(--tx3)}
+
+  /* ================= 弹层（昵称门 / 管理员 / 定时关闭） ================= */
+  .gate{
+    position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;padding:24px;
+    background:rgba(3,4,9,.86);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  }
+  .gate.show{display:flex}
+  @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.975)}to{opacity:1;transform:none}}
+  .gbox{
+    width:min(400px,100%);border-radius:28px;background:#0b0e19;border:1px solid var(--line2);
+    box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:28px 26px 24px;text-align:center;animation:pop .2s ease-out;
+  }
+  .gico{
+    width:60px;height:60px;margin:0 auto 14px;border-radius:20px;display:grid;place-items:center;font-size:28px;
+    background:linear-gradient(140deg,var(--amb1),var(--amb2));box-shadow:0 14px 40px -12px var(--amb1);
+  }
+  .gbox h3{margin:0 0 8px;font-size:19px;font-weight:800}
+  .gbox p{margin:0 0 16px;font-size:13px;color:var(--tx2);line-height:1.65}
+  .gbox input{
+    width:100%;height:48px;padding:0 16px;border-radius:15px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);font-size:16px;text-align:center;font-weight:600;letter-spacing:.5px;
+  }
+  .gbox input:focus{outline:none;border-color:rgba(94,234,212,.6);box-shadow:0 0 0 4px rgba(94,234,212,.14)}
+  .gmsg{min-height:18px;margin:9px 0 12px;font-size:12.5px;color:var(--err)}
+  .gmsg.ok{color:var(--ok)}
+  .gbox .btn{width:100%;height:48px;font-size:15px;border-radius:15px;
+    background:linear-gradient(135deg,var(--pri),#5b3fe0);border-color:transparent;color:#fff;
+    box-shadow:0 12px 34px -12px var(--pri)}
+  .gbox .btn:hover{background:linear-gradient(135deg,#8b6dff,#6b4ff0);box-shadow:0 16px 40px -12px var(--pri)}
+
+  .modal{
+    position:fixed;inset:0;z-index:85;display:none;align-items:center;justify-content:center;padding:24px 18px;
+    background:rgba(3,4,9,.82);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
+  }
+  .modal.show{display:flex}
+  .modal .box{
+    width:min(460px,100%);max-height:88vh;overflow-y:auto;border-radius:26px;background:#0b0e19;
+    border:1px solid var(--line2);box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:22px 22px 20px;
+    animation:pop .2s ease-out;
+  }
+  .modal h3{margin:0 0 8px;font-size:17px;font-weight:800}
+  .modal p{margin:0 0 14px;font-size:12.5px;color:var(--tx2);line-height:1.65}
+  .modal input,.modal select{
+    width:100%;height:44px;padding:0 14px;margin-top:9px;border-radius:13px;border:1px solid var(--line);
+    background:rgba(255,255,255,.05);font-size:14px;
+  }
+  .modal input:focus,.modal select:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
+  .modal .row{display:flex;gap:9px;margin-top:14px}
+  .modal .row button{
+    flex:1;height:44px;border-radius:13px;border:1px solid var(--line);background:rgba(255,255,255,.06);
+    font-size:14px;font-weight:700;transition:background .15s,transform .12s;
+  }
+  .modal .row button:hover{background:rgba(255,255,255,.12)}
+  .modal .row button:active{transform:scale(.97)}
+  .modal .row .pri{background:linear-gradient(135deg,var(--pri),#5b3fe0);border-color:transparent;color:#fff;
+    box-shadow:0 10px 28px -10px var(--pri)}
+  .modal .row .pri:hover{background:linear-gradient(135deg,#8b6dff,#6b4ff0)}
+  .modal .row.three button{font-size:13px;padding:0 6px}
+  .modal .row.timerow input{flex:1;margin-top:0}
+  .modal .msg{font-size:12.5px;margin-top:10px;min-height:16px;color:var(--err)}
+  .modal .linkbtn{
+    background:none;border:0;color:var(--tx2);font-size:12.5px;padding:0;margin-top:12px;
+    text-decoration:underline;text-underline-offset:3px;cursor:pointer;
+  }
+  .modal .linkbtn:hover{color:var(--acc)}
+  .modal .nicklist{max-height:40vh;overflow:auto;margin-top:10px;border-top:1px solid var(--line)}
+  .modal .qqstate{font-size:12px;line-height:1.6;color:var(--tx2);background:rgba(255,255,255,.05);
+    border-radius:11px;padding:9px 11px;margin-top:10px;word-break:break-all}
+  .modal .qqstate b{white-space:nowrap}
+  .modal select{
+    padding-right:34px;-webkit-appearance:none;appearance:none;
+    background:rgba(255,255,255,.05) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23a3adc8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 13px center;
+  }
+  .modal select option{background:#101730;color:var(--tx)}
+  .modal #amQQKey{letter-spacing:0;font-size:13px}
+  .modal #amQQUin{letter-spacing:1px}
+  .qrsect{margin:2px 0 11px}
+  .qrbox{
+    display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:10px;
+    padding:12px;border-radius:13px;background:rgba(255,255,255,.04);border:1px solid var(--line);
+  }
+  .qrbox img{width:150px;height:150px;border-radius:8px;background:#fff;padding:6px;display:block}
+  .qrstat{font-size:12.5px;color:var(--tx2);text-align:center}
+  .qrstat.err{color:var(--warn)}
+  .modal .nrow{display:flex;align-items:center;gap:9px;padding:9px 2px;border-bottom:1px solid rgba(255,255,255,.06)}
+  .modal .nrow:last-child{border-bottom:0}
+  .modal .nrow .nn{font-size:14px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .modal .nrow .nd{font-size:11px;color:var(--tx2);white-space:nowrap;text-align:right;line-height:1.45}
+  .modal .nrow .nrel{
+    background:rgba(244,63,94,.15);color:#fda4af;border:1px solid rgba(244,63,94,.35);
+    border-radius:9px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;flex:none;
+  }
+  .modal .nrow .nrel:hover{background:rgba(244,63,94,.26)}
+  .modal .nempty{padding:12px 2px;font-size:12.5px;color:var(--tx2)}
+  .modal .slpreset{display:flex;gap:8px;margin-top:10px}
+  .modal .slpreset button{flex:1;padding:10px 0;font-size:13px;font-weight:600;border-radius:11px;
+    background:rgba(255,255,255,.08);color:var(--tx);border:0}
+  .modal .slpreset button:hover{background:rgba(124,92,255,.38);box-shadow:0 0 16px -4px rgba(124,92,255,.8)}
+  .modal .slchk{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;color:var(--tx2);cursor:pointer}
+  .modal .slchk input{width:16px;height:16px;min-width:16px;margin:0;padding:0;accent-color:var(--acc)}
+  .modal .row button:disabled{opacity:.42;cursor:default;transform:none}
+
+  /* ---------- toast ---------- */
+  #toast{
+    position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));z-index:95;
+    transform:translateX(-50%) translateY(18px);opacity:0;pointer-events:none;transition:.25s;
+    background:#0d111d;border:1px solid var(--line2);color:var(--tx);
+    padding:12px 20px;border-radius:15px;font-size:13.5px;max-width:88vw;text-align:center;
+    box-shadow:var(--shadow);
+  }
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  #toast.err{border-color:rgba(248,113,113,.5);color:#fecaca}
+  #toast.ok{border-color:rgba(52,211,153,.5);color:#a7f3d0}
+  #toast.warn{border-color:rgba(251,191,36,.5);color:#fde68a}
+
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none !important;transition:none !important}
+  }
+
+  /* ---------- 中等宽度：两列，右列（倒计时+聊天）沉到下面横排 ---------- */
+  @media (max-width:1240px){
+    body{height:auto;min-height:100vh;overflow-y:auto}
+    .stage{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+    .c-mid{grid-column:2;grid-row:1}
+    .col-r{grid-column:1 / -1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+    .hero{min-height:520px}
+    #queue{max-height:340px}
+    .chatscroll{max-height:300px}
+    .sub{max-width:26vw}
+  }
+  /* ---------- 窄屏：单列 ---------- */
+  @media (max-width:860px){
+    .stage{display:block;padding:12px 14px 20px}
+    .stage > *{margin-top:14px}
+    .stage > :first-child{margin-top:0}
+    .col-r{display:block}
+    .col-r > *{margin-top:14px}
+    .col-r > :first-child{margin-top:0}
+    .hero{min-height:0}
+    .disc{width:min(260px,62vw)}
+    #queue{max-height:none}
+    .chatscroll{max-height:46vh}
+    .hd{flex-wrap:wrap;gap:9px;padding:11px 14px 0}
+    .omni{order:-1;flex:1 1 100%}   /* 窄屏：搜索条置顶独占一行，控件在下面一排 */
+    .sub{max-width:46vw}
+    h1{font-size:15px}
+    .logo{width:34px;height:34px;flex:0 0 34px;font-size:17px}
+    .btn{padding:12px 16px}
+    .btn.sm{padding:9px 12px}
+    .votebar{flex-wrap:wrap}
+    .votebar > div:first-child{flex:1 1 100%}
+    .vbtn{flex:1 1 auto}
+    .palette{padding:3vh 10px 14px}
+    .pbox{max-height:92vh;border-radius:20px}
+    .ptabs{padding:12px 12px 0;flex-wrap:wrap}
+    .pbody{padding:12px 12px 14px}
+  }
+  @media (max-width:480px){
+    .hd{gap:6px;padding:10px 12px 0}   /* 一排塞下 logo+标题+5 个控件 */
+    .online{padding:7px 9px}
+    .sub{display:none}          /* 顶栏一排塞不下：引擎状态让位（⚙ 里还能看） */
+    .volbtn .vp{display:none}
+    .me .nick{display:none}
+    .online .lbl{display:none}
+    .shrow{gap:4px}
+    .schip{flex-basis:58px}
+    .sav2{width:52px;height:52px;font-size:18px}
+    .offnum{font-size:28px}
+    .omni kbd{display:none}
+  }
+</style>
+</head>
+<body>
+
+<!-- 氛围灯：两层光晕，颜色由 JS 从当前封面取色写入 --amb1 / --amb2 -->
+<div class="amb" id="amb"><i class="a"></i><i class="b"></i></div>
+
+<header>
+  <div class="hd">
+    <div class="logo">🎵</div>
+    <div class="ttl">
+      <h1>小爱点歌台</h1>
+      <div class="sub" id="engStat"><span class="dot" id="dot"></span><span id="engTxt">连接中…</span></div>
+    </div>
+
+    <button class="omni" id="btnOpenPalette" title="点歌 / 搜 NAS 曲库（快捷键 / 或 Ctrl+K）">
+      <span class="ico">🔍</span><span class="ph">搜歌名 / 歌手，点一下开始点歌</span><kbd>/</kbd>
+    </button>
+
+    <div class="grow"></div>
+    <button class="btn ghost sm slbtn" id="btnSleep" title="定时关闭：到点自动停声">⏱<span id="slTop"></span></button>
+    <div class="online" id="onlineBox" title="聊天室在线人数">💬 <b id="onlineN">0</b><span class="lbl"> 人在线</span></div>
+    <div class="me">
+      <span class="nick" id="meNick">—</span>
+      <button id="btnRename" title="改昵称">✏️</button>
+    </div>
+    <div class="volwrap">
+      <button class="btn ghost sm volbtn" id="btnVol" title="音量（点一下下拉调整）" aria-haspopup="true" aria-expanded="false">
+        <span id="volIco">🔈</span><span class="vp" id="volTxt">15</span>
+      </button>
+      <div class="volpop" id="volPop">
+        <div class="volph"><span>🔈 音量</span><b id="volPct">15</b></div>
+        <div class="vrow">
+          <input type="range" id="vol" min="0" max="100" value="15" aria-label="音量">
+        </div>
+        <div class="vtip" id="volTip">拖动即时生效</div>
+      </div>
+    </div>
+    <button class="btn ghost sm" id="btnSetup" title="连接设置 / 管理员" style="flex:0 0 auto">⚙</button>
+  </div>
+</header>
+
+<div id="banner" style="position:relative;z-index:1;padding:12px 18px 0;max-width:1640px;margin:0 auto;width:100%"></div>
+
+<main class="stage">
+
+  <!-- ============ 舞台：正在播放（封面当主角） ============ -->
+  <section class="hero" id="nowCard">
+    <div id="nowIdle" class="empty hero-idle" style="display:none">
+      <span class="ico">🎵</span><span id="idleHead">现在没有在播放</span>
+      <div id="idleTip" style="margin-top:9px;font-size:13px;color:var(--tx3);line-height:1.6;max-width:320px">去搜一首，点「＋」就会开始</div>
+      <button class="btn" id="btnIdleAdd" style="margin-top:18px">＋ 点歌</button>
+    </div>
+    <div id="nowLive">
+      <div class="hero-top">
+        <span class="livepill">LIVE</span>
+        <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <div class="discwrap">
+        <div class="disc"><div class="cov" id="nowCov">🎵</div></div>
+      </div>
+      <div class="meta hero-meta">
+        <div class="nm" id="nowName">—</div>
+        <div class="ar" id="nowArtist">—</div>
+        <div class="tags" id="nowTags"></div>
+      </div>
+      <div class="bar"><div id="nowBar"></div></div>
+      <div class="barinfo">
+        <span id="nowPos">--:--</span>
+        <span id="nowDur">--:--</span>
+      </div>
+      <div class="votebar" id="voteBar">
+        <div>
+          <div class="vtxt" id="voteTxt">想切歌？点右边投票</div>
+          <div class="vwho" id="voteWho"></div>
+        </div>
+        <button class="vbtn" id="btnVoteSkip">⏭ 投票切歌</button>
+        <button class="vbtn stop" id="btnStop" title="停止播放（所有人都能用）">⏹ 到点了，停止播放吧</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 中列：待播 + 打榜 ============ -->
+  <div class="col c-mid">
+    <div class="card" id="queueCard" style="flex:1 1 auto;display:flex;flex-direction:column">
+      <h2>📋 待播放 <span class="n" id="qn">0</span>
+        <span class="grow"></span>
+        <button class="btn ghost sm" id="btnQueueAdd" style="margin-left:auto">＋ 点歌</button>
+        <button class="btn ghost sm" id="btnClear" style="display:none" title="仅管理员：清空待播列表">清空</button>
+      </h2>
+      <div class="list" id="queue"></div>
+    </div>
+
+    <div class="card" id="singerCard" style="flex:0 0 auto">
+      <h2>🎤 点歌打榜 <span class="n" id="singerN">0</span></h2>
+      <div class="slist" id="singerList"></div>
+    </div>
+  </div>
+
+  <!-- ============ 右列：倒计时 + 聊天室 ============ -->
+  <div class="col col-r">
+    <!-- 下班倒计时：周一到周五 09:00–18:00（午休照常计时，不冻不跳），周六日不上班 -->
+    <div class="offcard" id="offCard">
+      <div class="offhead"><span class="lbl" id="offLbl">离下班</span><span class="day" id="offDay">—</span></div>
+      <div class="offmain"><span class="offnum" id="offNum">--:--:--</span><span class="offside" id="offSide"></span></div>
+      <div class="offtrack"><div class="offfill" id="offFill"></div><i class="offdot" id="offDot"></i></div>
+      <div class="offfoot"><span id="offA">09:00 上班</span><span id="offB">18:00 下班</span></div>
+    </div>
+    <!-- 聊天室 -->
+    <div class="chatcard">
+      <div class="chathead">
+        <h2>💬 聊天室</h2>
+        <span class="users" id="chatUsers">在线 0 人</span>
+      </div>
+      <div class="chatscroll" id="chatScroll">
+        <div class="empty"><span class="ico">💬</span>还没有人说话</div>
+      </div>
+      <div class="chatbar">
+        <input id="chatInput" placeholder="说点什么…（回车发送）" autocomplete="off" maxlength="300">
+        <button class="btn" id="btnSend">发送</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ============ 命令面板：点歌 / NAS 曲库 ============ -->
+<div class="palette" id="palette" role="dialog" aria-label="点歌面板">
+  <div class="pbox">
+    <div class="ptabs">
+      <button class="ptab on" id="tabSong" type="button">🔍 搜歌点歌</button>
+      <button class="ptab" id="btnLibToggle" type="button">💾 NAS 曲库 <span class="n" id="libN">0</span></button>
+      <button class="ptab" id="tabChart" type="button">🏆 榜单</button>
+      <span class="n" id="libBadge" style="display:none;font-size:11px;padding:3px 8px;border-radius:8px;background:rgba(94,234,212,.13);color:var(--acc)">NAS 0 首</span>
+      <div class="pclose"><kbd>Esc</kbd> 关闭</div>
+    </div>
+
+    <div class="pbody">
+      <!-- 搜歌 -->
+      <div class="p-song">
+        <div class="searchbar">
+          <input id="q" placeholder="歌名 / 歌手，回车搜索" autocomplete="off">
+          <button class="btn" id="btnSearch">搜索</button>
+          <!-- 搜索建议面板：挂在整行 .searchbar 上（否则只有按钮那么宽） -->
+          <div class="sugpop" id="qPop" role="listbox"></div>
+        </div>
+        <div class="hint">搜到的歌点「＋」入队；已经在 NAS 里的会标「已在 NAS · 秒播」。点歌手名可以只看 TA 的热歌。</div>
+        <div class="list" id="results"></div>
+      </div>
+
+      <!-- NAS 曲库 -->
+      <div id="libBody" style="display:none">
+        <div class="libnote" id="libStat">播放过的歌会自动存到 NAS，再点同一首歌就不用联网了。</div>
+        <div class="searchbar" style="margin-top:11px">
+          <input id="lq" placeholder="在曲库里搜（不联网）" autocomplete="off">
+          <button class="btn" id="btnLibSearch">搜本地</button>
+        </div>
+        <div class="libsort" id="libSort">
+          <button class="mini" data-sort="recent" title="最近播放 / 最新加入的排前面">最近播放</button>
+          <button class="mini" data-sort="plays" title="按播放次数从多到少排">播放最多</button>
+          <button class="mini" data-sort="added" title="按加入 NAS 的时间排">最新加入</button>
+          <button class="mini" data-sort="name" title="按歌名排">歌名</button>
+        </div>
+        <div class="list" id="libList"></div>
+        <div class="libfoot">
+          <button class="btn ghost sm" id="btnLibRescan">🔄 重扫曲库目录</button>
+          <button class="btn ghost sm" id="btnLibCovers" title="把每首歌的专辑封面都下载到 NAS（之后断网也能显示）">🖼 补封面</button>
+          <span class="path" id="libPath"></span>
+        </div>
+        <div id="libCoverNote" style="font-size:11.5px;color:var(--tx3);margin-top:6px"></div>
+      </div>
+
+      <!-- 榜单（QQ + 网易云官方榜；点歌 = 拿歌名+歌手走五源搜索挑版本入队） -->
+      <div id="chartBody">
+        <div class="cchips" id="chartChips"></div>
+        <div class="hint" style="font-size:12px;color:var(--tx3);margin:0 2px 8px;line-height:1.7">点榜单里的歌 = 拿「歌名 + 歌手」走一遍五源搜索，挑最像的版本入队（NAS 里有的直接秒播）。</div>
+        <div class="list" id="chartList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 设置（⚙ 打开）：连接播放引擎 + 管理员 ============ -->
+<div class="sheet" id="setupCard" style="display:none">
+  <div class="sbox">
+    <h2>⚙️ 设置 <button class="x" id="btnSetupClose" type="button" title="关闭">✕</button></h2>
+    <div class="secttl">🔌 小爱音箱</div>
+    <div class="desc">
+      已配置的音箱显示在下方。换账号、换音箱或重新登录时，走初始化向导完成。
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r2,10px);background:rgba(255,255,255,.03);margin:10px 0 14px">
+      <div style="font-size:22px">🔊</div>
+      <div style="flex:1;min-width:0">
+        <div id="spkName" style="font-weight:600;font-size:14px">未连接</div>
+        <div id="spkMeta" style="font-size:12px;color:var(--tx2,--tx3);margin-top:2px">小米账号 · 直连模式</div>
+      </div>
+      <div id="spkDot" style="width:8px;height:8px;border-radius:50%;background:var(--err);flex:0 0 8px"></div>
+    </div>
+    <button class="btn" id="btnSetupWizard" style="width:100%">🔄 重新配置 / 换账号</button>
+    <div class="msg" id="suMsg"></div>
+
+    <div class="secthr"></div>
+    <div class="secttl">🔒 管理员</div>
+    <div class="desc">
+      解锁后可以：直接切歌（不用投票）、清空待播列表、管理昵称占用、换 QQ 音源凭据。<br>
+      「停止播放」所有人都能按，不需要口令；口令只存这台设备的浏览器里。
+    </div>
+    <div class="admline">
+      <button class="btn ghost sm adm" id="btnAdmin" title="管理员">🔒 解锁管理员</button>
+      <span id="amStat">未解锁</span>
+    </div>
+
+    <div class="secthr"></div>
+    <div class="secttl">⏰ 下班倒计时</div>
+    <div class="desc">
+      右栏那张「离下班」卡片只在这面大屏上有意义：设好上下班时间，倒计时和进度条就按它走（午休照常计入，不冻不跳）。<br>
+      用不上就取消勾选，整张卡会消失、右栏把位置让给聊天室。<b>改这里要先解锁管理员</b>。
+    </div>
+    <div class="offrow">
+      <label class="sw"><input type="checkbox" id="offOn"> 显示这张卡</label>
+      <input type="time" id="offStart" value="09:00" aria-label="上班时间" step="60">
+      <span class="arrow">→</span>
+      <input type="time" id="offEnd" value="18:00" aria-label="下班时间" step="60">
+      <button class="btn sm" id="offSave" type="button">保存</button>
+    </div>
+    <div class="msg" id="offMsg"></div>
+    <div class="secthr"></div>
+    <div class="secttl">🎧 在线音源</div>
+    <div class="desc">
+      点歌时按这个顺序问：前面的搜到就用前面的，后面的只当备胎（同一首多家都给的先挂「备选」，前面放不了自动换源）。<br>
+      某家抽风就单独关掉它，不用动整条链。<b>改这里要先解锁管理员</b>。
+    </div>
+    <div class="offrow" id="srcRows" style="flex-wrap:wrap;gap:10px 14px"></div>
+    <div class="msg" id="srcMsg"></div>
+  </div>
+</div>
+
+<!-- 昵称门：新进来必须先起个唯一昵称 -->
+<div class="gate" id="nickGate">
+  <div class="gbox">
+    <div class="gico">🎵</div>
+    <h3 id="gateTitle">先给自己起个昵称</h3>
+    <p id="gateDesc">聊天室里要靠昵称认人，所以昵称不能重复 —— 被别人用了就得换一个。</p>
+    <input id="gateNick" maxlength="12" placeholder="1-12 个字" autocomplete="off">
+    <div class="gmsg" id="gateMsg"></div>
+    <button class="btn" id="gateGo">进入点歌台</button>
+  </div>
+</div>
+
+<!-- 管理员弹层 -->
+<div class="modal" id="adminModal">
+  <div class="box">
+    <h3 id="amTitle">管理员</h3>
+    <p id="amDesc">只有管理员能停掉全场播放。</p>
+    <input id="amPin" type="password" inputmode="numeric" placeholder="管理员口令" autocomplete="off">
+    <input id="amPin2" type="password" inputmode="numeric" placeholder="再输一次确认" autocomplete="off" style="display:none">
+    <div class="msg" id="amMsg"></div>
+    <button class="linkbtn" id="amNickBtn" style="display:none">👥 管理昵称占用</button>
+    <div class="nicklist" id="amNickList" style="display:none"></div>
+    <button class="linkbtn" id="amQQBtn" style="display:none">🎵 QQ 会员音源</button>
+    <div id="amQQ" style="display:none">
+      <div class="qqstate" id="amQQState">—</div>
+      <input id="amQQKey" type="password" placeholder="qm_keyst（y.qq.com 登录后从 cookie 复制）" autocomplete="off">
+      <input id="amQQUin" inputmode="numeric" placeholder="QQ 号" autocomplete="off">
+      <select id="amQQQ">
+        <option value="320k">320k（推荐，音箱兼容最好）</option>
+        <option value="128k">128k（省空间）</option>
+        <option value="flac">FLAC 无损（约 5 倍体积）</option>
+      </select>
+      <!-- 扫码：qm_keyst 约 24 小时失效，扫码是唯一的无痛续期方式 -->
+      <div class="qrsect">
+        <button class="ghost" id="amQQQrBtn" style="width:100%;height:40px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);font-size:13px;font-weight:600">📱 扫码登录（会员歌播不了就点这里）</button>
+        <div class="qrbox" id="amQQQrBox" style="display:none">
+          <img id="amQQQrImg" alt="QQ 登录二维码">
+          <div class="qrstat" id="amQQQrStat">正在生成二维码…</div>
+          <button class="linkbtn" id="amQQQrRetry">重新生成</button>
+        </div>
+      </div>
+      <div class="row three">
+        <button class="ghost" id="amQQClear">清除</button>
+        <button class="ghost" id="amQQTest">自测</button>
+        <button class="pri" id="amQQSave">保存</button>
+      </div>
+      <div class="msg" id="amQQMsg"></div>
+    </div>
+    <button class="linkbtn" id="amRadioBtn" style="display:none">🎲 随机电台</button>
+    <div id="amRadio" style="display:none">
+      <div class="qqstate" id="amRadioState">—</div>
+      <div class="row three">
+        <button class="ghost" id="amRadioToggle">关闭</button>
+        <button class="ghost" id="amRadioSkip">换一首</button>
+        <button class="ghost" id="amRadioClear">清黑名单</button>
+      </div>
+      <div class="msg" id="amRadioMsg"></div>
+    </div>
+    <div class="row">
+      <button class="ghost" id="amCancel">取消</button>
+      <button class="pri" id="amOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="sleepModal">
+  <div class="box">
+    <h3>⏱ 定时关闭</h3>
+    <p>到点自动停声。<b>队列不会清空</b> —— 明早点一首歌，或按「继续播放」，就接着放。</p>
+    <div class="qqstate" id="slNow">未设定时</div>
+    <div class="slpreset">
+      <button data-min="15">15 分钟</button>
+      <button data-min="30">30 分钟</button>
+      <button data-min="60">1 小时</button>
+      <button data-min="90">1.5 小时</button>
+    </div>
+    <div class="row">
+      <input id="slMin" type="number" min="1" step="1" inputmode="numeric" placeholder="自定义分钟（1~720）">
+      <button class="pri" id="slMinGo" style="flex:0 0 74px">设定</button>
+    </div>
+    <div class="row timerow">
+      <input id="slAt" type="time" aria-label="第一个时间">
+      <input id="slAt2" type="time" aria-label="第二个时间（可不填）">
+    </div>
+    <div class="row">
+      <button class="pri" id="slAtGo">到点关（填两个就每天关两次）</button>
+    </div>
+    <label class="slchk"><input type="checkbox" id="slRepeat">每天重复（填几个时间，就每天关几次）</label>
+    <div class="msg" id="slMsg"></div>
+    <div class="row three">
+      <button class="ghost" id="slResume">继续播放</button>
+      <button class="ghost" id="slCancel">取消定时</button>
+      <button class="ghost" id="slClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+// 每秒重画一次的节点一律走这两个：内容没变就不碰 DOM。
+// 无条件 textContent/innerHTML 赋值会把文本节点（或 <b> 子节点）整个销毁重建，浏览器必须重新排版，
+// 大字号/缩放场景下肉眼看得出「抖」甚至「闪」。
+const setText = (el, v) => { const s = v == null ? '' : String(v); if (el && el.textContent !== s) el.textContent = s; };
+const setHtml = (el, v) => { const s = v == null ? '' : String(v); if (el && el.innerHTML !== s) el.innerHTML = s; };
+
+// ---------- 身份：clientId（本机唯一） + 昵称 ----------
+const CID_KEY = 'jb_client_id';
+const NICK_KEY = 'jb_nick';
+let CID = localStorage.getItem(CID_KEY) || '';
+if (!CID) {
+  CID = (self.crypto && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  localStorage.setItem(CID_KEY, CID);
+}
+let myNick = localStorage.getItem(NICK_KEY) || '';
+/** 服务端确认过的昵称（和 myNick 一致才算"进了聊天室"） */
+let nickOk = false;
+
+function nick(){ return myNick || ''; }
+
+// ---------- 工具 ----------
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+/** 秒 → "7 天" / "12 小时" / "30 分钟"（昵称占用的自动释放文案用） */
+function ttlText(sec){
+  sec = Math.max(0, Math.round(sec || 0));
+  if (!sec) return '永不过期';
+  if (sec >= 86400) return `${Math.round(sec / 86400)} 天`;
+  if (sec >= 3600) return `${Math.round(sec / 3600)} 小时`;
+  if (sec >= 60) return `${Math.round(sec / 60)} 分钟`;
+  return `${sec} 秒`;
+}
+function fmtTime(sec){
+  sec = Math.max(0, Math.round(sec || 0));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return `${m}:${String(s).padStart(2,'0')}`;
+}
+function fmtSize(b){
+  b = Number(b) || 0;
+  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB';
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+  return Math.round(b / 1024) + ' KB';
+}
+function fmtDur(sec){
+  sec = Number(sec) || 0;
+  if (sec >= 3600) return (sec / 3600).toFixed(1) + ' 小时';
+  return Math.round(sec / 60) + ' 分钟';
+}
+function fmtClock(ms){
+  const d = new Date(ms || Date.now());
+  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+let toastTimer = null;
+function toast(msg, kind, ms){
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'show' + (kind ? ' ' + kind : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = ''; }, ms || (kind === 'warn' ? 5200 : 2600));
+}
+
+async function api(path, opt){
+  const r = await fetch(path, opt);
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json().catch(() => ({})) : await r.text();
+  if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
+  return data;
+}
+function post(path, body){
+  return api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {}) });
+}
+
+// ---------- 昵称门 ----------
+let gateOpen = false;
+
+/** reason: 'first' 首次进入 | 'rename' 主动改名 | 'lost' 昵称被服务端判定失效 */
+function openGate(reason){
+  gateOpen = true;
+  $('gateTitle').textContent = reason === 'rename' ? '换个昵称' : '先给自己起个昵称';
+  const ttlSec = (LAST && LAST.nickTtlSec) || 0;
+  const ttlTip = ttlSec ? ` 名字被别人占着也别急 —— 原主人 ${ttlText(ttlSec)}没出现就会自动释放。` : '';
+  $('gateDesc').innerHTML = reason === 'first'
+    ? '聊天室里要靠昵称认人，所以昵称不能重复 —— 被别人用了就得换一个。' + ttlTip
+    : (reason === 'lost'
+      ? '这个昵称在服务端已经不属于你了（可能被别人占了，或原主人太久没用被回收了），重新起一个吧。'
+      : '改完昵称，聊天室里的记录和投票都会跟着新名字走。');
+  $('gateNick').value = reason === 'rename' ? (myNick || '') : '';
+  $('gateMsg').textContent = '';
+  $('gateMsg').className = 'gmsg';
+  $('nickGate').classList.add('show');
+  setTimeout(() => { try { $('gateNick').focus(); $('gateNick').select(); } catch(e){} }, 80);
+}
+function closeGate(){
+  gateOpen = false;
+  $('nickGate').classList.remove('show');
+}
+
+let checkTimer = null;
+let nickChecked = '';   // 上一次服务端确认可用的昵称
+$('gateNick').addEventListener('input', () => {
+  const v = $('gateNick').value.trim();
+  const msg = $('gateMsg');
+  msg.className = 'gmsg';
+  if (!v) { msg.textContent = ''; clearTimeout(checkTimer); return; }
+  if (v === nickChecked) { msg.textContent = '✅ 这个名字可以用'; msg.className = 'gmsg ok'; return; }
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(async () => {
+    try {
+      const r = await api('/api/nick/check?nick=' + encodeURIComponent(v) + '&clientId=' + encodeURIComponent(CID));
+      if ($('gateNick').value.trim() !== v) return; // 用户又改了
+      if (!r.valid) { msg.textContent = `昵称最多 ${r.maxLen} 个字`; return; }
+      if (r.taken) {
+        // 被别人占着 —— 如果那个名字快到期了，顺便说一句，省得白等
+        msg.textContent = r.releasesInSec > 0
+          ? `❌ 这个名字有人用了（原主人 ${ttlText(r.releasesInSec)}内没出现就会自动释放）`
+          : '❌ 这个名字已经有人用了';
+        return;
+      }
+      nickChecked = v;
+      msg.textContent = '✅ 这个名字可以用';
+      msg.className = 'gmsg ok';
+    } catch(e){ /* 查重失败不拦着提交，服务端还会再判一次 */ }
+  }, 380);
+});
+$('gateNick').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('gateGo').click(); });
+$('btnRename').onclick = () => openGate(myNick ? 'rename' : 'first');
+
+$('gateGo').onclick = async () => {
+  const v = $('gateNick').value.trim();
+  const msg = $('gateMsg');
+  const btn = $('gateGo');
+  if (!v) { msg.textContent = '昵称不能为空'; msg.className = 'gmsg'; return; }
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span>';
+  msg.className = 'gmsg';
+  msg.textContent = '';
+  try {
+    const r = await post('/api/nick/claim', { clientId: CID, nick: v });
+    myNick = r.nick;
+    localStorage.setItem(NICK_KEY, myNick);
+    nickOk = true;
+    paintMe();
+    closeGate();
+    toast(`欢迎，${myNick}`, 'ok');
+    live();
+    refresh();
+  } catch (e) {
+    msg.className = 'gmsg';
+    msg.textContent = '❌ ' + e.message;
+    if (/有人用|已经/.test(e.message)) nickChecked = '';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '进入点歌台';
+  }
+};
+
+function paintMe(){
+  setText($('meNick'), nickOk ? myNick : (myNick ? myNick + '（未确认）' : '—'));
+}
+
+// ---------- 聊天室 ----------
+let chatSince = 0;
+let chatMsgs = [];
+let chatUsers = [];
+let chatAtBottom = true;
+
+// 进度条防跳用的缓存（服务端已做平滑，这里只是第二道保险）：
+// 同一首歌内接口偶发报 0 时，不要真的把进度条和秒数抹掉。
+let nowKey = '';       // 当前曲目的标识（换了就重置）
+let nowPosCache = 0;   // 这首歌见过的最大进度（秒）
+let nowTagsCache = ''; // 标签区的 HTML 缓存（内容没变就不重写 DOM）
+
+$('chatScroll').addEventListener('scroll', () => {
+  const el = $('chatScroll');
+  chatAtBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < 40;
+});
+
+function scrollChatToEnd(){
+  const el = $('chatScroll');
+  el.scrollTop = el.scrollHeight;
+}
+
+function renderChat(){
+  const box = $('chatScroll');
+  if (!chatMsgs.length) {
+    box.innerHTML = '<div class="empty"><span class="ico">💬</span>还没有人说话</div>';
+    return;
+  }
+  box.innerHTML = chatMsgs.map((m) => {
+    if (m.kind === 'sys') {
+      return `<div class="msg sys"><div class="bub"><div class="txt">${esc(m.text)}</div></div></div>`;
+    }
+    const mine = m.clientId === CID;
+    const ini = esc((m.nick || '?').slice(0, 1));
+    return `<div class="msg${mine ? ' me' : ''}">
+      ${mine ? '' : `<div class="avt">${ini}</div>`}
+      <div class="bub">
+        <div class="who">${esc(m.nick || '匿名')} · ${fmtClock(m.at)}</div>
+        <div class="txt">${esc(m.text)}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderChatUsers(){
+  const el = $('chatUsers');
+  if (!chatUsers.length) { setText(el, '等待有人进来…'); return; }
+  const names = chatUsers.map((u) => u.isMe ? '我(' + u.nick + ')' : u.nick).join('、');
+  setText(el, `在线 ${chatUsers.length} 人：${names}`);
+  if (el.title !== names) el.title = names;
+}
+
+async function live(){
+  // 还没起昵称 → 不心跳（不然会以"无昵称"混进在线列表）
+  if (gateOpen) return;
+  try {
+    const r = await post('/api/live', { clientId: CID, nick: myNick, since: chatSince });
+    if (r.needNick) {
+      nickOk = false;
+      paintMe();
+      openGate(myNick ? 'lost' : 'first');
+      return;
+    }
+    nickOk = true;
+    paintMe();
+
+    // 昵称被服务端规范化过（去了多余空格）→ 同步本地
+    if (r.me && r.me.nick && r.me.nick !== myNick) {
+      myNick = r.me.nick;
+      localStorage.setItem(NICK_KEY, myNick);
+      paintMe();
+    }
+
+    const inc = (r.msgs || []).filter((m) => m.id > chatSince);
+    if (inc.length) {
+      chatSince = inc[inc.length - 1].id;
+      chatMsgs = chatMsgs.concat(inc);
+      if (chatMsgs.length > 300) chatMsgs = chatMsgs.slice(-300);
+      renderChat();
+      if (chatAtBottom) scrollChatToEnd();
+    } else if (r.seq && r.seq < chatSince) {
+      // 服务端清过记录/重启换过 seq → 全量重来
+      chatSince = 0; chatMsgs = []; renderChat();
+    }
+
+    chatUsers = r.users || [];
+    renderChatUsers();
+    setText($('onlineN'), r.online || 0);
+    paintVote(r.vote, r.online);
+  } catch (e) { /* 轮询失败静默，下一轮再试 */ }
+}
+
+async function sendChat(){
+  const inp = $('chatInput');
+  const text = inp.value.trim();
+  if (!text) return;
+  if (!nickOk) { openGate('first'); return; }
+  inp.value = '';
+  try {
+    await post('/api/chat/send', { clientId: CID, text });
+    chatAtBottom = true;
+    live();
+  } catch (e) {
+    inp.value = text;
+    toast('发送失败：' + e.message, 'err');
+  }
+}
+$('btnSend').onclick = sendChat;
+$('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
+
+// ---------- 投票切歌 ----------
+let lastVote = null;
+
+function paintVote(vote, online){
+  const v = vote || {};
+  lastVote = v;
+  const votedByMe = !!(v.voters || []).some((x) => x.clientId === CID);
+  const total = v.votes || 0;
+  const need = v.need || 1;
+
+  // 底栏已移除（2026-11-04）：票数只在「正在播放」卡片的投票条上显示
+
+  // 正在播放卡片里的投票条
+  const txt = $('voteTxt');
+  const who = $('voteWho');
+  const names = (v.voters || []).map((x) => x.nick).join('、');
+  if (!v.qid) {
+    setText(txt, '当前没有在播的歌');
+    setText(who, '');
+  } else if (v.enabled === false) {
+    setText(txt, '投票切歌已关闭，点一下直接切');
+    setText(who, '');
+  } else {
+    const left = Math.max(0, need - total);
+    // 两套措辞宽度差 33px：以前 need<=1 单独一套，在线人数一抖 need 1↔2 → 红色按钮左右横跳 32px
+    setHtml(txt, left
+      ? `切歌还差 <b>${left}</b> 票（${total}/${need}）`
+      : `票数已够（${total}/${need}）`);
+    setText(who, voteNeedIsOne(need) ? names : (names ? '已投：' + names : ''));
+  }
+  const bv = $('btnVoteSkip');
+  setText(bv, votedByMe ? '🗳 撤票' : '⏭ 投票切歌');
+  const bvt = votedByMe ? '你已投票，再点一次撤票' : '投一票切歌（超过聊天室半数即切）';
+  if (bv.title !== bvt) bv.title = bvt;
+  bv.classList.toggle('voted', votedByMe);
+}
+function voteNeedIsOne(n){ return n <= 1; }
+
+async function doSkip(){
+  if (!nickOk) { openGate('first'); return; }
+  const btn = $('btnVoteSkip');
+  btn.disabled = true;
+  try {
+    const r = await post('/api/skip', { clientId: CID, nick: myNick, pin: adminPin || '' });
+    if (r.mode === 'direct') toast('已切歌', 'ok');
+    else if (r.switched) toast('票数过半，已切歌', 'ok');
+    else {
+      const voted = (r.voters || []).some((x) => x.clientId === CID);
+      toast(voted ? `已投票 ${r.votes}/${r.need}，还差 ${Math.max(0, r.need - r.votes)} 票`
+                  : `已撤票，现在 ${r.votes}/${r.need}`, voted ? 'ok' : 'warn');
+    }
+    paintVote(r, r.online);
+    setTimeout(refresh, 300);
+  } catch (e) {
+    toast('切歌失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+$('btnVoteSkip').onclick = doSkip;
+
+// ---------- 搜索 ----------
+// 回车：建议面板开着且已用方向键选中某项 → 用那一项；否则直接搜关键词
+$('q').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (sugIdx >= 0 && $('qPop').classList.contains('on')) {
+    e.preventDefault();
+    pickSug(sugIdx);
+    return;
+  }
+  doSearch();
+});
+$('btnSearch').onclick = doSearch;
+
+// ---------- 搜索建议（边打字边给候选）----------
+// 规则：建议只是锦上添花 —— 接口失败/超时一律静默，绝不弹错误打断点歌。
+let sugTimer = null;
+let sugSeq = 0;
+let sugItems = [];
+let sugIdx = -1;
+
+function closeSug() {
+  const pop = $('qPop');
+  if (!pop) return;
+  pop.classList.remove('on');
+  pop.innerHTML = '';
+  sugItems = [];
+  sugIdx = -1;
+}
+
+function paintSug() {
+  const pop = $('qPop');
+  if (!pop) return;
+  if (!sugItems.length) return closeSug();
+  pop.innerHTML = sugItems.map((it, i) => {
+    const isSinger = it.type === 'singer';
+    const label = isSinger
+      ? `${esc(it.name)}`
+      : `${esc(it.name)}${it.artist ? `<em> · ${esc(it.artist)}</em>` : ''}`;
+    return `<div class="sg${i === sugIdx ? ' on' : ''}" data-i="${i}" role="option">
+      <span class="ico">${isSinger ? '🎤' : '🎵'}</span>
+      <span class="txt">${label}</span>
+    </div>`;
+  }).join('');
+  pop.classList.add('on');
+  pop.querySelectorAll('.sg').forEach((el) => {
+    // 用 mousedown 抢在 input 的 blur 之前，否则点击还没生效面板就被关掉了
+    el.onmousedown = (e) => {
+      e.preventDefault();
+      pickSug(+el.dataset.i);
+    };
+  });
+}
+
+function pickSug(i) {
+  const it = sugItems[i];
+  if (!it) return;
+  closeSug();
+  if (it.type === 'singer') {
+    $('q').value = it.name;
+    loadSinger(it.mid, it.name);
+    return;
+  }
+  $('q').value = it.artist ? `${it.name} ${it.artist}` : it.name;
+  doSearch();
+}
+
+async function fetchSug(kw) {
+  const seq = ++sugSeq;
+  try {
+    const d = await api('/api/suggest?q=' + encodeURIComponent(kw));
+    if (seq !== sugSeq) return; // 用户已经改了输入，丢掉过期响应
+    sugItems = (d.items || []).slice(0, 8);
+    sugIdx = -1;
+    paintSug();
+  } catch {
+    /* 静默：建议挂了不影响搜索 */
+  }
+}
+
+$('q').addEventListener('input', () => {
+  const kw = $('q').value.trim();
+  clearTimeout(sugTimer);
+  if (!kw) return closeSug();
+  sugTimer = setTimeout(() => fetchSug(kw), 250);
+});
+$('q').addEventListener('keydown', (e) => {
+  const pop = $('qPop');
+  if (!pop || !pop.classList.contains('on')) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    sugIdx = e.key === 'ArrowDown'
+      ? Math.min(sugItems.length - 1, sugIdx + 1)
+      : Math.max(0, sugIdx - 1);
+    paintSug();
+  } else if (e.key === 'Escape') {
+    closeSug();
+  }
+});
+$('q').addEventListener('blur', () => setTimeout(closeSug, 130));
+document.addEventListener('click', (e) => {
+  const pop = $('qPop');
+  if (!pop || !pop.classList.contains('on')) return;
+  if (!$('q').contains(e.target) && !pop.contains(e.target)) closeSug();
+});
+
+let searching = false;
+async function doSearch(){
+  const kw = $('q').value.trim();
+  if (!kw) return toast('请输入歌名或歌手');
+  if (searching) return;
+  searching = true;
+  const btn = $('btnSearch');
+  btn.innerHTML = '<span class="spin"></span>';
+  btn.disabled = true;
+  $('results').innerHTML = Array.from({length:4}).map(() => `
+    <div class="row"><div class="cov"></div><div class="meta">
+      <div class="sk" style="width:58%"></div><div class="sk" style="width:34%;margin-top:7px;height:11px"></div>
+    </div><div style="width:36px"></div></div>`).join('');
+  try {
+    const d = await api('/api/search?q=' + encodeURIComponent(kw));
+    renderResults(d.results || [], d);
+  } catch (e) {
+    $('results').innerHTML = `<div class="empty"><span class="ico">😵</span>搜索失败：${esc(e.message)}</div>`;
+  } finally {
+    searching = false;
+    btn.textContent = '搜索';
+    btn.disabled = false;
+  }
+}
+
+/** 歌手名做成可点的：点了就列出 TA 的热歌（没有 singerMid 就只显示文字） */
+function artistHtmlOf(s){
+  const txt = esc(s.artist || '未知歌手');
+  if (!s.singerMid) return txt;
+  const first = (s.artist || '').split(' / ')[0];
+  return `<a class="arLink" data-mid="${esc(s.singerMid)}" data-name="${esc(first)}" title="看 ${esc(first)} 的热歌">${txt}</a>`;
+}
+
+/**
+ * 封面地址
+ * ------------------------------------------------------------
+ * 在线结果有 QQ 的 album.mid（picId）→ 走 CDN；
+ * 本地缓存 / 曲库条目没有 picId → 走 /api/cover?local=<key>，后端从音频文件里读内嵌封面
+ * （FLAC 的 PICTURE / MP3 的 ID3 APIC），断网也能显示。
+ * backfill=1 才允许后端回查 QQ 找专辑图 —— 只给「正在播放」用，列表上百行不去打搜索接口。
+ * 两者都没有才回落占位图标。
+ */
+function coverSrcOf(s, backfill){
+  if (!s) return '';
+  if (s.picId) return `/api/cover?id=${encodeURIComponent(s.picId)}`;
+  const k = s.localKey || s.key || '';
+  if (!k) return '';
+  return `/api/cover?local=${encodeURIComponent(k)}` + (backfill ? '&backfill=1' : '');
+}
+
+/**
+ * 正在播放卡片的封面：只在"换歌"或"封面地址变了"时重建 <img>，
+ * 否则每 2 秒的 refresh 都会把图片节点换掉，视觉上会闪。
+ */
+let nowCovSig = '';
+function paintNowCover(c){
+  const el = $('nowCov');
+  const src = c ? coverSrcOf(c, true) : '';
+  const sig = c ? `${c.qid || c.name || ''}|${src}` : '';
+  if (sig === nowCovSig) return;
+  nowCovSig = sig;
+  el.innerHTML = src
+    ? `<img src="${src}" alt="" onerror="this.parentNode.innerHTML='🎵'">`
+    : '🎵';
+}
+
+function rowHtml(s, i){
+  const covSrc = coverSrcOf(s);
+  const cov = covSrc
+    ? `<img class="cov" loading="lazy" src="${covSrc}" onerror="this.outerHTML='<div class=&quot;cov&quot;>🎵</div>'">`
+    : `<div class="cov">🎵</div>`;
+  const tags = [];
+  if (s.local) tags.push('<span class="tag ok">NAS 曲库</span>');
+  else if (s.cached) tags.push('<span class="tag ok">已在 NAS · 秒播</span>');
+  tags.push(`<span class="tag${s.local ? '' : ' p'}">${esc(sourceName(s.source))}</span>`);
+  if (s.duration) tags.push(`<span class="tag">${fmtTime(s.duration)}</span>`);
+  if (s.album) tags.push(`<span class="tag">${esc(s.album)}</span>`);
+  return `<div class="row">
+      ${cov}
+      ${metaBlock(s.name, artistHtmlOf(s), tags.join(''))}
+      <button class="add" data-i="${i}" title="点这首歌">＋</button>
+    </div>`;
+}
+
+function bindResultRows(list){
+  $('results').querySelectorAll('.add').forEach(b => {
+    b.onclick = () => enqueue(list[+b.dataset.i], b);
+  });
+  $('results').querySelectorAll('.arLink').forEach(a => {
+    a.onclick = (e) => { e.preventDefault(); loadSinger(a.dataset.mid, a.dataset.name); };
+  });
+}
+
+function renderResults(list, meta){
+  if (!list.length) {
+    const w = meta && meta.warning, kw = $('q').value.trim();
+    const retry = '<br><button id="btnRetry" style="margin-top:10px;padding:7px 16px;border:1px solid #57448e;'
+      + 'border-radius:10px;background:#271c46;color:#cbb8ff;font-size:13px;cursor:pointer">再试一次</button>';
+    $('results').innerHTML = '<div class="empty"><span class="ico">' + (w ? '⏳' : '🔎') + '</span>'
+      + (w ? esc(w) : '没搜到，换个关键词试试') + (w ? retry : '') + '</div>';
+    if (w) {
+      const b = $('btnRetry');
+      if (b) b.addEventListener('click', doSearch);
+      // 限流窗口几秒到几十秒，只自动补一次，不猛撞音源
+      if (meta && meta.retryable) setTimeout(() => {
+        if ($('q').value.trim() === kw && $('btnRetry')) doSearch();
+      }, 8000);
+    }
+    return;
+  }
+  const head = (meta && meta.warning
+      ? `<div style="font-size:12px;color:var(--warn);margin:2px 2px 4px">⏳ ${esc(meta.warning)}</div>` : '')
+    + ((meta && meta.localCount)
+      ? `<div style="font-size:12px;color:var(--ok);margin:2px 2px 4px">💾 ${meta.localCount} 首 NAS 里已经有，点歌秒播（不占音源额度）</div>`
+      : '');
+  $('results').innerHTML = head + list.map(rowHtml).join('');
+  bindResultRows(list);
+}
+
+/** 通用列表渲染（歌手热歌等非搜索场景复用同一套行样式） */
+function renderSongList(list, headHtml){
+  if (!list.length) {
+    $('results').innerHTML = (headHtml || '') + '<div class="empty"><span class="ico">🔎</span>没有可播的曲目</div>';
+    return;
+  }
+  $('results').innerHTML = (headHtml || '') + list.map(rowHtml).join('');
+  bindResultRows(list);
+}
+
+/** 按歌手听：点歌手名 / 点建议里的歌手 → 在结果区列出 TA 的热歌 */
+async function loadSinger(mid, name){
+  if (!mid && !name) return;
+  $('results').innerHTML = Array.from({length:4}).map(() => `
+    <div class="row"><div class="cov"></div><div class="meta">
+      <div class="sk" style="width:58%"></div><div class="sk" style="width:34%;margin-top:7px;height:11px"></div>
+    </div><div style="width:36px"></div></div>`).join('');
+  try {
+    // 没 mid 就只传名字，服务端自己反查（点头像那条路拿不到 mid 也能用）
+    const qs = `n=20&name=${encodeURIComponent(name || '')}` + (mid ? `&mid=${encodeURIComponent(mid)}` : '');
+    const d = await api('/api/singer/songs?' + qs);
+    const list = d.songs || [];
+    const head = `<div class="singerHead">
+        <span>🎤 ${esc(name || '该歌手')} · 热歌 ${list.length} 首</span>
+        <button class="btn ghost sm" id="btnBackSearch">← 返回搜索</button>
+      </div>`;
+    renderSongList(list, head);
+    const back = $('btnBackSearch');
+    if (back) back.onclick = () => { $('q').value = name || ''; doSearch(); };
+  } catch (e) {
+    $('results').innerHTML = `<div class="empty"><span class="ico">😵</span>热歌拉取失败：${esc(e.message)}</div>`;
+  }
+}
+
+// 音源只剩自建 QQ 与本地曲库；不在表里的源原样显示 id
+// 不在表里的源原样显示 id，避免维护一张永远对不上的映射
+const SOURCE_NAMES = { local: '本地曲库', qq: 'QQ音乐', kugou: '酷狗', kuwo: '酷我', migu: '咪咕', netease: '网易云' };
+function sourceName(s){ return SOURCE_NAMES[s] || s; }
+
+/**
+ * 歌曲行的「歌名 / 歌手 / 标签」三件套 —— 搜索结果、NAS 曲库、待播放列表共用。
+ * @param artistHtml 歌手行内容（自带转义；待播放会拼上点歌人）
+ * @param tagsHtml   标签行内容
+ * @param extraHtml  插在标签行之后（只有待播放用它显示取源失败原因）
+ */
+function metaBlock(name, artistHtml, tagsHtml, extraHtml) {
+  return `<div class="meta">
+        <div class="nm">${esc(name)}</div>
+        <div class="ar">${artistHtml}</div>
+        <div class="tags">${tagsHtml}</div>
+        ${extraHtml || ''}
+      </div>`;
+}
+
+async function enqueue(song, btn){
+  if (!nickOk) { openGate('first'); return; }
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
+  try {
+    const r = await post('/api/enqueue', { song, requester: myNick });
+    const n = r && r.queueLength ? r.queueLength : 0;
+    if (r && r.cached) {
+      toast(`《${song.name}》NAS 里已有，立即播放`, 'ok');
+    } else {
+      const wait = r && r.cooldownLeftSec ? r.cooldownLeftSec : 0;
+      if (wait > 0) toast(`《${song.name}》已排队（第 ${n} 位）｜音源限流中，约 ${wait} 秒后自动开始`, 'warn');
+      else toast(`已加入播放列表（第 ${n} 位）：《${song.name}》`, 'ok');
+    }
+    refresh();
+    live();
+  } catch (e) {
+    toast('点歌失败：' + e.message, 'err');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '＋'; }
+  }
+}
+
+// ---------- 状态渲染 ----------
+let LAST = null;
+
+/**
+ * 待播放列表只在「内容真的变了」时才重建 DOM。
+ * 原因：refresh() 每 2 秒跑一次，原来不管有没有变化都 innerHTML 整块重写 ——
+ * 每次重写都会把鼠标悬停的高亮、页面上选中的文字一起抹掉，
+ * 于是光标停在哪一行、那一行就每 2 秒闪一下（11-04 用户反馈"会闪动"）。
+ */
+let queueHtmlCache = '';
+function paintQueueHtml(html){
+  if (html === queueHtmlCache) return;
+  queueHtmlCache = html;
+  $('queue').innerHTML = html;
+}
+
+async function refresh(){
+  let d;
+  try {
+    d = await api('/api/state');
+    LAST = d;
+    // 定时关闭：用服务端 leftSec 校准本地倒计时（每秒递减由 paintSleep 自己走）
+    syncSleep(d.sleep);
+    // 音量：多设备/多标签页改了音量，这里的下拉跟着走（正在拖的时候不动）
+    if (typeof d.volume === 'number' && !volDirty) paintVol(d.volume);
+    // 管理员弹层里的音源面板开着就跟着刷新状态
+    if ($('amQQ').style.display !== 'none') paintQQ();
+    if ($('amRadio').style.display !== 'none') paintRadio();
+  } catch {
+    if ($('dot').className !== 'dot off') $('dot').className = 'dot off';
+    setText($('engTxt'), '服务未响应');
+    return;
+  }
+
+  // 引擎状态
+  const ok = d.engineOk;
+  const dotCls = 'dot ' + (ok ? 'on' : 'off');
+  if ($('dot').className !== dotCls) $('dot').className = dotCls;
+  setText($('engTxt'), ok
+    ? `已连接 · ${d.device ? d.device.name : '音箱'}${d.device && d.device.hardware ? ' [' + d.device.hardware + ']' : ''}`
+    : (d.engineErr || '播放引擎未就绪'));
+
+  // 警告条
+  let banner = '';
+  if (!ok) {
+    banner = `<div class="banner">⚠️ 播放引擎未就绪：${esc(d.engineErr || '未配置')}
+      <button class="btn ghost sm" id="btnRetry" style="margin-left:auto;flex:0 0 auto">重试</button></div>`;
+  } else if (d.devices && d.devices.length && !d.devices.some(x => x.managed) && d.engine === 'mina') {
+    banner = `<div class="banner warn">⚠️ 音箱未启用设备管理，请在设置向导中重新选择设备。</div>`;
+  } else if (d.notice) {
+    const isErr = d.notice.level === 'err';
+    banner = `<div class="banner${isErr ? '' : ' warn'}">${isErr ? '⛔' : '⏳'} ${esc(d.notice.text)}</div>`;
+  }
+  const bEl = $('banner');
+  if (bEl.innerHTML !== banner) {
+    bEl.innerHTML = banner;
+    const rb = $('btnRetry');
+    if (rb) rb.onclick = async () => {
+      rb.innerHTML = '<span class="spin"></span>';
+      try { await api('/api/engine/retry', {method:'POST'}); } catch {}
+      setTimeout(refresh, 600);
+    };
+  }
+
+  // 首次配置引导：跳到专属初始化页
+  fillSetup(d);
+  if (d.needSetup) { location.href = '/setup.html'; return; }
+
+  // 在线人数 / 投票（state 里也有，live 拿不到时兜底）
+  if (typeof d.online === 'number') setText($('onlineN'), d.online);
+  if (d.vote) paintVote(d.vote, d.online);
+
+  // 歌手榜（后端按曲库 plays 聚合，内部有 3 秒缓存）
+  if (d.singers) paintSingers(d.singers);
+
+  // NAS 曲库概况
+  const lib = d.library || { count: 0, bytes: 0, durationSec: 0, dir: '' };
+  setText($('libN'), lib.count);
+  const badge = $('libBadge');
+  badge.style.display = lib.count ? '' : 'none';
+  setText(badge, `NAS ${lib.count} 首`);
+  setHtml($('libStat'), lib.count
+    ? `已缓存 <b style="color:var(--tx)">${lib.count}</b> 首 · 占 ${fmtSize(lib.bytes)}`
+      + (lib.durationSec ? ` · 约 ${fmtDur(lib.durationSec)}` : '')
+      + (d.preferCache === false ? ' <span style="color:var(--warn)">（缓存优先已关）</span>' : '')
+    : '播放过的歌会自动存到 NAS，再点同一首歌就不用联网了。');
+  setText($('libPath'), lib.dir || '');
+  if (libOpen && lib.count !== libShown) loadLibrary($('lq').value.trim(), { silent: true });
+
+  // 正在播放（卡片常驻：没歌时切到占位，不隐藏整张卡）
+  const c = d.current;
+  if (c) {
+    $('nowIdle').style.display = 'none';
+    $('nowLive').style.display = '';
+    // 封面（QQ 结果走 CDN，本地文件走内嵌封面；同一首不重复重建 img，免得每 2 秒闪）
+    paintNowCover(c);
+    setText($('nowName'), c.name);
+    setText($('nowArtist'), c.artist || '未知歌手');
+    const tags = [];
+    tags.push(`<span class="tag">${esc(sourceName(c.source))}</span>`);
+    // 随机电台是系统自己挑的，别写成"随机电台 点的"
+    if (c.radio) tags.push('<span class="tag p">🎲 随机电台</span>');
+    else if (c.requester) tags.push(`<span class="tag p">${esc(c.requester)} 点的</span>`);
+    if (c.fromCache) tags.push('<span class="tag ok">本地缓存</span>');
+    if (c.status === 'playing') tags.push('<span class="tag ok">播放中</span>');
+    else if (c.status === 'downloading') tags.push('<span class="tag w">下载中 ' + (c.progress|0) + '%</span>');
+
+    const st = d.status || {};
+    const totalSec = (st.duration > 0 && (!c.duration || st.duration >= c.duration * 0.5))
+      ? st.duration : (c.duration || 0);
+
+    // 同一首歌内进度只增不减：接口偶尔报 0（idle 闪烁）时沿用缓存值，不让进度条来回跳。
+    const songKey = c.qid || c.name;
+    if (songKey !== nowKey) { nowKey = songKey; nowPosCache = 0; }
+    let posSec = st.position || 0;
+    if (posSec <= 0 && nowPosCache > 0 && c.status === 'playing') posSec = nowPosCache;
+    else if (posSec > nowPosCache) nowPosCache = posSec;
+
+    const pct = totalSec > 0
+      ? Math.min(100, (posSec / totalSec) * 100)
+      : (c.status === 'playing' ? 6 : (c.progress | 0) * .6);
+    $('nowBar').style.width = Math.max(2, pct) + '%';
+    // 知道总时长之后就显示具体秒数（起播时是 0:00），不再闪 --:--
+    setText($('nowPos'), (totalSec > 0 || posSec > 0) ? fmtTime(posSec) : '--:--');
+    setText($('nowDur'), totalSec ? fmtTime(totalSec) : '--:--');
+    // 时长不再塞进标签（进度条右侧已经有 5:49，重复），少一个标签才不会挤到换行
+    const tagsHtml = tags.join('');
+    if (tagsHtml !== nowTagsCache) { nowTagsCache = tagsHtml; $('nowTags').innerHTML = tagsHtml; }
+  } else {
+    const r = d.radio || {};
+    paintNowCover(null);
+    $('nowIdle').style.display = '';
+    $('nowLive').style.display = 'none';
+    // 有电台兜底时"现在没有在播放"只是一瞬间的事，别让用户以为坏了
+    const picking = r.on !== false && !r.paused && r.libCount > 0;
+    $('idleHead').textContent = picking ? '马上就来' : '现在没有在播放';
+    $('idleTip').textContent = r.on === false
+      ? '去左边搜一首，点「＋」就会开始'
+      : (r.paused
+        ? ((d.stop && d.stop.by ? `刚才 ${d.stop.by} 按了停止` : '随机电台暂停中') + ' —— 点一首歌就会恢复')
+        : (r.libCount ? '随机电台正在挑下一首…' : 'NAS 曲库还是空的，先点几首攒起来'));
+  }
+
+  // 播放列表
+  setText($('qn'), d.queue.length);
+  if (!d.queue.length) {
+    const r = d.radio || {};
+    const cooling = d.cooldownLeftSec > 0;
+    // 队列空时的解释优先级：限流 > 别的提示 > 电台状态。
+    // 这一句很关键：否则用户看到"队列空了"会以为坏了，其实是电台在接手。
+    const why = cooling
+      ? `音源正在限流，约 ${d.cooldownLeftSec} 秒后自动恢复`
+      : (d.notice ? esc(d.notice.text)
+        : (r.available ? `队列播空就会自动随机播放 NAS 曲库（${r.libCount} 首），想听什么直接点也一样优先`
+          : (r.on === false ? '随机电台已关闭，队列播完就停'
+            : (r.paused ? '随机电台暂停中 —— 点一首歌就会恢复'
+              : (r.libCount ? '' : 'NAS 曲库还是空的，点几首歌攒起来就会自动循环了')))));
+    const ico = cooling ? '⏳' : (r.available ? '🎲' : '🎧');
+    const head = r.available && !cooling ? '队列空了，随机电台接手' : '播放列表暂时是空的';
+    paintQueueHtml(why
+      ? `<div class="empty"><span class="ico">${ico}</span>${head}
+           <div style="margin-top:7px;font-size:12.5px;color:var(--tx3);line-height:1.55">${why}</div>
+         </div>`
+      : `<div class="empty"><span class="ico">${ico}</span>还没人点歌，搜一首吧</div>`);
+  } else {
+    paintQueueHtml(d.queue.map((q, i) => {
+      const retrying = q.status === 'pending' && q.tries > 0;
+      const waiting = retrying && d.retryInSec > 0;
+      let tagCls, tagTxt;
+      if (q.status === 'ready') { tagCls = 'ok'; tagTxt = '已就绪'; }
+      else if (q.status === 'failed') { tagCls = 'e'; tagTxt = '失败'; }
+      else if (q.status === 'prefetching') { tagCls = 'w'; tagTxt = '预热中'; }
+      else if (q.status === 'downloading') { tagCls = 'w'; tagTxt = '下载中'; }
+      else if (retrying) {
+        tagCls = 'w';
+        tagTxt = waiting ? `等待重试 · ${d.retryInSec}s（第 ${q.tries + 1}/${d.maxTries || 5} 次）`
+                         : `重试中（第 ${q.tries + 1}/${d.maxTries || 5} 次）`;
+      } else { tagCls = ''; tagTxt = '排队中'; }
+      const why = retrying && q.lastError
+        ? `<div class="ar" style="color:#fde68a;margin-top:3px">取音源失败：${esc(q.lastError)}</div>` : '';
+      const cacheTag = q.cached ? '<span class="tag ok">已在 NAS</span>' : '';
+      return `<div class="row">
+        <div class="idx">${i + 1}</div>
+        ${metaBlock(q.name,
+        esc(q.artist || '未知歌手') + (q.requester ? ' · ' + esc(q.requester) + ' 点' : ''),
+        cacheTag + `<span class="tag ${tagCls}">${tagTxt}</span>`,
+        why)}
+        <button class="mini top${(q.tops && q.tops.voters || []).includes(CID) ? ' voted' : ''}" data-top="${esc(q.qid)}"
+          title="点赞：凑够 ${d.queueTopNeed || 3} 个人就往前挪一位（再点一次撤赞）">👍 ${(q.tops && q.tops.votes) || 0}/${d.queueTopNeed || 3}</button>
+      </div>`;
+    }).join(''));
+    // 内容没变时 paintQueueHtml 不会重建 DOM，这里的重复绑定是幂等的（同一个节点重新赋 onclick）
+    $('queue').querySelectorAll('[data-top]').forEach(b => {
+      b.onclick = async () => {
+        if (!nickOk) { openGate('first'); return; }
+        b.disabled = true;
+        try {
+          const r = await post('/api/top', { qid: b.dataset.top, clientId: CID });
+          if (r.moved) toast(`👍 凑够 ${r.need} 个赞，已往前挪到第 ${r.index + 1} 位`, 'ok');
+          else if (r.voted) toast(r.first ? `已点赞 ${r.votes}/${r.need}（它已经在最前面了）` : `已点赞 ${r.votes}/${r.need}，还差 ${Math.max(0, r.need - r.votes)} 个`, 'ok');
+          else toast(`已撤赞，现在 ${r.votes}/${r.need}`, 'warn');
+          refresh();
+        } catch (e) {
+          toast('点赞失败：' + e.message, 'err');
+          b.disabled = false;
+        }
+      };
+    });
+  }
+}
+
+// ---------- NAS 曲库面板 ----------
+let libOpen = false;
+let libShown = -1;
+let libItems = [];
+
+/**
+ * 曲库排序：recent 最近播放 / plays 播放最多 / added 最新加入 / name 歌名
+ * 选择存在 localStorage 里 —— 用户挑的是"常听的歌"，不该每次重开面板都回到默认。
+ */
+const LIB_SORTS = ['recent', 'plays', 'added', 'name'];
+let libSort = localStorage.getItem('libSort') || 'recent';
+if (!LIB_SORTS.includes(libSort)) libSort = 'recent';
+
+function syncLibSort(){
+  $('libSort').querySelectorAll('[data-sort]').forEach(b => {
+    b.classList.toggle('on', b.dataset.sort === libSort);
+  });
+}
+$('libSort').onclick = (e) => {
+  const b = e.target.closest('[data-sort]');
+  if (!b || b.dataset.sort === libSort) return;
+  libSort = b.dataset.sort;
+  try { localStorage.setItem('libSort', libSort); } catch (_) {}
+  syncLibSort();
+  loadLibrary($('lq').value.trim());
+};
+syncLibSort();
+
+$('btnLibToggle').onclick = () => {
+  libOpen = !libOpen;
+  $('libBody').style.display = libOpen ? '' : 'none';
+  $('btnLibToggle').textContent = libOpen ? '收起' : '展开';
+  if (libOpen) { loadLibrary(''); refreshCoverStatus(); }
+};
+// 带 #lib 打开页面 → 直接展开曲库（方便收藏一个直达链接，也便于截图自检）
+if (location.hash === '#lib') {
+  libOpen = false;
+  $('btnLibToggle').onclick();
+}
+
+$('btnLibSearch').onclick = () => loadLibrary($('lq').value.trim());
+$('lq').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadLibrary($('lq').value.trim()); });
+
+$('btnLibRescan').onclick = async () => {
+  const b = $('btnLibRescan');
+  b.disabled = true;
+  b.innerHTML = '<span class="spin"></span>';
+  try {
+    const r = await api('/api/library/rescan', { method: 'POST' });
+    toast(`重扫完成，曲库共 ${r.count} 首`, 'ok');
+    loadLibrary($('lq').value.trim());
+  } catch (e) { toast('重扫失败：' + e.message, 'err'); }
+  finally { b.disabled = false; b.textContent = '🔄 重扫曲库目录'; }
+};
+
+/**
+ * 补封面（批量缓存专辑图）
+ * ------------------------------------------------------------
+ * QQ 下载下来的 mp3 是纯音频、没有内嵌封面，只能按「歌手 歌名」回查 QQ 拿 album.mid。
+ * 800 多首歌逐首搜索必然撞限流，所以后端做成了后台任务：串行、固定间隔、
+ * 连续失败自动停。前端只负责开、停、显示进度。
+ */
+let coverPollTimer = null;
+function stopCoverPoll(){ if (coverPollTimer){ clearInterval(coverPollTimer); coverPollTimer = null; } }
+
+function paintCoverStatus(s){
+  const btn = $('btnLibCovers');
+  const note = $('libCoverNote');
+  if (!btn || !note) return;
+  if (s.running){
+    btn.textContent = '⏸ 停止补封面';
+    note.textContent = `正在补封面 ${s.done}/${s.total}（${s.percent}%）· 已缓存 ${s.cachedImages} 张`
+      + (s.etaSec ? ` · 约 ${Math.ceil(s.etaSec / 60)} 分钟` : '');
+  } else {
+    btn.textContent = '🖼 补封面';
+    if (s.needFill > 0) note.textContent = `还有 ${s.needFill} 首没有封面（点「补封面」后台慢慢下，可随时停）`;
+    else if (s.libCount) note.textContent = `封面已全部缓存 · ${s.cachedImages} 张图存在 NAS 上`;
+    else note.textContent = '';
+    if (s.abortReason) note.textContent += ` · 上次：${s.abortReason}`;
+  }
+}
+
+async function refreshCoverStatus(){
+  try {
+    const s = await api('/api/library/covers/status');
+    paintCoverStatus(s);
+    if (!s.running){
+      stopCoverPoll();
+      if (coverWasRunning){ coverWasRunning = false; loadLibrary($('lq').value.trim()); }
+    } else {
+      coverWasRunning = true;
+    }
+    return s;
+  } catch { return null; }
+}
+
+let coverWasRunning = false;
+
+$('btnLibCovers').onclick = async () => {
+  const btn = $('btnLibCovers');
+  btn.disabled = true;
+  try {
+    const st = await api('/api/library/covers/status');
+    if (st.running){
+      await post('/api/library/covers/stop', {});
+      toast('已停止补封面，剩下的下次再补', 'ok');
+    } else {
+      const r = await post('/api/library/covers/backfill', {});
+      if (!r.total){ toast('封面已经全了，没有要补的', 'ok'); }
+      else {
+        toast(`开始补 ${r.total} 首的封面，可以关掉页面，后台会继续`, 'ok');
+        coverWasRunning = true;
+        stopCoverPoll();
+        coverPollTimer = setInterval(refreshCoverStatus, 2000);
+      }
+    }
+    await refreshCoverStatus();
+  } catch (e) { toast('操作失败：' + e.message, 'err'); }
+  finally { btn.disabled = false; }
+};
+
+async function loadLibrary(q, opt){
+  const box = $('libList');
+  if (!(opt && opt.silent)) box.innerHTML = '<div class="empty"><span class="spin"></span> 读取曲库…</div>';
+  try {
+    const d = await api('/api/library?limit=300&sort=' + encodeURIComponent(libSort)
+      + (q ? '&q=' + encodeURIComponent(q) : ''));
+    libItems = d.items || [];
+    libShown = (d.stats && d.stats.count) || libItems.length;
+    renderLibrary(d, q);
+  } catch (e) {
+    box.innerHTML = `<div class="empty"><span class="ico">😵</span>读取曲库失败：${esc(e.message)}</div>`;
+  }
+}
+
+function renderLibrary(d, q){
+  const list = d.items || [];
+  const box = $('libList');
+  if (!list.length) {
+    box.innerHTML = q
+      ? '<div class="empty"><span class="ico">💾</span>曲库里没有匹配的歌</div>'
+      : '<div class="empty"><span class="ico">💾</span>曲库还是空的<br><span style="font-size:12.5px">播放过的歌会自动存进来</span></div>';
+    return;
+  }
+  box.innerHTML = list.map((s, i) => {
+    const tags = [];
+    // 「播放时缓存 / 手动放入」这个来源标签去掉了：用户只关心格式、时长、大小、播放次数
+    tags.push(`<span class="tag">${esc((s.ext || '').toUpperCase())}</span>`);
+    if (s.duration) tags.push(`<span class="tag">${fmtTime(s.duration)}</span>`);
+    tags.push(`<span class="tag">${fmtSize(s.size)}</span>`);
+    if (s.plays) tags.push(`<span class="tag">播过 ${s.plays} 次</span>`);
+    // 封面：优先用回填好的 album.mid（走 /api/cover?id=，图片已缓存在 NAS 上）；
+    // 没有就用本地文件的内嵌专辑图；两者都拿不到才回落 💾 占位。
+    const covSrc = coverSrcOf(s);
+    const covHtml = covSrc
+      ? `<img class="cov" loading="lazy" src="${covSrc}" alt=""
+      onerror="this.outerHTML='<div class=&quot;cov&quot;>💾</div>'">`
+      : '<div class="cov">💾</div>';
+    // 按播放次数排的时候，封面左边再加一列名次（前三名给颜色），一眼看出热歌
+    const head = (libSort === 'plays'
+      ? `<div class="rank${i < 3 ? ' top' + (i + 1) : ''}">${i + 1}</div>`
+      : '') + covHtml;
+    return `<div class="row">
+      ${head}
+      ${metaBlock(s.name, esc(s.artist || '未知歌手'), tags.join(''))}
+      <button class="add" data-p="${i}" title="立即播放（不联网）">＋</button>
+      <button class="mini danger" data-d="${i}" title="从 NAS 删除这个文件">✕</button>
+    </div>`;
+  }).join('');
+
+  box.querySelectorAll('[data-p]').forEach(b => {
+    b.onclick = () => {
+      const s = libItems[+b.dataset.p];
+      enqueue({ source:'local', localKey:s.key, id:s.id, urlId:s.key, name:s.name, artist:s.artist, album:s.album, duration:s.duration }, b);
+    };
+  });
+  box.querySelectorAll('[data-d]').forEach(b => {
+    b.onclick = async () => {
+      const s = libItems[+b.dataset.d];
+      if (!confirm(`从 NAS 删除《${s.name}》？\n文件：${s.file}\n\n删掉后下次点这首歌要重新联网下载。`)) return;
+      b.disabled = true;
+      try {
+        const r = await post('/api/library/delete', { key: s.key });
+        toast(`已删除《${s.name}》，释放 ${fmtSize(r.freed || s.size)}`, 'ok');
+        loadLibrary($('lq').value.trim());
+        refresh();
+      } catch (e) { toast('删除失败：' + e.message, 'err'); b.disabled = false; }
+    };
+  });
+}
+
+// ---------- 连接设置 ----------
+let setupOpen = false;
+
+function fillSetup(d){
+  // 更新设置面板里的音箱状态卡
+  const nameEl = $('spkName');
+  const metaEl = $('spkMeta');
+  const dotEl  = $('spkDot');
+  if (!nameEl) return;
+  if (d.engineOk && d.device) {
+    nameEl.textContent = d.device.name || '小爱音箱';
+    metaEl.textContent = (d.device.hardware ? d.device.hardware + ' · ' : '') + (d.engineUser || '已登录');
+    dotEl.style.background = 'var(--ok)';
+    dotEl.style.boxShadow  = '0 0 8px var(--ok)';
+  } else {
+    nameEl.textContent = '未连接';
+    metaEl.textContent = d.engineErr ? d.engineErr.slice(0, 60) : '需要配置小米账号';
+    dotEl.style.background = 'var(--err)';
+    dotEl.style.boxShadow  = 'none';
+  }
+}
+function showSetup(on){
+  setupOpen = on;
+  $('setupCard').style.display = on ? '' : 'none';
+}
+$('btnSetup').onclick = () => {
+  showSetup(!setupOpen);
+  if (setupOpen && LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
+  if (setupOpen) $('setupCard').scrollIntoView({behavior:'smooth', block:'nearest'});
+};
+
+// ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------
+function fillCommute(){
+  const c = (LAST && LAST.commute) || { enabled: true, start: '09:00', end: '18:00' };
+  $('offOn').checked = c.enabled !== false;
+  $('offStart').value = c.start || '09:00';
+  $('offEnd').value = c.end || '18:00';
+  $('offMsg').textContent = '';
+}
+$('offSave').onclick = async () => {
+  const msg = $('offMsg');
+  if (!adminPin) { msg.innerHTML = '<span style="color:var(--err)">先解锁管理员（上面 🔒）</span>'; openAdminModal().catch(() => {}); return; }
+  const start = $('offStart').value, end = $('offEnd').value;
+  if (!start || !end) { msg.innerHTML = '<span style="color:var(--err)">上班和下班时间都要填</span>'; return; }
+  if (end <= start) { msg.innerHTML = '<span style="color:var(--err)">下班时间要晚于上班时间</span>'; return; }
+  const btn = $('offSave');
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span>';
+  msg.textContent = '保存中…';
+  try {
+    const r = await post('/api/admin/commute', { pin: adminPin, enabled: $('offOn').checked, start, end });
+    if (r && r.commute && LAST) LAST.commute = r.commute;
+    msg.innerHTML = '<span style="color:var(--ok)">✅ ' + ($('offOn').checked
+      ? '已保存：' + esc(start) + ' → ' + esc(end)
+      : '已关闭，右栏不再显示这张卡') + '</span>';
+    toast('下班倒计时已更新', 'ok');
+  } catch (e) {
+    msg.innerHTML = '<span style="color:var(--err)">❌ ' + esc(e.message || '保存失败') + '</span>';
+  } finally {
+    btn.disabled = false; btn.textContent = '保存';
+  }
+};
+// ---------- 设置：在线音源（按顺序问，某家单独关掉；落服务端） ----------
+function fillSources(){
+  const o = (LAST && LAST.sources) || {};
+  const labels = o.labels || { qq:'QQ音乐', kugou:'酷狗', kuwo:'酷我', migu:'咪咕', netease:'网易云' };
+  const order = (Array.isArray(o.order) && o.order.length) ? o.order : ['qq','kugou','kuwo','migu','netease'];
+  const dead = o.dead || [];
+  const pos = (i) => i === 0 ? '（最先问）' : (i === order.length - 1 ? '（最后兜底）' : '');
+  $('srcRows').innerHTML = order.map((s, i) => {
+    const on = o.enabled ? o.enabled[s] !== false : true;
+    const bad = dead.includes(s) ? ' <span style="color:var(--err)" title="该源暂时被熔断，稍后自动恢复">⛔</span>' : '';
+    return '<label class="sw"><input type="checkbox" data-src="' + s + '"' + (on ? ' checked' : '') + '> '
+      + esc(labels[s] || s) + pos(i) + bad + '</label>';
+  }).join('') + '<button class="btn sm" id="srcSave" type="button">保存</button>';
+  $('srcMsg').textContent = '';
+}
+$('srcRows').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('#srcSave');
+  if (!btn) return;
+  const msg = $('srcMsg');
+  if (!adminPin) { msg.innerHTML = '<span style="color:var(--err)">先解锁管理员（上面 🔒）</span>'; openAdminModal().catch(() => {}); return; }
+  const enabled = {};
+  $('srcRows').querySelectorAll('input[data-src]').forEach((cb) => { enabled[cb.dataset.src] = cb.checked; });
+  if (!Object.values(enabled).some(Boolean)) { msg.innerHTML = '<span style="color:var(--err)">至少要留一个音源</span>'; return; }
+  btn.disabled = true; btn.textContent = '保存中…';
+  try {
+    const r = await post('/api/admin/sources', { pin: adminPin, enabled });
+    if (r && r.sources && LAST) LAST.sources = r.sources;
+    fillSources();
+    msg.innerHTML = '<span style="color:var(--ok)">✅ 已保存</span>';
+    toast('在线音源已更新', 'ok');
+  } catch (e) {
+    msg.innerHTML = '<span style="color:var(--err)">❌ ' + esc(e.message || '保存失败') + '</span>';
+  } finally {
+    btn.disabled = false; btn.textContent = '保存';
+  }
+});
+
+$('btnSetupWizard').onclick = () => {
+  window.open('/setup.html', '_blank');
+};
+
+// ---------- 队列控制 ----------
+// 「清空」仅限管理员（2026-11-04 收回）：按钮平时不显示，解锁后才出现，服务端还要再验一次口令。
+$('btnClear').onclick = async () => {
+  if (!adminPin) { openAdminModal().catch(() => {}); return; }
+  if (!confirm('确定清空待播列表？（管理员操作）')) return;
+  try {
+    await post('/api/clear', { pin: adminPin });
+    refresh();
+    toast('待播列表已清空');
+  } catch (e) {
+    // 口令被改过 / 服务端换了口令 → 丢掉本地那份，让他重新解锁
+    if (/口令|管理员/.test(e.message)) {
+      adminPin = '';
+      localStorage.removeItem(ADMIN_KEY);
+      paintAdmin();
+      openAdminModal().catch(() => {});
+    }
+    toast(e.message, 'err');
+  }
+};
+
+// ---------- 管理员（口令只负责"直接切歌 / 昵称管理 / 音源设置"） ----------
+// 「停止全场」已经开放给所有人（#btnStop 在「正在播放」卡片里，不需要口令），所以这里不再控制它。
+const ADMIN_KEY = 'jb_admin_pin';
+let adminPin = localStorage.getItem(ADMIN_KEY) || '';
+let amMode = 'unlock';
+
+function paintAdmin(){
+  const on = !!adminPin;
+  const b = $('btnAdmin');
+  if (b) {
+    b.classList.toggle('on', on);
+    b.textContent = on ? '🔓 已解锁 · 点一下锁定' : '🔒 解锁管理员';
+    b.title = on ? '管理员已解锁（切歌可直切、可清空待播）—— 点一下锁定' : '输入管理员口令，解锁管理权限';
+  }
+  const st = $('amStat');
+  if (st) st.textContent = on ? '已解锁：可直接切歌、清空待播、管昵称 / 换音源' : '未解锁';
+  // 「清空待播」只有解锁后才显示（服务端同样要求口令）
+  const bc = $('btnClear');
+  if (bc) bc.style.display = on ? '' : 'none';
+  // 管理员解锁后：切歌按钮说明也变一下
+  if (lastVote) paintVote(lastVote);
+}
+
+async function openAdminModal(){
+  let configured = !!(LAST && LAST.adminConfigured);
+  if (!LAST) {
+    try { configured = !!(await api('/api/admin/status')).configured; } catch {}
+  }
+  amMode = configured ? 'unlock' : 'setup';
+  $('amTitle').textContent = amMode === 'setup' ? '设置管理员口令' : '管理员验证';
+  $('amDesc').textContent = amMode === 'setup'
+    ? '口令只用来做「直接切歌（不投票）、清空待播列表、管理昵称占用、换音源凭据」—— 「停止播放」所有人都能按，不需要口令。'
+    : '这里解的是管理权限：直接切歌、清空待播列表、管理昵称占用、换音源凭据。（「停止全场」所有人都能按，不用口令。）';
+  $('amPin2').style.display = amMode === 'setup' ? '' : 'none';
+  $('amOk').textContent = amMode === 'setup' ? '设置并解锁' : '解锁';
+  $('amPin').value = ''; $('amPin2').value = ''; $('amMsg').textContent = '';
+  // 昵称管理只在"已经设过口令"时才有意义（要先验口令）
+  $('amNickBtn').style.display = configured ? '' : 'none';
+  $('amNickList').style.display = 'none';
+  $('amNickList').innerHTML = '';
+  // QQ 音源同理：换 key 是要口令的操作
+  $('amQQBtn').style.display = configured ? '' : 'none';
+  $('amQQ').style.display = 'none';
+  $('amQQMsg').textContent = '';
+  qrHide();
+  // 随机电台也是"要不要让它在没人点歌时自己响"的场控开关
+  $('amRadioBtn').style.display = configured ? '' : 'none';
+  $('amRadio').style.display = 'none';
+  $('amRadioMsg').textContent = '';
+  $('adminModal').classList.add('show');
+  setTimeout(() => { try { $('amPin').focus(); } catch {} }, 60);
+}
+function closeAdminModal(){ $('adminModal').classList.remove('show'); qrHide(); }
+
+$('btnAdmin').onclick = () => {
+  if (adminPin) {
+    adminPin = '';
+    localStorage.removeItem(ADMIN_KEY);
+    paintAdmin();
+    toast('已锁定管理员');
+    return;
+  }
+  openAdminModal().catch(() => {});
+};
+$('amCancel').onclick = closeAdminModal;
+$('adminModal').onclick = (e) => { if (e.target === $('adminModal')) closeAdminModal(); };
+
+// 昵称占用管理：TTL 到期会自动释放，但那是好几天后；
+// 家里人换手机/清了浏览器数据想马上拿回旧名字，就在这里手动放掉。
+$('amNickBtn').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amMsg');
+  if (pin.length < 4) { msg.textContent = '先填上面的口令，再点这里'; return; }
+  msg.textContent = '';
+  try {
+    renderNickList(await post('/api/admin/nicks', { pin }));
+  } catch (e) {
+    msg.textContent = '❌ ' + e.message;
+  }
+};
+
+// ---------- QQ 会员音源（管理员区）----------
+// 为什么放在这里：公共音源（GD）5 分钟只给 50 次请求，一家人点歌很容易撞线；
+// 用自己的 QQ 会员 cookie 直连官方接口就没有这个量的问题。key 会过期，所以留个能自己换的入口。
+function qqStateText(q){
+  if (!q) return '音源状态读取中…';
+  if (!q.configured) return '还没配 QQ 音乐账号 —— 点下面的「📱 扫码登录」扫一下就行。';
+  const when = q.lastOkAt ? new Date(q.lastOkAt).toLocaleString('zh-CN', { hour12: false }) : '还没有成功记录';
+  const broken = q.broken ? ' ｜ ⚠️ 已熔断（key 可能过期，或会员掉了）' : '';
+  const err = q.lastErr ? ` ｜ 最近错误：${q.lastErr}` : '';
+  // qm_keyst 约 24 小时失效。它失效时**免费歌照常、会员歌全挂**，
+  // 所以这里直接把"凭据多大了"写出来，超 20 小时就提示重新扫码。
+  const age = q.keyAgeHours != null
+    ? ` ｜ 凭据已 ${q.keyAgeHours < 1 ? '不到 1' : Math.round(q.keyAgeHours)} 小时` +
+      (q.keyStale ? '（⚠️ 可能已过期，点下面扫码续期）' : '')
+    : '';
+  return `已配置 ${q.uin} · ${q.quality} ｜ 最近成功 ${when}${age}${broken}${err}`;
+}
+function paintQQ(){
+  const d = LAST || {};
+  $('amQQState').textContent = qqStateText(d.qq);
+  if (d.qq && d.qq.quality) $('amQQQ').value = d.qq.quality;
+}
+
+// ---------- QQ 扫码登录（qm_keyst 续期）----------
+// 「我有会员，为什么会员歌还是下不了」的答案通常是：key 过期了。
+// 免费歌不需要鉴权所以照常能播，会员歌一律 104003 —— 扫码换一把新的就恢复。
+let qrTimer = null;
+let qrCount = 0;
+
+function qrHide(){
+  if (qrTimer) { clearTimeout(qrTimer); qrTimer = null; }
+  qrCount = 0;
+  const box = $('amQQQrBox');
+  if (box) box.style.display = 'none';
+}
+
+function qrStat(text, isErr){
+  const el = $('amQQQrStat');
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('err', !!isErr);
+}
+
+async function qrStart(){
+  const pin = $('amPin').value.trim();
+  const msg = $('amQQMsg');
+  if (msg) msg.textContent = '';
+  if (pin.length < 4) { if (msg) msg.textContent = '先填上面的口令，再点这里'; return; }
+  qrHide();
+  $('amQQQrBox').style.display = '';
+  qrStat('正在生成二维码…');
+  $('amQQQrImg').removeAttribute('src');
+  try {
+    const r = await post('/api/admin/qq/qr', { pin });
+    $('amQQQrImg').src = r.image;
+    qrStat('用手机 QQ 扫码，并在手机上确认登录');
+    qrCount = 0;
+    qrPoll(r.id, pin);
+  } catch (e) {
+    qrStat('❌ ' + e.message, true);
+  }
+}
+
+function qrPoll(id, pin){
+  const step = async () => {
+    qrCount += 1;
+    if (qrCount > 90) { qrStat('二维码已超时，点「重新生成」再来一次', true); return; }
+    try {
+      const d = await api('/api/admin/qq/qr/poll?id=' + encodeURIComponent(id), {
+        headers: { 'x-admin-pin': pin },
+      });
+      if (d.state === 'ok') {
+        // ⚠️ 自测过 ≠ key 能用（自测用的是免费歌，不校验身份）。
+        // 真正算数的是 accountLoggedIn：QQ 音乐认不认这把 key。
+        if (d.accountLoggedIn === false) {
+          qrStat('⚠️ 扫码成功，但 QQ 音乐不认这把 key', true);
+          $('amQQMsg').textContent =
+            '⚠️ 拿到 p_skey 了，但 QQ 音乐接口仍判定未登录 —— 这把 key 不能直接用。' +
+            '请改用「手填 qm_keyst」：浏览器登录 y.qq.com 后，从 Cookie 里复制 qm_keyst 粘到上面的输入框。';
+        } else {
+          qrStat('✅ 登录成功，凭据已更新' + (d.uin ? `（${d.uin}）` : ''));
+          if (d.test && d.test.ok === false) {
+            $('amQQMsg').textContent = '⚠️ 新凭据能读了，但自测没通过：' + (d.test.detail || d.test.step || '');
+          } else {
+            $('amQQMsg').textContent = '✅ 已换上新凭据，会员歌现在能播了';
+          }
+        }
+        if (d.qq && LAST) { LAST.qq = d.qq; paintQQ(); }
+        setTimeout(qrHide, 3000);
+        return;
+      }
+      if (d.state === 'expired') { qrStat('二维码已过期，点「重新生成」', true); return; }
+      if (d.state === 'error') { qrStat('❌ ' + (d.error || '登录失败'), true); return; }
+      qrStat(d.state === 'scanned' ? '已扫码，请在手机上点「确认登录」' : '等待扫码…');
+      qrTimer = setTimeout(step, 2000);
+    } catch (e) {
+      qrStat('❌ ' + e.message, true);
+    }
+  };
+  qrTimer = setTimeout(step, 1200);
+}
+
+$('amQQQrBtn').onclick = () => {
+  if ($('amQQQrBox').style.display !== 'none') { qrHide(); return; }
+  qrStart();
+};
+$('amQQQrRetry').onclick = () => qrStart();
+
+// ---------- 随机电台（管理员区）----------
+// 队列播空时自动从 NAS 曲库随机挑一首接着放。
+// 只放**已经下载到 NAS 的歌**（不碰音源、不烧配额），所以不限量、也不怕限流。
+function radioStateText(r){
+  if (!r) return '状态读取中…';
+  const lib = `曲库 ${r.libCount} 首`;
+  if (!r.on) return `已关闭 —— 队列播完就安静。${lib}`;
+  if (r.paused) return `已开启 · 暂停中（管理员按过「停止」，点一首歌就会恢复）｜ ${lib}`;
+  if (!r.libCount) return '已开启，但曲库还是空的 —— 先点几首攒一攒';
+  if (!r.available) return `已开启 · 退避中，约 ${r.holdSec} 秒后再试｜ ${lib}`;
+  return `已开启 · 队列空了自动放，${lib}${r.badCount ? `（跳过 ${r.badCount} 首坏文件）` : ''}`;
+}
+function paintRadio(){
+  const d = LAST || {};
+  $('amRadioState').textContent = radioStateText(d.radio);
+  $('amRadioToggle').textContent = d.radio && d.radio.on ? '关闭' : '开启';
+}
+
+$('amRadioBtn').onclick = () => {
+  const pin = $('amPin').value.trim();
+  if (pin.length < 4) { $('amMsg').textContent = '先填上面的口令，再点这里'; return; }
+  $('amMsg').textContent = '';
+  const box = $('amRadio');
+  box.style.display = box.style.display === 'none' ? '' : 'none';
+  if (box.style.display !== 'none') paintRadio();
+};
+
+$('amRadioToggle').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amRadioMsg');
+  const on = !(LAST && LAST.radio && LAST.radio.on);
+  msg.textContent = '';
+  try {
+    const r = await post('/api/admin/radio', { pin, on });
+    LAST.radio = r.radio;
+    paintRadio();
+    msg.textContent = on ? '✅ 已开启：队列播空会自动随机播放 NAS 曲库' : '✅ 已关闭：队列播完就停';
+  } catch (e) { msg.textContent = '❌ ' + e.message; }
+};
+
+$('amRadioSkip').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amRadioMsg');
+  msg.textContent = '';
+  try {
+    const r = await post('/api/admin/radio', { pin, skip: true });
+    LAST.radio = r.radio;
+    paintRadio();
+    toast('已换一首');
+  } catch (e) { msg.textContent = '❌ ' + e.message; }
+};
+
+$('amRadioClear').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amRadioMsg');
+  try {
+    const r = await post('/api/admin/radio', { pin, clearBad: true });
+    LAST.radio = r.radio;
+    paintRadio();
+    msg.textContent = '✅ 坏文件黑名单已清空，下次会重新尝试';
+  } catch (e) { msg.textContent = '❌ ' + e.message; }
+};
+
+$('amQQBtn').onclick = () => {
+  const pin = $('amPin').value.trim();
+  if (pin.length < 4) { $('amMsg').textContent = '先填上面的口令，再点这里'; return; }
+  $('amMsg').textContent = '';
+  const box = $('amQQ');
+  box.style.display = box.style.display === 'none' ? '' : 'none';
+  if (box.style.display !== 'none') paintQQ();
+};
+
+$('amQQSave').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amQQMsg');
+  const key = $('amQQKey').value.trim();
+  const uin = $('amQQUin').value.trim();
+  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
+  if (!key && !uin) { msg.textContent = 'QQ 号和 qm_keyst 至少填一个（只改音质就不用填）'; return; }
+  msg.style.color = '';
+  msg.textContent = '保存并测试中…（会真的搜一首、取一次直链）';
+  try {
+    const r = await post('/api/admin/qq', { pin, key, uin, quality: $('amQQQ').value });
+    const t = r.test || {};
+    if (t.ok) {
+      msg.style.color = 'var(--ok,#3ddc84)';
+      msg.textContent = `✅ 通了：${t.song || ''} ${t.quality || ''} ${t.format || ''}（${t.ms}ms）`;
+      $('amQQKey').value = '';
+      $('amQQUin').value = '';
+    } else {
+      msg.style.color = '';
+      msg.textContent = '⚠️ 已保存，但测试没过：' + (t.detail || '未知原因');
+    }
+    refresh();
+    if (r.qq) $('amQQState').textContent = qqStateText(r.qq);
+  } catch (e) {
+    msg.style.color = '';
+    msg.textContent = '❌ ' + e.message;
+  }
+};
+
+$('amQQTest').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amQQMsg');
+  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
+  msg.style.color = '';
+  msg.textContent = '自测中…';
+  try {
+    const r = await post('/api/admin/qq/test', { pin });
+    const t = r.test || {};
+    msg.style.color = t.ok ? 'var(--ok,#3ddc84)' : '';
+    msg.textContent = t.ok
+      ? `✅ ${t.song || ''} · ${t.quality || ''} · CDN HTTP ${t.http} · ${t.ms}ms`
+      : `❌ ${t.detail || '失败'}（${t.step || '?'} 阶段）`;
+  } catch (e) {
+    msg.textContent = '❌ ' + e.message;
+  }
+};
+
+$('amQQClear').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amQQMsg');
+  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
+  if (!confirm('清除 QQ 会员凭据？\n清掉之后回到只走公共音源（会有 5 分钟 50 次的限流）。')) return;
+  try {
+    await post('/api/admin/qq', { pin, clear: true });
+    msg.style.color = '';
+    msg.textContent = '已清除，回落到公共音源。';
+    refresh();
+  } catch (e) {
+    msg.textContent = '❌ ' + e.message;
+  }
+};
+
+function renderNickList(r){
+  const box = $('amNickList');
+  box.style.display = '';
+  const ttlSec = (r && r.ttlSec) || 0;
+  const list = (r && r.nicks) || [];
+  if (!list.length) {
+    box.innerHTML = '<div class="nempty">现在没有任何昵称被占用。'
+      + (ttlSec ? `占用超过 ${ttlText(ttlSec)}没人用会自动释放。` : '') + '</div>';
+    return;
+  }
+  box.innerHTML = list.map((n) => {
+    const rel = n.releasesInSec > 0 ? ` · ${ttlText(n.releasesInSec)}后自动释放` : '';
+    const who = n.online ? '🟢 在线'
+      : (n.idleDays > 0 ? `闲置 ${n.idleDays} 天` : '刚离开') + rel;
+    return `<div class="nrow">
+      <div class="nn">${esc(n.nick)}</div>
+      <div class="nd">${who}</div>
+      <button class="nrel" data-nick="${esc(n.nick)}">释放</button>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.nrel').forEach((btn) => {
+    btn.onclick = async () => {
+      const nick = btn.dataset.nick;
+      const pin = $('amPin').value.trim();
+      if (!confirm(`释放昵称「${nick}」？\n释放后任何人都能立刻重新认领这个名字。`)) return;
+      btn.disabled = true;
+      try {
+        const rr = await post('/api/admin/nick/release', { pin, nick });
+        toast(`已释放「${rr.nick}」`, 'ok');
+        renderNickList(await post('/api/admin/nicks', { pin }));
+        refresh();
+      } catch (e) {
+        toast('释放失败：' + e.message, 'err');
+        btn.disabled = false;
+      }
+    };
+  });
+}
+$('amPin2').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('amOk').click(); });
+$('amPin').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (amMode === 'setup') $('amPin2').focus(); else $('amOk').click();
+});
+
+$('amOk').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amMsg');
+  const btn = $('amOk');
+  if (pin.length < 4) { msg.textContent = '口令至少 4 位'; return; }
+  if (amMode === 'setup' && pin !== $('amPin2').value.trim()) { msg.textContent = '两次输入不一致'; return; }
+  btn.disabled = true;
+  msg.textContent = '';
+  try {
+    await post(amMode === 'setup' ? '/api/admin/setup' : '/api/admin/verify', { pin });
+    adminPin = pin;
+    localStorage.setItem(ADMIN_KEY, pin);
+    paintAdmin();
+    closeAdminModal();
+    toast(amMode === 'setup' ? '管理员口令已设置，已解锁' : '管理员已解锁', 'ok');
+    if (amMode === 'setup') refresh();
+  } catch (e) {
+    if (amMode === 'setup' && /原管理员口令/.test(e.message)) {
+      amMode = 'unlock';
+      $('amTitle').textContent = '管理员验证';
+      $('amDesc').textContent = '这里解的是管理权限：直接切歌、清空待播列表、管理昵称占用、换音源凭据。（「停止全场」所有人都能按，不用口令。）';
+      $('amPin2').style.display = 'none';
+      $('amOk').textContent = '解锁';
+      msg.textContent = '这台已经设过口令了，请直接输入';
+      return;
+    }
+    msg.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+// 停止：所有人都能用（不需要管理员口令）—— 会掐断当前歌曲并清空播放列表
+$('btnStop').onclick = async () => {
+  if (!confirm('停止播放并清空播放列表？\n（所有人的点歌都会被清掉 · 点歌台里每个人都能按）')) return;
+  const btn = $('btnStop');
+  btn.disabled = true;
+  try {
+    const r = await post('/api/stop', { clientId: CID, nick: myNick });
+    toast(`⏹ 已停止${r.cleared ? `，清掉 ${r.cleared} 首待播` : ''}`, 'ok');
+    setTimeout(refresh, 500);
+  } catch (e) {
+    toast('停止失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+paintAdmin();
+
+// ---------- 音量（右上角下拉面板，底栏那条 2026-11-04 已移除） ----------
+const vol = $('vol');
+const volPop = $('volPop');
+let volTimer = null;
+let volDirty = false;   // 正在拖：别被 2 秒一次的 state 同步打断
+
+function paintVol(v){
+  v = Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+  if (!volDirty) vol.value = v;
+  const shown = volDirty ? (+vol.value || 0) : v;
+  setText($('volTxt'), shown);
+  setText($('volPct'), shown);
+  setText($('volIco'), shown === 0 ? '🔇' : (shown < 50 ? '🔈' : '🔊'));
+  const vt = `音量 ${shown}（点一下下拉调整）`;
+  if ($('btnVol').title !== vt) $('btnVol').title = vt;
+  vol.style.setProperty('--vp', shown + '%');
+}
+function volPopShow(on){
+  volPop.classList.toggle('show', !!on);
+  $('btnVol').classList.toggle('open', !!on);
+  $('btnVol').setAttribute('aria-expanded', on ? 'true' : 'false');
+}
+$('btnVol').onclick = (e) => { e.stopPropagation(); volPopShow(!volPop.classList.contains('show')); };
+volPop.onclick = (e) => e.stopPropagation();     // 拖滑块别把面板自己关掉
+document.addEventListener('click', () => volPopShow(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') volPopShow(false); });
+
+vol.oninput = () => {
+  const v = +vol.value;
+  volDirty = true;
+  paintVol(v);
+  clearTimeout(volTimer);
+  volTimer = setTimeout(async () => {
+    try {
+      await post('/api/volume', {volume:v});
+      toast('音量 ' + v, 'ok');
+    } catch(e){
+      toast('设音量失败：'+e.message,'err');
+    } finally {
+      volDirty = false;
+    }
+  }, 450);
+};
+paintVol(vol.value);
+
+// ---------- 定时关闭（睡眠定时器） ----------
+// 服务端只管"到点掐声"，倒计时显示在本地跑（1 秒一跳），每 2 秒的 refresh 顺带校准一次，
+// 免得手机息屏久了本地时间漂移。
+let sleepDeadline = 0;   // 本地推算的到点时刻（ms）
+let sleepState = null;   // 最近一次服务端快照
+
+/** 秒 → "12:34" / "1:29:59"（倒计时用，别用 2 小时 29 分那种啰嗦写法） */
+function hms(sec){
+  sec = Math.max(0, Math.round(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  const mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${m}:${ss}`;
+}
+
+function syncSleep(s){
+  sleepState = s || null;
+  if (s && s.active && s.leftSec >= 0) sleepDeadline = Date.now() + s.leftSec * 1000;
+  else sleepDeadline = 0;
+  paintSleep();
+}
+
+/** 顶栏徽标 + 弹层（弹层开着才刷，省 DOM 操作） */
+let sleepLabCache = '', sleepTitleCache = '';
+function paintSleep(){
+  const s = sleepState || {};
+  const btn = $('btnSleep'), lab = $('slTop');
+  const left = sleepDeadline ? Math.max(0, Math.round((sleepDeadline - Date.now()) / 1000)) : 0;
+  btn.classList.toggle('on', !!s.active && left > 0);
+  btn.classList.toggle('hold', !s.active && !!s.hold);
+  // 400ms 一次的刷屏里，同一秒内文字其实没变 —— 比对后再写，少一次文本节点重建
+  const labTxt = s.active && left > 0 ? hms(left) : (s.active ? '即将关' : (s.hold ? '已关' : ''));
+  if (labTxt !== sleepLabCache) { sleepLabCache = labTxt; lab.textContent = labTxt; }
+  const ats = sleepAtsOf(s);
+  const ttl = s.active && s.mode === 'clock'
+    ? `定时关闭：${ats.join('、')}（${s.repeat ? '每天' : '仅一次'}）`
+    : '定时关闭：到点自动停声';
+  if (ttl !== sleepTitleCache) { sleepTitleCache = ttl; btn.title = ttl; }
+  if ($('sleepModal').classList.contains('show')) paintSleepBox();
+}
+
+/** 快照里的时段列表（兼容只有 at 的老服务端） */
+function sleepAtsOf(s){
+  if (Array.isArray(s.ats) && s.ats.length) return s.ats.slice();
+  return s.at ? [s.at] : [];
+}
+
+function paintSleepBox(){
+  const s = sleepState || {};
+  const left = sleepDeadline ? Math.max(0, Math.round((sleepDeadline - Date.now()) / 1000)) : 0;
+  const ats = sleepAtsOf(s);
+  let txt;
+  if (s.active && s.mode === 'clock') {
+    txt = `⏳ 到点自动关：<b>${ats.map((x) => esc(x)).join('、')}</b>（${s.repeat ? '每天循环' : '仅一次'}）`
+        + `${ats.length > 1 && s.at ? `，下次 <b>${esc(s.at)}</b>` : ''}`
+        + `${left > 0 ? `，还剩 ${hms(left)}` : ''}${s.setBy ? `｜${esc(s.setBy)} 设的` : ''}`;
+  } else if (s.active) {
+    txt = `⏳ 还有 <b>${hms(left)}</b> 自动关${s.setBy ? `｜${esc(s.setBy)} 设的` : ''}`;
+  } else if (s.hold) {
+    txt = `⏹ 已按定时关闭${s.firedAt ? `（${clock(s.firedAt)}）` : ''}`
+        + `，队列里还有 ${s.queueLeft || 0} 首 —— 点歌或按「继续播放」恢复`;
+  } else {
+    txt = `未设定时。到点会停声，队列保留（最长 ${s.maxMin || 720} 分钟）。`;
+  }
+  $('slNow').innerHTML = txt;
+  $('slResume').disabled = !s.hold;
+  $('slCancel').disabled = !s.active;
+}
+
+async function sleepApi(body){
+  $('slMsg').textContent = '';
+  try {
+    const r = await post('/api/sleep', { ...body, by: nick() });
+    if (r && r.sleep) syncSleep(r.sleep);
+    return r;
+  } catch (e) {
+    $('slMsg').textContent = e.message;
+    return null;
+  }
+}
+
+function openSleepModal(){
+  $('slMsg').textContent = '';
+  // 把已设的时段回填到两个输入框；纯分钟定时就不动输入框
+  const s = sleepState || {};
+  if (s.active && s.mode === 'clock') {
+    const ats = sleepAtsOf(s);
+    $('slAt').value = ats[0] || '';
+    $('slAt2').value = ats[1] || '';
+    $('slRepeat').checked = !!s.repeat;
+  }
+  $('sleepModal').classList.add('show');
+  paintSleepBox();
+}
+function closeSleepModal(){ $('sleepModal').classList.remove('show'); }
+
+$('btnSleep').onclick = openSleepModal;
+$('slClose').onclick = closeSleepModal;
+$('sleepModal').onclick = (e) => { if (e.target === $('sleepModal')) closeSleepModal(); };
+
+// 预设按钮
+document.querySelectorAll('.slpreset button').forEach((b) => {
+  b.onclick = async () => {
+    const min = Number(b.dataset.min) || 0;
+    const r = await sleepApi({ minutes: min });
+    if (r) { toast(`已设定：${min} 分钟后自动关闭`, 'ok'); refresh(); }
+  };
+});
+
+// 自定义分钟
+$('slMinGo').onclick = async () => {
+  const min = Math.round(Number($('slMin').value));
+  if (!min || min < 1) { $('slMsg').textContent = '先填个分钟数（1 以上）'; return; }
+  const r = await sleepApi({ minutes: min });
+  if (r) { toast(`已设定：${min} 分钟后自动关闭`, 'ok'); $('slMin').value = ''; refresh(); }
+};
+$('slMin').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('slMinGo').click(); });
+
+// 到点关（可以填两个时间，勾上「每天重复」就是每天按顺序循环）
+$('slAtGo').onclick = async () => {
+  const list = [$('slAt').value, $('slAt2').value]
+    .map((v) => String(v || '').trim()).filter(Boolean);
+  if (!list.length) { $('slMsg').textContent = '先选时间（24 小时制，可以填两个）'; return; }
+  if (list.length === 2 && list[0] === list[1]) { $('slMsg').textContent = '两个时间不能一样'; return; }
+  const repeat = !!$('slRepeat').checked;
+  const r = await sleepApi({ ats: list, repeat });
+  if (r) { toast(`已设定：${list.join('、')}${repeat ? ' 每天' : ''}自动关闭`, 'ok'); refresh(); }
+};
+$('slAt2').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('slAtGo').click(); });
+
+$('slCancel').onclick = async () => {
+  const r = await sleepApi({ cancel: true });
+  if (r) { toast(r.cancelled ? '已取消定时关闭' : '本来就没设定时', 'ok'); refresh(); }
+};
+$('slResume').onclick = async () => {
+  const r = await sleepApi({ resume: true });
+  if (r) { toast(r.resumed ? '继续播放' : '现在没被按住', 'ok'); refresh(); }
+};
+
+// 本地倒计时：每 400ms 走一次（秒数跳得准，也不费电）
+setInterval(paintSleep, 400);
+
+// ---------- 下班倒计时（前端本地时钟算，上下班时间来自 /api/state 的 commute） ----------
+//
+// 时间是可配的（设置面板 → ⏰ 下班倒计时），所以这里不能在闭包里写死 9:00 / 18:00。
+// 每 2 秒的 state 刷新都会走一次 readCfg()，但只有配置真的变了才重算（字符串比对）。
+(function () {
+  const card = $('offCard'); if (!card) return;
+  const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const p2 = (n) => (n < 10 ? '0' + n : '' + n);
+  let fakeAt = null;   // 仅自测/截图用：window.__offAt('2026-11-04T17:12:00')
+
+  // 服务端配置还没回来时先按默认画（毫秒级，肉眼看不到），拿到之后覆盖
+  let ST = 9 * 60, EN = 18 * 60, SPAN = 540, STXT = '09:00', ETXT = '18:00';
+  const LA = 12 * 60, LB = 13 * 60 + 30;   // 午休示意区间（只用来出「午休中」这个标签）
+  let HAS_LUNCH = true;
+  let cfgSig = '';
+
+  const toMin = (s) => {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || ''));
+    return m ? Number(m[1]) * 60 + Number(m[2]) : -1;
+  };
+
+  /** 读配置；返回 false = 这张卡被关掉了，不用画 */
+  function readCfg() {
+    const c = LAST && LAST.commute;
+    if (!c) return true;
+    const sig = (c.enabled !== false) + '|' + c.start + '|' + c.end;
+    if (sig !== cfgSig) {
+      cfgSig = sig;
+      const off = c.enabled === false;
+      card.style.display = off ? 'none' : '';   // 关掉就是整张卡消失，右栏让位给聊天室
+      if (!off) {
+        let s = toMin(c.start), e = toMin(c.end);
+        if (s < 0 || e < 0 || e <= s) { s = 9 * 60; e = 18 * 60; }   // 服务端已校验过，这里只是兜底
+        ST = s; EN = e;
+        // 午休也计入工时（用户要求）：分母直接用上班→下班的整段，一条直线走到下班
+        SPAN = Math.max(1, EN - ST);
+        STXT = p2(Math.floor(ST / 60)) + ':' + p2(ST % 60);
+        ETXT = p2(Math.floor(EN / 60)) + ':' + p2(EN % 60);
+        // 只有时段真的盖住 12:00–13:30 才提「午休中」，否则改成 10:00–19:00 会一直显示午休
+        HAS_LUNCH = ST <= LA && EN >= LB;
+      }
+    }
+    return card.style.display !== 'none';
+  }
+
+  const hms = (sec) => {
+    sec = Math.max(0, Math.round(sec));
+    return Math.floor(sec / 3600) + ':' + p2(Math.floor(sec % 3600 / 60)) + ':' + p2(sec % 60);
+  };
+  const dur = (m) => (m >= 60 ? Math.floor(m / 60) + ' 小时 ' + Math.round(m % 60) + ' 分' : Math.round(m) + ' 分钟');
+
+  function paint(now) {
+    const day = now.getDay();
+    const m = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+    let cls = 'offcard', lbl, num, txt = false, side, a, b, pct = 0;
+
+    if (day === 0 || day === 6) {                       // 周六 / 周日
+      const left = ((8 - day) % 7) * 1440 + ST - m;     // 到下一个工作日上班还有多少分钟
+      cls += ' rest';
+      lbl = '周末'; num = '今天不上班'; txt = true;
+      side = '周一 ' + STXT;
+      a = day === 6 ? '周六 · 休息' : '周日 · 休息';
+      b = '距周一 ' + STXT + ' 还有 ' + dur(left);
+    } else if (m < ST) {                                // 工作日 上班前
+      cls += ' before';
+      lbl = '离上班'; num = hms((ST - m) * 60);
+      side = '今天 ' + STXT;
+      a = '还没开工'; b = STXT + ' 上班';
+    } else if (m < EN) {                                // 上班中（含午休：午休照常走，不冻不跳）
+      const lunch = HAS_LUNCH && m >= LA && m < LB;
+      const left = EN - m;                              // 一条直线到下班
+      pct = Math.min(100, (m - ST) / SPAN * 100);
+      lbl = lunch ? '午休中' : '离下班';
+      num = hms(left * 60);
+      side = '已过 ' + Math.round(pct) + '%';
+      a = STXT + ' 上班';
+      b = ETXT + ' 下班';
+      if (lunch) cls += ' lunch';
+      if (left <= 60) cls += ' gold';                   // 最后 1 小时转金
+    } else {                                            // 已下班
+      cls += ' done'; pct = 100;
+      lbl = '已下班'; num = hms((m - EN) * 60);
+      side = '今天辛苦啦';
+      a = ETXT + ' 下班'; b = '明天 ' + STXT + ' 见';
+    }
+
+    if (card.className !== cls) card.className = cls;
+    // 每秒一次的重绘只该改真正变了的节点 —— 无条件赋值会让文本节点反复重建、38px 数字跟着抖
+    const setT = (id, v) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
+    setT('offLbl', lbl);
+    setT('offDay', WD[day] + ' · ' + p2(now.getMonth() + 1) + '/' + p2(now.getDate()));
+    const nEl = $('offNum');
+    setT('offNum', num);
+    const nCls = txt ? 'offnum txt' : 'offnum';
+    if (nEl.className !== nCls) nEl.className = nCls;
+    setT('offSide', side);
+    setT('offA', a);
+    setT('offB', b);
+    const fill = $('offFill'), dot = $('offDot');
+    if (fill.style.width !== pct + '%') fill.style.width = pct + '%';
+    if (dot.style.left !== pct + '%') dot.style.left = pct + '%';
+    const dotShow = pct > 0 ? '' : 'none';
+    if (dot.style.display !== dotShow) dot.style.display = dotShow;   // 0% 时不留一个孤零零的圆点
+    $('offSide').style.paddingBottom = txt ? '6px' : '9px';
+  }
+
+  function tick() {
+    if (!readCfg()) return;                            // 卡被关了：连 DOM 都不碰
+    paint(fakeAt ? new Date(fakeAt) : new Date());
+  }
+  window.__offAt = (ts) => { fakeAt = ts; tick(); };    // 传 null 恢复真实时钟
+  tick();
+  setInterval(tick, 1000);
+})();
+
+// ---------- 歌手榜（横向滑动轨道：数据来自 /api/state 的 singers 聚合） ----------
+let singerData = [];
+let singerTotal = 0;
+let singerSig = '';
+
+const SINGER_MOCK = [];
+
+const AV_COLORS = [
+  'linear-gradient(135deg,#8b5cf6,#6d28d9)',
+  'linear-gradient(135deg,#22d3ee,#0e7490)',
+  'linear-gradient(135deg,#f472b6,#be185d)',
+  'linear-gradient(135deg,#fbbf24,#b45309)',
+  'linear-gradient(135deg,#34d399,#047857)',
+  'linear-gradient(135deg,#818cf8,#4338ca)',
+  'linear-gradient(135deg,#fb7185,#9f1239)',
+  'linear-gradient(135deg,#38bdf8,#0369a1)',
+  'linear-gradient(135deg,#a3e635,#4d7c0f)',
+  'linear-gradient(135deg,#f0abfc,#a21caf)',
+];
+// 按名次取色（不用名字哈希：8 个歌手撞色太频繁，看起来像重复的人）
+function avatarBg(i) {
+  return AV_COLORS[i % AV_COLORS.length];
+}
+function avatarTxt(name) {
+  const c = (name || '?').trim()[0] || '?';
+  return /[a-z]/i.test(c) ? c.toUpperCase() : c;
+}
+
+function paintSingers(pack) {
+  if (pack && Array.isArray(pack.items)) {
+    singerData = pack.items;
+    singerTotal = Number(pack.total) || singerData.length;
+  }
+  const live = (LAST && LAST.current && LAST.current.artist) || '';
+  const shown = singerData;      // 后端只给前 30 位，全部摆进轨道，左右滑动看
+  // ⚠️ 签名只放「名字顺序 + 名次」，不放播放次数：
+  //    每 2 秒重建一次 <img> 会让头像重新解码 = 肉眼看到「闪」。
+  const sig = shown.map((x) => x.name).join('|') + '|' + live + '|' + singerTotal;
+  if (sig === singerSig) return;      // 没变就不重建，避免每次刷新整块重排
+  singerSig = sig;
+
+  const el = $('singerList');
+  setText($('singerN'), singerTotal ? singerTotal + ' 位' : '0');
+  if (!shown.length) {
+    setHtml(el, '<div class="sempty">还没有打榜记录<br>点几首歌，这里就会排出你最常听的歌手</div>');
+    return;
+  }
+
+  const chips = shown.map((s, i) => {
+    const isLive = s.name === live;
+    // 姓氏色块先铺底，照片抓到后盖上去；抓不到就 onerror 移除，露出色块
+    const av = `/api/singer/avatar?name=${encodeURIComponent(s.name)}`;
+    return `<div class="schip${isLive ? ' live' : ''}" role="button" tabindex="0"
+      data-name="${esc(s.name)}" data-mid="${esc(s.mid || '')}"
+      title="点一下搜 ${esc(s.name)} 的歌 · 已播 ${s.plays || 0} 次">
+      <div class="sav2" style="background:${avatarBg(i)}">${esc(avatarTxt(s.name))}<img src="${av}" alt="" loading="lazy" decoding="async" onerror="this.remove()"><b class="srk${i < 3 ? ' r' + (i + 1) : ''}">${i + 1}</b></div>
+      <div class="snm2">${esc(s.name)}</div>
+    </div>`;
+  }).join('');
+
+  // 重建会把轨道滚回开头，所以先记下当前位置，写完再还回去
+  const oldRail = el.querySelector('.shrow');
+  const keepLeft = oldRail ? oldRail.scrollLeft : 0;
+  const hint = shown.length > 5
+    ? `<div class="shint">↔ 左右拖动查看${shown.length < singerTotal ? '（前 ' + shown.length + ' 位 / 共 ' + singerTotal + ' 位）' : ''}</div>`
+    : '';
+  setHtml(el, `<div class="shrow">${chips}</div>${hint}`);
+  const rail = el.querySelector('.shrow');
+  if (rail && keepLeft) rail.scrollLeft = keepLeft;
+}
+
+// 点歌手头像/名字 → 在上方「点歌」里直接列出 TA 的热歌，就地能点歌（不用自己再打一遍名字）
+function singerChipGo(chip){
+  const name = chip.dataset.name || '';
+  if (!name) return;
+  const q = $('q');
+  q.value = name;                 // 顺带填进搜索框：返回搜索时还能复用
+  closeSug();
+  loadSinger(chip.dataset.mid || '', name);
+  // 结果在命令面板里：把面板唤出来（主界面不用滚）
+  if (window.openPalette) window.openPalette('song');
+}
+// 横向滑动：竖向滚轮转横向 + 鼠标拖拽（触摸屏走系统原生惯性滚动）
+let railDrag = null, railMovedAt = 0;
+$('singerList').addEventListener('wheel', (e) => {
+  const rail = e.target.closest('.shrow');
+  if (!rail) return;
+  const max = rail.scrollWidth - rail.clientWidth;
+  if (max <= 1) return;                                    // 没得滑：不拦，让整列正常滚
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  const next = Math.max(0, Math.min(max, rail.scrollLeft + d));
+  if (next === rail.scrollLeft) return;                    // 到头了：把滚动交还给页面
+  e.preventDefault();
+  rail.scrollLeft = next;
+}, { passive: false });
+
+$('singerList').addEventListener('pointerdown', (e) => {
+  const rail = e.target.closest('.shrow');
+  if (!rail || e.pointerType !== 'mouse' || e.button !== 0) return;
+  railDrag = { rail, x: e.clientX, left: rail.scrollLeft };
+  rail.classList.add('dragging');
+});
+window.addEventListener('pointermove', (e) => {
+  if (!railDrag) return;
+  const dx = e.clientX - railDrag.x;
+  if (Math.abs(dx) > 4) railMovedAt = Date.now();
+  railDrag.rail.scrollLeft = railDrag.left - dx;
+});
+const railDrop = () => {
+  if (!railDrag) return;
+  railDrag.rail.classList.remove('dragging');
+  railDrag = null;
+};
+window.addEventListener('pointerup', railDrop);
+window.addEventListener('pointercancel', railDrop);
+
+$('singerList').onclick = (e) => {
+  if (Date.now() - railMovedAt < 220) return;   // 刚拖动过：滑动不算点歌
+  const chip = e.target.closest('.schip');
+  if (chip) singerChipGo(chip);
+};
+$('singerList').onkeydown = (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const chip = e.target.closest('.schip');
+  if (!chip) return;
+  e.preventDefault();
+  singerChipGo(chip);
+};
+paintSingers();
+
+// ---------- 初始化 ----------
+paintMe();
+refresh();
+live();
+setInterval(() => { refresh(); live(); }, 2000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); live(); } });
+// 页面被切到后台久了，回来立刻补一次心跳（免得别人以为你走了）
+window.addEventListener('focus', () => live());
+</script>
+
+<script>
+/* 交互增强（2026-12-04）：只加两个全局快捷键，不碰主逻辑。
+   / 或 Ctrl/Cmd+K → 聚焦点歌搜索框（正在输入框里打字时不抢焦点；昵称门没进完也不抢） */
+(function () {
+  document.addEventListener('keydown', function (e) {
+    var hit = e.key === '/' || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K'));
+    if (!hit) return;
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    var gate = document.getElementById('nickGate');
+    if (gate && gate.classList.contains('show')) return;
+    e.preventDefault();
+    if (window.openPalette) { window.openPalette('song'); return; }
+    var q = document.getElementById('q');
+    if (!q) return;
+    q.focus();
+    if (q.select) q.select();
+  });
+})();
+</script>
+
+<script>
+/* ===== 2026-12-04 重做：命令面板（点歌 / NAS 曲库）+ 封面取色氛围灯 + 黑胶律动 =====
+   主逻辑一个字没动，这里只做三件事：
+   1) 把「点歌 / 曲库」收进一个按 / 或 Ctrl+K 弹出的命令面板；
+   2) 从当前封面取两个主色写进 --amb1 / --amb2，整个屏幕的光晕跟着歌换；
+   3) 真播放时黑胶转、律动条跳、LIVE 徽标亮。 */
+(function () {
+  var root = document.documentElement;
+  var pal = document.getElementById('palette');
+  var q = document.getElementById('q');
+  var tabSong = document.getElementById('tabSong');
+  var libBtn = document.getElementById('btnLibToggle');
+  var libBody = document.getElementById('libBody');
+  var hero = document.getElementById('nowCard');
+  var amb = document.getElementById('amb');
+
+  /* ---------- 命令面板 ---------- */
+  function isOpen() { return !!(pal && pal.classList.contains('show')); }
+
+  // 曲库面板的展开/收起：原来由 btnLibToggle 自己管，这里改成「切到曲库页」
+  function setLib(on) {
+    var cur = false;
+    try { cur = !!libOpen; } catch (e) { return; }
+    if (cur === !!on) return;
+    try { libOpen = !!on; } catch (e) { return; }
+    libBody.style.display = on ? '' : 'none';
+    if (on) {
+      try { loadLibrary(''); } catch (e) {}
+      try { if (typeof refreshCoverStatus === 'function') refreshCoverStatus(); } catch (e2) {}
+    }
+  }
+  function setTab(which) {
+    var wantLib = which === 'lib';
+    var wantChart = which === 'chart';
+    setLib(wantLib);
+    if (!pal) return;
+    pal.classList.toggle('on-lib', wantLib);
+    pal.classList.toggle('on-chart', wantChart);
+    tabSong.classList.toggle('on', !wantLib && !wantChart);
+    libBtn.classList.toggle('on', wantLib);
+    var cb = document.getElementById('tabChart');
+    if (cb) cb.classList.toggle('on', wantChart);
+    if (wantChart) { try { loadChartPanel(); } catch (e) {} }
+  }
+  function openPalette(which) {
+    if (!pal) return;
+    pal.classList.add('show');
+    setTab(which === 'lib' ? 'lib' : 'song');
+    setTimeout(function () { try { q.focus(); q.select(); } catch (e) {} }, 40);
+  }
+  function closePalette() {
+    if (!pal) return;
+    pal.classList.remove('show');
+    try { closeSug(); } catch (e) {}
+  }
+  window.openPalette = openPalette;
+  window.closePalette = closePalette;
+
+  tabSong.onclick = function () { setTab('song'); setTimeout(function () { try { q.focus(); } catch (e) {} }, 30); };
+  libBtn.onclick = function () { setTab(pal.classList.contains('on-lib') ? 'song' : 'lib'); };
+  var tabChart = document.getElementById('tabChart');
+  if (tabChart) tabChart.onclick = function () { setTab(pal.classList.contains('on-chart') ? 'song' : 'chart'); };
+
+  /* ---------- 榜单页：QQ + 网易云官方榜 ---------- */
+  var chartDefs = null, chartKey = '', chartLoading = false, chartItems = [];
+  var CHART_SRC_N = { qq: 'QQ', netease: '网易' };
+  function loadChartPanel() {
+    var chips = document.getElementById('chartChips');
+    var list = document.getElementById('chartList');
+    if (!chips || !list) return;
+    if (chartDefs) { renderChartChips(); if (chartKey) return; }
+    if (chartLoading) return;
+    chartLoading = true;
+    if (!chartDefs) list.innerHTML = '<div class="empty"><span class="ico">🏆</span>正在拿榜单…</div>';
+    api('/api/charts').then(function (d) {
+      chartLoading = false;
+      chartDefs = (d && d.charts) || [];
+      renderChartChips();
+      if (!chartKey && chartDefs.length) selectChart(chartDefs[0].key);
+    }).catch(function (e) {
+      chartLoading = false;
+      list.innerHTML = '<div class="empty"><span class="ico">😵</span>榜单加载失败：' + esc(e.message) + '</div>';
+    });
+  }
+  function renderChartChips() {
+    var chips = document.getElementById('chartChips');
+    if (!chips || !chartDefs) return;
+    chips.innerHTML = chartDefs.map(function (c) {
+      var on = c.key === chartKey ? ' class="on"' : '';
+      return '<button type="button" data-key="' + esc(c.key) + '"' + on + '><span class="srcn">' + (CHART_SRC_N[c.src] || esc(c.src)) + '</span>' + esc(c.label) + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(chips.querySelectorAll('button'), function (btn) {
+      btn.onclick = function () { selectChart(btn.dataset.key); };
+    });
+  }
+  function selectChart(key) {
+    chartKey = key;
+    renderChartChips();
+    var list = document.getElementById('chartList');
+    if (!list) return;
+    list.innerHTML = '<div class="empty"><span class="ico">⏳</span>正在拉榜单…</div>';
+    api('/api/charts?key=' + encodeURIComponent(key)).then(function (d) {
+      chartItems = (d && d.items) || [];
+      if (!chartItems.length) {
+        list.innerHTML = '<div class="empty"><span class="ico">🏆</span>这份榜单暂时拿不到，换一张试试</div>';
+        return;
+      }
+      list.innerHTML = chartItems.map(chartRowHtml).join('');
+      Array.prototype.forEach.call(list.querySelectorAll('.add'), function (btn) {
+        btn.onclick = function () { chartPick(chartItems[+btn.dataset.ci], btn); };
+      });
+    }).catch(function (e) {
+      list.innerHTML = '<div class="empty"><span class="ico">😵</span>' + esc(e.message) + '</div>';
+    });
+  }
+  function chartRowHtml(it, i) {
+    var cov = it.picId ? ('/api/cover?id=' + encodeURIComponent(it.picId)) : (it.picUrl || '');
+    var tags = [];
+    if (it.local) tags.push('<span class="tag ok">已在 NAS · 秒播</span>');
+    tags.push('<span class="tag">' + esc(it.artist || '未知歌手') + '</span>');
+    if (it.duration) tags.push('<span class="tag">' + fmtTime(it.duration) + '</span>');
+    if (it.album) tags.push('<span class="tag">' + esc(it.album) + '</span>');
+    var covHtml = cov
+      ? '<img class="cov" loading="lazy" src="' + esc(cov) + '" onerror="this.outerHTML=\'<div class=&quot;cov&quot;>🎵</div\'">'
+      : '<div class="cov">🎵</div>';
+    return '<div class="row">' + covHtml +
+      metaBlock((i + 1) + '. ' + it.name, esc(it.artist || ''), tags.join('')) +
+      '<button class="add" data-ci="' + i + '" title="点这首歌">＋</button></div>';
+  }
+  function chartPick(it, btn) {
+    if (!it) return;
+    var kw = (it.name + ' ' + (it.artist || '')).trim();
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
+    api('/api/search?q=' + encodeURIComponent(kw)).then(function (d) {
+      var list = (d && d.results) || [];
+      if (!list.length) { toast('没找到可播版本：' + it.name); return; }
+      var fa = (it.artist || '').split(' / ')[0].toLowerCase();
+      var pick = null, best = -1e9;
+      list.forEach(function (s) {
+        var sc = 0;
+        var n = (s.name || '').toLowerCase().replace(/\s+/g, '');
+        var want = it.name.toLowerCase().replace(/\s+/g, '');
+        if (n === want) sc += 4; else if (n.indexOf(want) >= 0) sc += 2;
+        var a = (s.artist || '').toLowerCase();
+        if (fa && a.indexOf(fa) >= 0) sc += 3;
+        if (s.local || s.cached) sc += 3;
+        if (s.restricted) sc -= 2;
+        if (sc > best) { best = sc; pick = s; }
+      });
+      enqueue(pick, btn);
+    }).catch(function (e) {
+      toast('点榜失败：' + e.message);
+      if (btn) { btn.disabled = false; btn.textContent = '＋'; }
+    });
+  }
+
+  var b1 = document.getElementById('btnOpenPalette');
+  var b2 = document.getElementById('btnQueueAdd');
+  var b3 = document.getElementById('btnIdleAdd');
+  if (b1) b1.onclick = function () { openPalette('song'); };
+  if (b2) b2.onclick = function () { openPalette('song'); };
+  if (b3) b3.onclick = function () { openPalette('song'); };
+
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && isOpen()) closePalette(); });
+  if (pal) pal.addEventListener('click', function (e) { if (e.target === pal) closePalette(); });
+
+  // 设置面板：点 ✕ 或点面板外收起
+  var sx = document.getElementById('btnSetupClose');
+  var sheet = document.getElementById('setupCard');
+  if (sx) sx.onclick = function () { try { showSetup(false); } catch (e) {} };
+  if (sheet) sheet.addEventListener('click', function (e) { if (e.target === sheet) { try { showSetup(false); } catch (e2) {} } });
+
+  // 带 #lib 打开 → 直接弹出曲库页（老链接还能用）
+  if (location.hash === '#lib') openPalette('lib');
+
+  /* ---------- 封面取色 → 氛围灯 ---------- */
+  var DEF = ['#5eead4', '#7c5cff'];
+  var lastSrc = null;
+
+  function setAmb(a, b) {
+    root.style.setProperty('--amb1', a);
+    root.style.setProperty('--amb2', b);
+  }
+  function cssOf(c, k) {
+    var f = function (v) { return Math.max(0, Math.min(255, Math.round(v * k + 18))); };
+    return 'rgb(' + f(c[0]) + ',' + f(c[1]) + ',' + f(c[2]) + ')';
+  }
+  // 把封面缩到 20×20，按色桶统计：亮度太暗/太亮的丢掉，按「像素数 × 饱和度」挑主色，
+  // 第二个色取与主色差得最远的那个 —— 这样出来的两团光有对比，不会糊成一片。
+  function extract(img) {
+    try {
+      var cv = document.createElement('canvas'); cv.width = cv.height = 20;
+      var cx = cv.getContext('2d');
+      cx.drawImage(img, 0, 0, 20, 20);
+      var d = cx.getImageData(0, 0, 20, 20).data;
+      var map = {};
+      for (var i = 0; i < d.length; i += 4) {
+        var r = d[i], g = d[i + 1], b = d[i + 2];
+        var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+        var l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (l < 30 || l > 236) continue;
+        var sat = mx === 0 ? 0 : (mx - mn) / mx;
+        var key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+        var o = map[key] || (map[key] = { n: 0, r: 0, g: 0, b: 0, s: 0 });
+        o.n++; o.r += r; o.g += g; o.b += b; o.s += sat;
+      }
+      var arr = [];
+      for (var k in map) {
+        var o2 = map[k];
+        arr.push({ n: o2.n, r: o2.r / o2.n, g: o2.g / o2.n, b: o2.b / o2.n, s: o2.s / o2.n });
+      }
+      if (!arr.length) return null;
+      arr.sort(function (p, z) { return (z.n * (0.3 + z.s)) - (p.n * (0.3 + p.s)); });
+      var a = arr[0], best = null, bd = -1;
+      for (var j = 1; j < Math.min(arr.length, 14); j++) {
+        var c = arr[j];
+        var dist = Math.abs(c.r - a.r) + Math.abs(c.g - a.g) + Math.abs(c.b - a.b);
+        var sc = dist * Math.sqrt(c.n) * (0.5 + c.s);
+        if (sc > bd) { bd = sc; best = c; }
+      }
+      return [[a.r, a.g, a.b], best ? [best.r, best.g, best.b] : [a.b, a.r, a.g]];
+    } catch (e) { return null; }   // 跨域被污染的 canvas 会抛异常，退回默认色
+  }
+  function applyCover(src) {
+    if (!src) { setAmb(DEF[0], DEF[1]); return; }
+    var img = new Image();
+    img.onload = function () {
+      var p = extract(img);
+      if (!p) { setAmb(DEF[0], DEF[1]); return; }
+      setAmb(cssOf(p[0], 1.2), cssOf(p[1], 1.35));
+      if (amb) { amb.classList.remove('flash'); void amb.offsetWidth; amb.classList.add('flash'); }
+    };
+    img.onerror = function () { setAmb(DEF[0], DEF[1]); };
+    img.src = src;
+  }
+  function scanCover() {
+    var im = document.querySelector('#nowCov img');
+    var src = im ? im.getAttribute('src') : '';
+    if (src === lastSrc) return;
+    lastSrc = src;
+    applyCover(src);
+  }
+  var cov = document.getElementById('nowCov');
+  if (cov && window.MutationObserver) {
+    new MutationObserver(scanCover).observe(cov, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  }
+
+  /* ---------- 真播放才转黑胶 / 跳律动条 ---------- */
+  function syncPlaying() {
+    if (!hero) return;
+    var cur = null;
+    try { cur = (typeof LAST !== 'undefined' && LAST) ? LAST.current : null; } catch (e) {}
+    var on = !!(cur && cur.status === 'playing');
+    if (hero.classList.contains('playing') !== on) hero.classList.toggle('playing', on);
+  }
+
+  setInterval(function () { syncPlaying(); scanCover(); }, 1000);
+  syncPlaying();
+  scanCover();
+})();
+</script>
+</body>
+</html>

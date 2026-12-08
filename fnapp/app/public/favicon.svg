@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="小爱点歌台">
+  <title>小爱点歌台 · favicon</title>
+  <defs>
+    <linearGradient id="f-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#241b52"/><stop offset="1" stop-color="#06070d"/>
+    </linearGradient>
+    <linearGradient id="f-disc" x1=".12" y1="0" x2=".88" y2="1">
+      <stop offset="0" stop-color="#a98cff"/><stop offset=".45" stop-color="#7c5cff"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <clipPath id="f-tile"><rect width="512" height="512" rx="128"/></clipPath>
+  </defs>
+  <g clip-path="url(#f-tile)">
+    <rect width="512" height="512" fill="url(#f-bg)"/>
+  </g>
+  <circle cx="256" cy="256" r="176" fill="url(#f-disc)"/>
+  <circle cx="256" cy="256" r="120" fill="none" stroke="#0a0c1a" stroke-opacity=".16" stroke-width="5"/>
+  <circle cx="256" cy="256" r="58" fill="#0a0c1a" fill-opacity=".9"/>
+  <path d="M238 216 L302 256 L238 296 Z" fill="#5eead4" stroke="#5eead4" stroke-width="20" stroke-linejoin="round"/>
+</svg>

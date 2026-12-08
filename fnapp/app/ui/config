@@ -1,0 +1,34 @@
+{
+  ".url": {
+    "XiaoaiJukebox.Main": {
+      "title": "小爱点歌台",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "58092",
+      "url": "/",
+      "allUsers": true,
+      "feature": {
+        "app": {
+          "navigationStyle": "custom",
+          "navigationBarBackgroundColor": "05060b",
+          "navigationBarTextStyle": "white",
+          "statusBarStyle": "default",
+          "backgroundColor": "05060b",
+          "pageOrientation": "portrait",
+          "desktopMode": "auto"
+        }
+      }
+    },
+    "XiaoaiJukebox.TV": {
+      "title": "点歌台大屏",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "58092",
+      "url": "/tv",
+      "allUsers": true,
+      "noDisplay": true
+    }
+  }
+}
