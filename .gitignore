@@ -27,3 +27,17 @@ jukebox/tests/.demo/
 Thumbs.db
 .idea/
 .vscode/
+
+# 一次性脚本与临时产物 —— 改写文档/代码用的临时脚本不要进仓库
+# （曾有一次 _patch_jb.py 因 git add -A 混进提交，里面内嵌着「改写前的原文」，
+#   恰好是那一版想隐去的域名、凭据名与接口；脚本只是工具，不该被版本化）
+_tmp/
+_*.py
+_*.sh
+_*.ps1
+_*.cmd
+_*.json
+_*.txt
+_*.md
+_*.zip
+_*.log
