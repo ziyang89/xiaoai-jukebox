@@ -152,8 +152,9 @@ trim-cli docker container create \
 | `statusBlipHold` | 3 | **进度条防抖**：状态接口的"全零读数"连续出现几次才认账（详见下节）；设 `1` = 不防抖 |
 | `statusLeadSec` | 8 | **进度超前容差**（秒）：进度超出"本曲已播时长 + 这个值"就判为上一首的残留，不予发布 |
 
-所有键都可用环境变量覆盖：`JB_PORT` `JB_CONFIG` `JB_RUNTIME_CONFIG` `JB_ENGINE_TYPE` `JB_ENGINE_BASE`
-`JB_ENGINE_USER` `JB_ENGINE_PASS` `JB_ENGINE_DEVICE` `JB_ENGINE_ACCOUNT` `JB_ENGINE_PREFIX`
+所有键都可用环境变量覆盖：`JB_PORT` `JB_CONFIG` `JB_RUNTIME_CONFIG`
+`JB_MI_USER` `JB_MI_PASS` `JB_MI_DEVICE`（小米账号）
+`JB_ENGINE_USER` `JB_ENGINE_PASS` `JB_ENGINE_DEVICE`（老变量名别名，同上）
 `JB_VOLUME` `JB_MIN_PLAY_SEC` `JB_POLL_MS` `JB_STATUS_BLIP_HOLD` `JB_STATUS_LEAD_SEC` `JB_MAX_TRIES`
 `JB_RATE_COOLDOWN_MS` `JB_PUBLIC_BASE` `JB_MUSIC_DIR` `JB_DATA_DIR` `JB_PREFER_CACHE` `JB_LIBRARY_INDEX`
 `JB_CHAT_MAX` `JB_NICK_MAX` `JB_NICK_TTL_SEC` `JB_ONLINE_WINDOW_MS` `JB_SKIP_VOTE`
@@ -162,7 +163,7 @@ trim-cli docker container create \
 
 ### 进度条为什么"来回跳 / 时间卡住"（`statusBlipHold` / `statusLeadSec`）
 
-这台音箱（小米 Sound Pro + songloft 插件）的状态接口有**三类假数据**（前两类让进度条来回跳，第三类让它卡死）：
+这台音箱（小米 Sound Pro，直连 Mina 控制）的状态接口有**三类假数据**（前两类让进度条来回跳，第三类让它卡死）：
 
 | 假数据 | 长什么样 | 不处理会怎样 |
 |---|---|---|

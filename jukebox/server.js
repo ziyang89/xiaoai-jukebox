@@ -337,7 +337,7 @@ function loadConfig() {
   if (process.env.JB_MI_USER) cfg.engine.username = process.env.JB_MI_USER;
   if (process.env.JB_MI_PASS) cfg.engine.password = process.env.JB_MI_PASS;
   if (process.env.JB_MI_DEVICE) cfg.engine.deviceId = process.env.JB_MI_DEVICE;
-  // 老变量名兼容（曾经叫 JB_ENGINE_*）：songloft 时代的配置原样映射到小米账号
+  // 老变量名兼容（曾经叫 JB_ENGINE_*）
   if (process.env.JB_ENGINE_USER) cfg.engine.username = process.env.JB_ENGINE_USER;
   if (process.env.JB_ENGINE_PASS) cfg.engine.password = process.env.JB_ENGINE_PASS;
   if (process.env.JB_ENGINE_DEVICE) cfg.engine.deviceId = process.env.JB_ENGINE_DEVICE;
@@ -4428,7 +4428,7 @@ class MinaEngine {
     }
     if (!j.location) throw new Error('二次验证响应缺少 location');
 
-    // ★ 关键：跟随重定向链收集 passToken / userId（songloft 的 followRedirectsForCookies）
+    // ★ 关键：跟随重定向链收集 passToken / userId
     await this._followRedirects(j.location, jar);
 
     // 拿到 passToken 后，再用它调 serviceLogin 换取 serviceToken
@@ -4722,9 +4722,6 @@ class MinaEngine {
 }
 
 
-function deviceIdOf(d) {
-  return String(d.device_id || d.deviceID || d.id || '');
-}
 
 /**
  * 播放状态容错解析：统一转为 { playing, position(秒), duration(秒), volume, playMode, raw }。
@@ -6195,10 +6192,9 @@ let lastBlindSkipLogAt = 0;   // 状态盲区拦截的日志节流（两条路�
 
 // ---------------------------------------------------------------- 假 idle 复核（2026-11-09）
 /**
- * /player/status 是插件的「播放器缓存」，实测每 ~5.7 秒被清空一次，回 idle/0/0；
- * 同一毫秒 /mina/status 直读米家云仍是 playing。老代码把这种假 idle 当成
- * 「流已停止」，攒够 3 次就提前切歌（11-09《晴天》270s 在 197s 被切掉）。
- * 这里做两道交叉验证：平时补回读数、判尾前再确认一次。
+ * /player/status 是插件的「播放器缓存」，实测每 ~5.7 秒被清空一次，回 idle/0/0。
+ * 老代码把这种假 idle 当成「流已停止」，攒够 3 次就提前切歌（11-09《晴天》270s 在 197s 被切掉）。
+ * 这里用宽限期兜住假 idle：拿到真实读数后 8s 内再次全零时，按挂钟把进度续上。
  */
 /** 三个阈值可用 env 覆盖，便于端到端测试快跑；生产走默认值 */
 function minaCfg(name, fallback) {
@@ -6207,7 +6203,7 @@ function minaCfg(name, fallback) {
 }
 const minaGuard = {
   lastProbeAt: 0, lastLogAt: 0, lastGoodPos: 0, lastGoodDur: 0, lastGoodAt: 0,
-  graceUntil: 0, hits: 0, held: 0, lastResult: '',
+  graceUntil: 0, held: 0,
 };
 
 /** 全零读数（缓存清空与真停都长这样） */
@@ -6241,17 +6237,15 @@ function mergeMinaRead(st, m, cur, lastGood) {
   };
 }
 
-/** 调一次备用通道（节流 6s，仍受 4s 超时保护） */
+/** 调一次备用通道（结构保留供单测依赖；直连 Mina 后本函数永远返回 null） */
 async function probeMina() {
   const now = Date.now();
   if (now - minaGuard.lastProbeAt < minaCfg('PROBE_MIN_MS', 6000)) return null;
   minaGuard.lastProbeAt = now;
-  // 直连 Mina 后，ENGINE.status() 本身就是米家云的原始读数，
-  // songloft 时代的「/mina/status 备用通道」已无意义。保留节流状态供挂钟续进使用。
   return null;
 }
 
-/** 每次 tick 读到全零时，问一次备用通道；确认在播就把读数补回，idleCount 不再累积 */
+/** 每次 tick 读到全零时检查宽限期；宽限期内按挂钟续进，避免假 idle 触发误判 */
 async function guardIdleBlip(st, cur) {
   if (!isZeroRead(st)) {
     minaGuard.lastGoodPos = st.position;
@@ -6283,18 +6277,9 @@ async function guardIdleBlip(st, cur) {
     }
   }
 
+  // probeMina 现在永远返回 null；这里保留调用结构供单测兼容，实际不改变 st
   const m = await probeMina();
   const fixed = mergeMinaRead(st, m, cur, { pos: minaGuard.lastGoodPos, dur: minaGuard.lastGoodDur });
-  if (fixed === st) return st;
-  minaGuard.hits += 1;
-  minaGuard.lastGoodPos = fixed.position;
-  minaGuard.lastGoodAt = Date.now();
-  minaGuard.graceUntil = Date.now() + minaCfg('GRACE_MS', 8000);
-  if (fixed.duration > 0) minaGuard.lastGoodDur = fixed.duration;
-  if (Date.now() - minaGuard.lastLogAt > 30000) {
-    minaGuard.lastLogAt = Date.now();
-    log('info', `《${cur.name}》/player/status 假 idle 已用 /mina/status 补回（${Math.round(fixed.position)}s）`);
-  }
   return fixed;
 }
 
@@ -8014,10 +7999,9 @@ async function handle(req, res) {
         length: r.contentLength, sec: Math.round((Date.now() - r.at) / 1000),
         idleSec: Math.round((Date.now() - (r.lastWriteAt || r.at)) / 1000),
       })),
-      /** /player/status 假 idle 的补回统计（hits=补回次数；判尾复核已于 11-12 删除） */
+/** /player/status 假 idle 的补回统计（held=宽限期续进次数） */
       minaGuard: {
-        hits: minaGuard.hits,
-        lastResult: minaGuard.lastResult, lastGoodPos: Math.round(minaGuard.lastGoodPos),
+        lastGoodPos: Math.round(minaGuard.lastGoodPos),
         lastProbeAt: minaGuard.lastProbeAt,
       },
       parsed: raw ? parseStatus(raw) : null,

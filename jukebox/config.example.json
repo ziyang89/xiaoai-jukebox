@@ -62,7 +62,7 @@
   "volume": 15,
   "forceVolume": true,
   "pollIntervalMs": 2000,
-  "overtimeGraceSec": 25,
+  "overtimeGraceSec": 12,
   "prefetchCount": 2,
   "logLevel": "info"
 }
