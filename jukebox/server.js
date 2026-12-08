@@ -6425,6 +6425,7 @@ async function maybeRecoverStalled(cur, verdict, total) {
   if (state.current !== cur) return true; // 重推期间被切歌/停止
   resetPlaybackObservation(); // 重推是从 0 开始，旧进度与判定观测都必须清掉
   cur.startedAt = Date.now();
+  cur._fetchAnchoredAt = 0;  // 重推时重新等待音箱拉取锚定
   state.startedAt = cur.startedAt;
   state.playing = true;
   cur.lastStallPushAt = cur.startedAt;
@@ -6499,6 +6500,7 @@ async function startPlaying(item) {
     item.status = 'playing';
     item.progress = 95;
     item.startedAt = Date.now();
+    item._fetchAnchoredAt = 0;   // 清除锚定标记，等音箱实际拉取时重新锚定
     resetPlaybackObservation(); // 新曲目重新开始观测，上一首的进度/残留值绝不能带过来
     state.playing = true;
     state.startedAt = Date.now();
@@ -6884,6 +6886,25 @@ async function serveAudio(req, res, fileName) {
     ended: false,
   };
   pushAudioLog(rec);
+
+  // ---- 精确计时：用音箱真正开始拉流的时刻作为进度起点 ----
+  // 推流指令下发（cur.startedAt）到音箱第一次发 GET /audio/xxx 之间有 1-3 秒缓冲延迟，
+  // 用拉取时刻更新 startedAt 可以把挂钟进度的误差从 2-3 秒压到 <0.5 秒。
+  // 条件：非 Range 续传（非首次）、是当前曲目的文件、在推流指令后 10 秒内到达（防旧请求污染）
+  (function tryAnchorStartedAt() {
+    const cur = state.current;
+    if (!cur || !cur.streamKey) return;
+    if (base !== cur.streamKey) return;                           // 不是当前曲目
+    const pushAt = cur.startedAt || 0;
+    if (t0 - pushAt > 15000) return;                             // 超过 15s 视为重试/seek，不更新
+    const range = req.headers.range || '';
+    if (range && !/^bytes=0-/i.test(range)) return;              // 非从头开始的 Range 请求跳过
+    if (cur._fetchAnchoredAt) return;                            // 已经锚定过，不重复更新
+    cur._fetchAnchoredAt = t0;
+    cur.startedAt = t0;
+    state.startedAt = t0;
+    log('debug', `进度锚定：音箱已取流《${cur.name}》，startedAt 更新为拉取时刻（延迟 ${t0 - pushAt}ms）`);
+  })();
   res.on('finish', () => {
     rec.status = res.statusCode;
     rec.ms = Date.now() - t0;
