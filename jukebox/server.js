@@ -4379,19 +4379,35 @@ class MinaEngine {
     if (!this._pendingVerify || Date.now() >= this._pendingVerify.expiresAt) {
       throw new Error('验证会话已过期（10 分钟），请重新填写账号密码');
     }
-    const url = this._pendingVerify.notificationUrl;
     const jar = this._pendingVerify.jar;
+    let notificationUrl = this._pendingVerify.notificationUrl;
+
+    // notificationUrl 可能是相对路径
+    if (!notificationUrl.startsWith('http')) {
+      notificationUrl = `${MINA.accountBase}${notificationUrl}`;
+    }
+
+    // 某些账号类型的 verifyUrl 是 /fe/service/identity/authStart，
+    // 需要先打一次 /identity/list 获取 identity_session
+    if (notificationUrl.includes('/fe/service/identity/authStart')) {
+      const listUrl = notificationUrl.replace('/fe/service/identity/authStart', '/identity/list');
+      try {
+        await this._followRedirects(listUrl, jar);
+      } catch { /* 非致命 */ }
+    }
+
     // 判断是手机还是邮箱验证
-    const isEmail = /email/i.test(url);
-    const verifyUrl = isEmail
-      ? `${MINA.accountBase}/identity/auth/verifyEmail?_dc=${Date.now()}`
-      : `${MINA.accountBase}/identity/auth/verifyPhone?_dc=${Date.now()}`;
+    const isEmail = /email/i.test(notificationUrl);
+    const verifyPath = isEmail ? '/identity/auth/verifyEmail' : '/identity/auth/verifyPhone';
+    const verifyUrl = `${MINA.accountBase}${verifyPath}?_dc=${Date.now()}`;
+
     const body = new URLSearchParams({
       ticket: code.trim(),
       trust: 'true',
       _json: 'true',
       _flag: isEmail ? '8' : '4',
     });
+
     const r = await this._rawFetch(verifyUrl, {
       method: 'POST',
       headers: {
@@ -4403,20 +4419,58 @@ class MinaEngine {
       signal: AbortSignal.timeout(20000),
     });
     this._collectCookies(r, jar);
-    const raw = await r.text();
-    const j = JSON.parse(stripXiaomiPrefix(raw) || '{}');
-    if (j.code !== 0) throw new Error(`二次验证失败：${j.message || j.desc || `code=${j.code}`}`);
+    const raw = stripXiaomiPrefix(await r.text());
+    let j = {};
+    try { j = JSON.parse(raw); } catch {}
+
+    if (j.code !== 0) {
+      throw new Error(`二次验证失败：code=${j.code}${j.message || j.desc ? '，' + (j.message || j.desc) : ''}`);
+    }
     if (!j.location) throw new Error('二次验证响应缺少 location');
 
-    // 跟随最终重定向链收 serviceToken
+    // ★ 关键：跟随重定向链收集 passToken / userId（songloft 的 followRedirectsForCookies）
     await this._followRedirects(j.location, jar);
-    if (!jar.get('serviceToken')) throw new Error('二次验证重定向链未返回 serviceToken');
+
+    // 拿到 passToken 后，再用它调 serviceLogin 换取 serviceToken
+    const passToken = jar.get('passToken');
+    const userId = jar.get('userId') || '';
+    if (!passToken) {
+      throw new Error('二次验证重定向链未返回 passToken，请重试');
+    }
+
+    // 和 passToken 续期走同一条路
+    const jar2 = new Map();
+    jar2.set('passToken', passToken);
+    jar2.set('userId', userId);
+    jar2.set('deviceId', this._sessionId());
+    jar2.set('sdkVersion', MINA.sdkVersion);
+    if (jar.get('cUserId')) jar2.set('cUserId', jar.get('cUserId'));
+
+    const r1 = await this._rawFetch(`${MINA.accountBase}/pass/serviceLogin?sid=${MINA.sid}&_json=true`, {
+      headers: { 'User-Agent': this._ua(), Cookie: this._cookieHeader(jar2) },
+      signal: AbortSignal.timeout(15000),
+    });
+    this._collectCookies(r1, jar2);
+    const raw1 = stripXiaomiPrefix(await r1.text());
+    const j1 = JSON.parse(raw1 || '{}');
+    if (j1.code !== 0 || !j1.location) {
+      throw new Error(`二次验证后换取 serviceToken 失败：code=${j1.code}`);
+    }
+
+    const nonce = extractBigNonce(raw1) || String(j1.nonce || '');
+    if (!nonce || !j1.ssecurity) throw new Error('二次验证后 serviceLogin 缺少 nonce/ssecurity');
+    const clientSign = crypto.createHash('sha1').update(`nonce=${nonce}&${j1.ssecurity}`).digest('base64');
+    const sep = j1.location.includes('?') ? '&' : '?';
+    const finalUrl = `${j1.location}${sep}_userIdNeedEncrypt=true&clientSign=${encodeURIComponent(clientSign)}`;
+    await this._followRedirects(finalUrl, jar2);
+
+    if (!jar2.get('serviceToken')) throw new Error('二次验证最终重定向链未返回 serviceToken');
 
     this._saveSession({
-      userId: String(jar.get('userId') || ''),
-      passToken: jar.get('passToken') || '',
-      serviceToken: jar.get('serviceToken'),
-      ssecurity: jar.get('ssecurity') || '',
+      userId: String(j1.userId || jar2.get('userId') || ''),
+      passToken: jar2.get('passToken') || passToken,
+      serviceToken: jar2.get('serviceToken'),
+      ssecurity: j1.ssecurity,
       obtainedAt: Date.now(),
       deviceSeed: this._sessionId(),
     });

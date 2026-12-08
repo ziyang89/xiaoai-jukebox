@@ -459,8 +459,18 @@ function goToDone(dev) {
       <div class="done-sayitem">对音箱说：<strong>「放一首周杰伦的歌」</strong></div>
       <div class="done-sayitem">对音箱说：<strong>「停止播放」</strong></div>
     </div>
-    <button class="btn btn-primary" onclick="location.href='/'">进入点歌台</button>
+    <button class="btn btn-primary" onclick="finishSetup()">进入点歌台</button>
   `;
+}
+
+// 完成后：如果是从主界面弹出的新标签页，刷新主页并关闭自己；否则跳转主界面
+function finishSetup() {
+  if (window.opener && !window.opener.closed) {
+    try { window.opener.location.reload(); } catch {}
+    window.close();
+  } else {
+    location.href = '/';
+  }
 }
 
 // ---------------------------------------------------------------- 初始化
