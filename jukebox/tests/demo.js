@@ -24,11 +24,9 @@ const cfg = {
   musicDir: path.join(RUN, 'music'),
   dataDir: path.join(RUN, 'data'),
   engine: {
-    type: 'songloft',
-    base: `http://127.0.0.1:${MOCK_PORT}`,
-    prefix: '/api/v1/jsplugin/miot',
-    username: 'admin',
-    password: 'demo',
+    username: 'test@xiaomi.com',
+    password: 'mock-pass',
+    deviceId: '',
   },
   searchSources: ['qq'],
   sources: ['qq'],
@@ -53,10 +51,20 @@ function start(args, env, tag) {
   return p;
 }
 
-start([path.join(__dirname, 'mock-songloft.js')], { MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '180', MOCK_SPEED: '1' }, 'engine');
+start([path.join(__dirname, 'mock-xiaomi.js')], {
+  MOCK_PORT: String(MOCK_PORT),
+  MOCK_DURATION: '180',
+  MOCK_SPEED: '1',
+  MINA_ACCOUNT_BASE: 'http://127.0.0.1:' + MOCK_PORT,
+  MINA_API_BASE: 'http://127.0.0.1:' + MOCK_PORT,
+}, 'engine');
 start([path.join(__dirname, 'mock-qq.js')], { MOCK_QQ_PORT: String(SRC_PORT) }, 'source');
 setTimeout(() => {
-  start([path.join(ROOT, 'server.js')], { JB_CONFIG: cfgPath }, 'jukebox');
+  start([path.join(ROOT, 'server.js')], {
+    JB_CONFIG: cfgPath,
+    MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+  }, 'jukebox');
   setTimeout(() => {
     console.log('\n============================================');
     console.log(`  演示已就绪 →  http://127.0.0.1:${APP_PORT}`);

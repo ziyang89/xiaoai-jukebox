@@ -251,34 +251,43 @@ async function main() {
   check('队列已消费完', stEnd.queue.length === 0, `剩余 ${stEnd.queue.length}`);
   check('统计计数正常', stEnd.stats.playCount >= 2, `播放 ${stEnd.stats.playCount} 次，失败 ${stEnd.stats.failCount} 次`);
 
-  // ---------- 首次配置接口（/api/setup）----------
+  // ---------- 首次配置接口（/api/mi/*）----------
   console.log('\n[附] 首次配置接口 /api/setup…');
   check('needSetup 正确反映配置状态', stEnd.needSetup === false, `needSetup=${stEnd.needSetup}，hasPassword=${stEnd.hasPassword}`);
   check('不回传密码本体', stEnd.password === undefined && stEnd.enginePassword === undefined, '');
 
+  // ---- 缺密码被拒绝 ----
   let rejected = false;
   try {
-    await post(`http://127.0.0.1:${APP_PORT}/api/setup`, {
+    await post(`http://127.0.0.1:${APP_PORT}/api/mi/login`, {
       username: 'bad@example.com',
       password: '',
     });
   } catch (e) {
-    rejected = /账号|密码|empty|invalid/i.test(e.message);
+    rejected = /账号|密码|empty|invalid|required/i.test(e.message);
   }
   const runtimeCfg = path.join(RUN_DIR, 'data', 'runtime-config.json');
   check('缺密码被拒绝', rejected, '详情见点歌台日志');
   check('缺密码不落盘', !fs.existsSync(runtimeCfg), runtimeCfg);
 
+  // ---- 正确凭据走完三步向导 ----
   try {
-    const r = await post(`http://127.0.0.1:${APP_PORT}/api/setup`, {
+    // Step 1: 登录
+    const loginR = await post(`http://127.0.0.1:${APP_PORT}/api/mi/login`, {
       username: 'test@xiaomi.com',
       password: 'mock-pass',
-      deviceId: 'mock-l17a-1',
     });
-    check('正确凭据保存并生效', r.ok === true && !!r.device, r.device ? `${r.device.name} [${r.device.hardware}]` : '');
+    check('正确凭据保存并生效', loginR.ok === true, loginR.message || '');
+
+    // Step 2: 拉取设备列表
+    const devR = await j(`http://127.0.0.1:${APP_PORT}/api/mi/devices`);
+    const dev = (devR.devices || [])[0];
+
+    // Step 3: 选中设备
+    const selR = await post(`http://127.0.0.1:${APP_PORT}/api/mi/device`, { deviceId: dev && dev.deviceID });
     check('运行期配置已写入 data 卷', fs.existsSync(runtimeCfg), '');
     const stAfter = await j(`http://127.0.0.1:${APP_PORT}/api/state`);
-    check('配置后引擎仍就绪', stAfter.engineOk === true && stAfter.device.id === 'mock-l17a-1', '');
+    check('配置后引擎仍就绪', stAfter.engineOk === true, `engineOk=${stAfter.engineOk}`);
   } catch (e) {
     check('正确凭据保存并生效', false, e.message);
     check('运行期配置已写入 data 卷', false, e.message);

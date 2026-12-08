@@ -135,12 +135,9 @@ async function main() {
     musicDir: path.join(RUN_DIR, 'music'),
     dataDir: path.join(RUN_DIR, 'data'),
     engine: {
-      type: 'songloft',
-      base: `http://127.0.0.1:${MOCK_PORT}`,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
-      deviceId: 'mock-device',
+      deviceId: '', // 空字符串让引擎自动选第一台
     },
     gdApi: `http://127.0.0.1:${MOCK_SRC_PORT}/`,
     searchSources: ['qq'],
@@ -161,12 +158,19 @@ async function main() {
   fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
   console.log('[1/4] 启动 mock 与点歌台…');
-  start('engine', 'mock-songloft.js', { MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '200', MOCK_SPEED: '1' });
+  start('engine', 'mock-xiaomi.js', { MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '200', MOCK_SPEED: '1' });
   start('qq', 'mock-qq.js', { MOCK_QQ_PORT: String(MOCK_QQ_PORT) });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: '播放引擎 mock', timeout: 15000 });
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/pass/serviceLogin?sid=micoapi&_json=true`)).ok, { label: '播放引擎 mock', timeout: 15000 });
   await waitFor(async () => (await fetch(`${QQAPI}/__stats`)).ok, { label: 'QQ mock', timeout: 15000 });
 
-  start('app', '../server.js', { JB_CONFIG: cfgPath, JB_PORT: String(APP_PORT), JB_QQ_API: QQAPI, JB_QQ_C_API: QQAPI });
+  start('app', '../server.js', {
+    JB_CONFIG: cfgPath,
+    JB_PORT: String(APP_PORT),
+    JB_QQ_API: QQAPI,
+    JB_QQ_C_API: QQAPI,
+    MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+  });
   await waitFor(async () => (await fetch(`${APP}/api/health`)).ok, { label: '点歌台就绪', timeout: 25000 });
   const st0 = await state();
   check('引擎就绪', st0.engineOk === true, `device=${(st0.device || {}).name || '?'}`);

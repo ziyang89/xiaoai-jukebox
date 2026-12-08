@@ -212,11 +212,9 @@ if (location.search.includes('measure')) {
     musicDir: path.join(OUT, 'music'),
     dataDir: path.join(OUT, 'data'),
     engine: {
-      type: 'songloft',
-      base: `http://127.0.0.1:${MOCK_PORT}`,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
+      deviceId: '',
     },
     searchSources: ['qq'],
     sources: ['qq'],
@@ -230,15 +228,22 @@ if (location.search.includes('measure')) {
   }, null, 2));
 
   // ---- 2. 起四件套（多一个 QQ mock，排行榜要用） ----
-  procs.push(spawn(NODE, [path.join(__dirname, 'mock-songloft.js')], {
-    env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
+  procs.push(spawn(NODE, [path.join(__dirname, 'mock-xiaomi.js')], {
+    env: {
+      ...process.env,
+      MOCK_PORT: String(MOCK_PORT),
+      MOCK_DURATION: '600',
+      MOCK_SPEED: '1',
+      MINA_ACCOUNT_BASE: 'http://127.0.0.1:' + MOCK_PORT,
+      MINA_API_BASE: 'http://127.0.0.1:' + MOCK_PORT,
+    },
     stdio: 'ignore',
   }));
   procs.push(spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
     env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: 'ignore',
   }));
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: 'mock 引擎' });
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/pass/serviceLogin?sid=micoapi&_json=true`)).ok, { label: 'mock 引擎' });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok, { label: 'mock QQ' });
   procs.push(spawn(NODE, [path.join(APP_DIR, 'server.js')], {
     env: {
@@ -249,6 +254,8 @@ if (location.search.includes('measure')) {
       JB_QQ_UIN: '100200300',
       JB_QQ_QUALITY: '320k',
       JB_QQ_API: `http://127.0.0.1:${MOCK_QQ_PORT}`, JB_QQ_C_API: `http://127.0.0.1:${MOCK_QQ_PORT}`,
+      MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+      MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
     },
     stdio: 'ignore',
   }));

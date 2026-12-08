@@ -114,12 +114,9 @@ async function main() {
     musicDir: path.join(RUN_DIR, 'music'),
     dataDir: path.join(RUN_DIR, 'data'),
     engine: {
-      type: 'songloft',
-      base: `http://127.0.0.1:${MOCK_PORT}`,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
-      deviceId: 'mock-device',
+      deviceId: '',
     },
     // ⚠️ 故意写成 GD 时代的"老配置"：验证启动时会被清洗成只有 qq
     searchSources: ['netease'],
@@ -139,15 +136,21 @@ async function main() {
 
   // ---------- ① 起 mock
   console.log('[1/7] 启动 mock（播放引擎 / QQ 接口）…');
-  start('mock', 'mock-songloft.js', { MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '20', MOCK_SPEED: '8' });
+  start('mock', 'mock-xiaomi.js', {
+    MOCK_PORT: String(MOCK_PORT),
+    MOCK_DURATION: '20',
+    MOCK_SPEED: '8',
+    MINA_ACCOUNT_BASE: 'http://127.0.0.1:' + MOCK_PORT,
+    MINA_API_BASE: 'http://127.0.0.1:' + MOCK_PORT,
+  });
   start('qq', 'mock-qq.js', { MOCK_QQ_PORT: String(MOCK_QQ_PORT) });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: '播放引擎 mock', timeout: 12000 });
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/pass/serviceLogin?sid=micoapi&_json=true`)).ok, { label: '播放引擎 mock', timeout: 12000 });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__stats`)).ok, { label: 'QQ mock', timeout: 12000 });
   check('两个 mock 都起来了', true, `:${MOCK_PORT} / :${MOCK_QQ_PORT}`);
 
   // ---------- ② 起点歌台（未配 QQ）
   console.log('\n[2/7] 启动点歌台（尚未配置 QQ）…');
-  start('app', '../server.js', { JB_CONFIG: cfgPath, JB_PORT: String(APP_PORT), JB_QQ_API: `http://127.0.0.1:${MOCK_QQ_PORT}`, JB_QQ_C_API: `http://127.0.0.1:${MOCK_QQ_PORT}` });
+  start('app', '../server.js', { JB_CONFIG: cfgPath, JB_PORT: String(APP_PORT), JB_QQ_API: `http://127.0.0.1:${MOCK_QQ_PORT}`, JB_QQ_C_API: `http://127.0.0.1:${MOCK_QQ_PORT}`, MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`, MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}` });
   await waitFor(async () => (await fetch(`http://127.0.0.1:${APP_PORT}/api/health`)).ok, { label: '点歌台就绪', timeout: 20000 });
   const st0 = await get('/api/state');
   check('启动后引擎就绪', st0.engineOk === true, `device=${st0.device?.name || '?'}`);

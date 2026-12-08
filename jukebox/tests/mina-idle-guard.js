@@ -1,18 +1,14 @@
 'use strict';
 /**
- * 「/player/status 假 idle」复核 + 僵尸长连接 TTL · 端到端回归
+ * 僵尸长连接 TTL + 假 idle 挂钟续进 + 判尾防回退 · 端到端回归
  * ------------------------------------------------------------
- * 2026-11-09 真机实测：songloft 插件的 /player/status 每 ~5.7s 被清空一次，
- * 回 idle/0/0；同一毫秒 /mina/status 直读米家云仍是 playing。老代码把假 idle
- * 攒成「流已停止（连续 idle）」→ 提前切歌（《晴天》270s 在 197s 被切掉），
- * 界面进度也来回跳。另外半开 TCP 不触发 res.on('close')，会在 liveAudioStreams
- * 里留下僵尸，导致「该重推时反而被拦住」。
- *
- * 本测试覆盖：
- *   ① 主通道恒定全零 + 备用通道在播 → 读数被补回、idleCount 不累积、不提前切歌
- *   ② 备用通道也报停 → 不再补回、idleCount 恢复累积（没被修成永不切歌）
- *   ③ 半开长连接超过 TTL 被清理
- *   ④ 纯函数 minaSaysPlaying / mergeMinaRead 的三道反向约束
+ * 历史：songloft 时代 /player/status 每 ~5.7s 被清空一次回 idle/0/0，
+ * 需要 /mina/status 备用通道补回。直连 Mina 后 ENGINE.status() 本身
+ * 就是米家云原始读数，备用通道已删除（probeMina 恒 null），本测试的
+ * 「备用通道补回」场景随之移除；保留仍然生效的守护逻辑回归：
+ *   ① 半开 TCP 不触发 res.on('close')，超 TTL 的僵尸长连接被清理
+ *   ② 纯函数 minaSaysPlaying / mergeMinaRead / isZeroRead 的反向约束
+ *   ③ 关键源码分支（防回退）
  *
  * 用法：node tests/mina-idle-guard.js
  */
@@ -93,7 +89,7 @@ async function main() {
   process.env.JB_QQ_API = MOCK;
   process.env.JB_QQ_C_API = MOCK;
   process.env.JB_QQ_CDN = MOCK;
-  console.log('\n===== 假 idle 复核 / 僵尸流清理 · 端到端测试 =====\n');
+  console.log('\n===== 僵尸流清理 / 假 idle 守护 · 端到端测试 =====\n');
 
   fs.rmSync(RUN_DIR, { recursive: true, force: true });
   fs.mkdirSync(MUSIC_DIR, { recursive: true });
@@ -113,8 +109,9 @@ async function main() {
     musicDir: MUSIC_DIR,
     dataDir: DATA_DIR,
     engine: {
-      type: 'songloft', base: MOCK, prefix: '/api/v1/jsplugin/miot',
-      username: 'admin', password: 'mock-pass',
+      username: 'test@xiaomi.com',
+      password: 'mock-pass',
+      deviceId: '',
     },
     sources: ['qq'],
     searchSources: ['qq'],
@@ -129,17 +126,22 @@ async function main() {
   };
   fs.writeFileSync(path.join(RUN_DIR, 'config.json'), JSON.stringify(cfg, null, 2));
 
-  mockProc = spawn(NODE, [path.join(__dirname, 'mock-songloft.js')], {
-    env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '200', MOCK_SPEED: '1' },
+  mockProc = spawn(NODE, [path.join(__dirname, 'mock-xiaomi.js')], {
+    env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   mockProc.stderr.on('data', () => {});
-  await waitFor(async () => (await fetch(`${MOCK}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
+  await waitFor(
+    async () => (await fetch(`${MOCK}/pass/serviceLogin?sid=micoapi&_json=true`)).ok,
+    { label: 'mock 引擎就绪', timeout: 10000 }
+  );
 
   appProc = spawn(NODE, [path.join(__dirname, '..', 'server.js')], {
     env: {
       ...process.env,
       JB_CONFIG: path.join(RUN_DIR, 'config.json'),
+      MINA_ACCOUNT_BASE: MOCK,
+      MINA_API_BASE: MOCK,
       // 把节流/预热/宽限/TTL 压到秒级，让测试快跑；生产走默认 6000/8000/8000/60000
       JB_MINA_PROBE_MIN_MS: '400',
       JB_MINA_MIN_PLAY_MS: '0',
@@ -151,8 +153,6 @@ async function main() {
   appProc.stderr.on('data', () => {});
   await waitFor(async () => (await fetch(`${APP}/api/state`)).ok, { label: '服务就绪', timeout: 30000 });
   check('服务启动', true, `:${APP_PORT}`);
-
-  const mockLog = async () => { const r = await j(`${MOCK}/__log`); return Array.isArray(r) ? r : (r.log || []); };
 
   await post(`${APP}/api/library/rescan`);
   const lib = await j(`${APP}/api/library?limit=5`);
@@ -167,50 +167,10 @@ async function main() {
     const d = await state();
     return d.current && d.current.name === song.name ? d : null;
   }, { label: '起播', timeout: 20000 });
-  await waitFor(async () => (await diag()).obs && (await diag()).obs.progPos > 2,
-    { label: '拿到真实进度', timeout: 20000, interval: 200 });
   const key = (await diag()).current && (await diag()).current.streamKey;
   check('诊断接口能读到 streamKey', !!key, String(key));
 
-  // ---------- ① 主通道全零 + 备用通道仍在播 ----------
-  await post(`${MOCK}/__fakeIdle`, { on: true, minaPlaying: true });
-  await sleep(4200);
-  const d1 = await diag();
-  const s1 = await state();
-  const lines1 = await logs();
-  const mlog = await mockLog();
-  check('确实调用了 /mina/status 复核',
-    mlog.filter((x) => x.kind === 'mina-status').length > 0,
-    `${mlog.filter((x) => x.kind === 'mina-status').length} 次`);
-  check('备用通道读数被采信（diag.minaGuard.lastResult）',
-    /playing=true/.test(d1.minaGuard && d1.minaGuard.lastResult),
-    d1.minaGuard && d1.minaGuard.lastResult);
-  check('假 idle 读数被补回（hits > 0）',
-    (d1.minaGuard && d1.minaGuard.hits || 0) > 0,
-    `hits=${d1.minaGuard && d1.minaGuard.hits}`);
-  check('idleCount 没有被假 idle 攒起来',
-    (d1.obs && d1.obs.idleCount || 0) < 3,
-    `idleCount=${d1.obs && d1.obs.idleCount}`);
-  check('没有提前切歌（仍是同一首）',
-    s1.current && s1.current.name === song.name && !lines1.some((l) => l.includes('判定播完 → 切歌')),
-    `current=${s1.current && s1.current.name}`);
-  check('诊断里能看出读数是补回的',
-    !!(d1.lastRaw && d1.lastRaw.minaRecovered),
-    `lastRaw.minaRecovered=${d1.lastRaw && d1.lastRaw.minaRecovered}`);
-
-  // ---------- ② 备用通道也报停：不再补回，idleCount 恢复累积 ----------
-  await post(`${MOCK}/__fakeIdle`, { on: true, minaPlaying: false });
-  await waitFor(async () => ((await diag()).obs || {}).idleCount >= 3,
-    { label: '真停后 idleCount 恢复累积', timeout: 12000, interval: 250 });
-  const d2 = await diag();
-  check('音箱真停后不再伪造在播',
-    /playing=false/.test(d2.minaGuard && d2.minaGuard.lastResult),
-    d2.minaGuard && d2.minaGuard.lastResult);
-  check('真停能被识别（idleCount 恢复累积）',
-    (d2.obs && d2.obs.idleCount || 0) >= 3,
-    `idleCount=${d2.obs && d2.obs.idleCount}`);
-
-  // ---------- ③ 僵尸长连接 TTL ----------
+  // ---------- ① 僵尸长连接 TTL ----------
   stream = await openHalfOpenStream(key);
   await waitFor(async () => ((await diag()).liveAudio || []).length > 0,
     { label: '半开连接被登记', timeout: 8000, interval: 200 });
@@ -219,7 +179,7 @@ async function main() {
     { label: '僵尸流被 TTL 清理', timeout: 12000, interval: 250 });
   check('超过 TTL 无写入的僵尸流被清理', true);
 
-  // ---------- ④ 纯函数三道反向约束 ----------
+  // ---------- ② 纯函数三道反向约束 ----------
   const { minaSaysPlaying, mergeMinaRead, isZeroRead } = require('../server.js');
   const cur = { duration: 200 };
   check('isZeroRead 只认全零读数',
@@ -240,7 +200,7 @@ async function main() {
   check('不可信的备用读数原样返回',
     mergeMinaRead({ position: 0, duration: 0 }, { playing: false, position: 42 }, cur, { pos: 40 }).position === 0);
 
-  // ---------- ⑤ 关键源码分支（防回退） ----------
+  // ---------- ③ 关键源码分支（防回退） ----------
   const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   check('tick 查状态前先做假 idle 复核', /st = await guardIdleBlip\(st, state\.current\)/.test(src));
   check('11-12 收敛：连续 idle 不再参与判尾',
@@ -249,7 +209,6 @@ async function main() {
     /pos > elapsed \/ 1000 \+ lead/.test(src) && /leadSec: CONFIG\.statusLeadSec/.test(src));
   check('11-12 收敛：切歌当场清全局状态',
     /resetPlaybackObservation\(\); \/\/ 2026-11-12：切歌当场清/.test(src) && /minaGuard\.lastGoodPos = 0;/.test(src));
-  check('备用通道短超时且不重试', /retry: 0, timeoutMs: 4000/.test(src));
   check('每次 tick 清理僵尸长连接', /pruneLiveAudioStreams\(\);/.test(src));
 
   const okAll = results.filter((r) => r.ok).length;

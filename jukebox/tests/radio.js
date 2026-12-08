@@ -128,11 +128,9 @@ async function main() {
     musicDir: path.join(RUN_DIR, 'music'),
     dataDir: path.join(RUN_DIR, 'data'),
     engine: {
-      type: 'songloft',
-      base: MOCK,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
+      deviceId: '', // 空字符串让引擎自动选第一台
     },
     // 只留一个"假"公共源：电台如果偷偷回音源，mock 的 __stats 会立刻显形
     sources: ['qq'],
@@ -150,13 +148,13 @@ async function main() {
   fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
   console.log('[1/5] 启动 mock 播放引擎（1x，6 秒一首）…');
-  mockProc = spawn(NODE, [path.join(__dirname, 'mock-songloft.js')], {
+  mockProc = spawn(NODE, [path.join(__dirname, 'mock-xiaomi.js')], {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '6', MOCK_SPEED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   mockProc.stdout.on('data', () => {});
   mockProc.stderr.on('data', (d) => appLog.push('[mock] ' + d.toString()));
-  await waitFor(async () => (await fetch(`${MOCK}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
+  await waitFor(async () => (await fetch(`${MOCK}/pass/serviceLogin?sid=micoapi&_json=true`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
 
   console.log('[2/5] 启动 mock 音源（电台不该访问它）…');
   srcProc = spawn(NODE, [path.join(__dirname, 'mock-qq.js')], {
@@ -169,7 +167,14 @@ async function main() {
 
   console.log('[3/5] 启动点歌台…');
   appProc = spawn(NODE, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, JB_CONFIG: cfgPath, JB_PORT: String(APP_PORT), JB_ADMIN_PIN: PIN },
+    env: {
+      ...process.env,
+      JB_CONFIG: cfgPath,
+      JB_PORT: String(APP_PORT),
+      JB_ADMIN_PIN: PIN,
+      MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+      MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   appProc.stdout.on('data', (d) => appLog.push('[app] ' + d.toString()));

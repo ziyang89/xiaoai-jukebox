@@ -139,12 +139,9 @@ async function main() {
     musicDir: path.join(RUN_DIR, 'music'),
     dataDir: path.join(RUN_DIR, 'data'),
     engine: {
-      type: 'songloft',
-      base: `http://127.0.0.1:${MOCK_PORT}`,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
-      deviceId: 'mock-device',
+      deviceId: '',
     },
     searchSources: ['qq'],
     sources: ['qq'],
@@ -161,9 +158,15 @@ async function main() {
   fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
   console.log('[1/7] 启动 mock（播放引擎 / QQ 接口 + 扫码链路）…');
-  start('engine', 'mock-songloft.js', { MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '200', MOCK_SPEED: '1' });
+  start('engine', 'mock-xiaomi.js', {
+    MOCK_PORT: String(MOCK_PORT),
+    MOCK_DURATION: '200',
+    MOCK_SPEED: '1',
+    MINA_ACCOUNT_BASE: 'http://127.0.0.1:' + MOCK_PORT,
+    MINA_API_BASE: 'http://127.0.0.1:' + MOCK_PORT,
+  });
   start('qq', 'mock-qq.js', { MOCK_QQ_PORT: String(MOCK_QQ_PORT) });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: '引擎 mock' });
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/pass/serviceLogin?sid=micoapi&_json=true`)).ok, { label: '引擎 mock' });
   await waitFor(async () => (await fetch(`${QQAPI}/__stats`)).ok, { label: 'QQ mock' });
   check('两个 mock 都起来了', true, `engine:${MOCK_PORT} qq:${MOCK_QQ_PORT}`);
 
@@ -174,6 +177,8 @@ async function main() {
     JB_QQ_C_API: QQAPI,
     // 扫码链路整体指到 mock 上
     JB_QQ_LOGIN_BASE: QQAPI,
+    MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
   });
   await waitFor(async () => (await fetch(`${APP}/api/health`)).ok, { label: '点歌台就绪', timeout: 25000 });
   check('启动后引擎就绪', (await get('/api/state')).engineOk === true);

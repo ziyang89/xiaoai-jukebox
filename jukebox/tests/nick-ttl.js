@@ -105,11 +105,9 @@ function writeCfg(ttlSec) {
     musicDir: MUSIC_DIR,
     dataDir: DATA_DIR,
     engine: {
-      type: 'songloft',
-      base: `http://127.0.0.1:${MOCK_PORT}`,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
+      deviceId: '',
     },
     searchSources: ['qq'],
     sources: ['qq'],
@@ -145,7 +143,12 @@ async function killApp() {
 
 async function startApp() {
   appProc = spawn(NODE, [path.join(ROOT, 'server.js')], {
-    env: { ...process.env, JB_CONFIG: CFG_FILE },
+    env: {
+      ...process.env,
+      JB_CONFIG: CFG_FILE,
+      MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+      MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   appProc.stdout.on('data', (d) => appLog.push(d.toString()));
@@ -183,7 +186,7 @@ async function main() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   writeCfg(TTL_SEC);
 
-  mockProc = spawn(NODE, [path.join(__dirname, 'mock-songloft.js')], {
+  mockProc = spawn(NODE, [path.join(__dirname, 'mock-xiaomi.js')], {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -191,7 +194,7 @@ async function main() {
     env: { ...process.env, MOCK_QQ_PORT: String(MOCK_QQ_PORT) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, {
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/pass/serviceLogin?sid=micoapi&_json=true`)).ok, {
     label: 'mock 引擎就绪',
     timeout: 10000,
   });

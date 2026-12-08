@@ -128,7 +128,14 @@ const appLog = [];
 
 function startApp(cfgPath) {
   const p = spawn(NODE, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, JB_CONFIG: cfgPath, JB_PORT: String(APP_PORT), JB_ADMIN_PIN: 'sleep-pin' },
+    env: {
+      ...process.env,
+      JB_CONFIG: cfgPath,
+      JB_PORT: String(APP_PORT),
+      JB_ADMIN_PIN: 'sleep-pin',
+      MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+      MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   p.stdout.on('data', (d) => appLog.push('[app] ' + d.toString()));
@@ -167,11 +174,9 @@ async function main() {
     musicDir: path.join(RUN_DIR, 'music'),
     dataDir: path.join(RUN_DIR, 'data'),
     engine: {
-      type: 'songloft',
-      base: MOCK,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
+      deviceId: '', // 空字符串让引擎自动选第一台
     },
     // 电台关掉：这样才能单独证明"到点之后是**定时器**在按住，不是电台没歌可放"
     autoRadio: false,
@@ -186,13 +191,13 @@ async function main() {
   fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
   console.log('[1/4] 启动 mock 播放引擎（600 秒一首，免得歌自己放完干扰断言）…');
-  mockProc = spawn(NODE, [path.join(__dirname, 'mock-songloft.js')], {
+  mockProc = spawn(NODE, [path.join(__dirname, 'mock-xiaomi.js')], {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   mockProc.stdout.on('data', () => {});
   mockProc.stderr.on('data', (d) => appLog.push('[mock] ' + d.toString()));
-  await waitFor(async () => (await fetch(`${MOCK}/__log`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
+  await waitFor(async () => (await fetch(`${MOCK}/pass/serviceLogin?sid=micoapi&_json=true`)).ok, { label: 'mock 引擎就绪', timeout: 10000 });
 
   console.log('[2/4] 启动点歌台…');
   appProc = startApp(cfgPath);

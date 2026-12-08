@@ -79,7 +79,7 @@ const get = async (p) => {
     publicBase: `http://127.0.0.1:${APP_PORT}`,
     musicDir: path.join(RUN_DIR, 'music'),
     dataDir: path.join(RUN_DIR, 'data'),
-    engine: { type: 'songloft', base: `http://127.0.0.1:${MOCK_PORT}`, prefix: '/api/v1/jsplugin/miot', username: 'admin', password: 'x' },
+    engine: { username: 'test@xiaomi.com', password: 'mock-pass', deviceId: '' },
     // GD 故意指到一个不存在的地址：这一步就是要证明"全靠 QQ 也能跑"
     gdApi: 'http://127.0.0.1:1/never',
     searchSources: ['qq', 'netease'],
@@ -95,12 +95,18 @@ const get = async (p) => {
   const cfgPath = path.join(RUN_DIR, 'config.json');
   fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
-  const mock = spawn(NODE, [path.join(__dirname, 'mock-songloft.js')], {
+  const mock = spawn(NODE, [path.join(__dirname, 'mock-xiaomi.js')], {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '600', MOCK_SPEED: '1' },
     stdio: 'ignore',
   });
   const app = spawn(NODE, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, JB_CONFIG: cfgPath, JB_PORT: String(APP_PORT) },
+    env: {
+      ...process.env,
+      JB_CONFIG: cfgPath,
+      JB_PORT: String(APP_PORT),
+      MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+      MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const appLog = [];
@@ -117,7 +123,10 @@ const get = async (p) => {
   };
 
   try {
-    await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: 'mock 引擎' });
+    await waitFor(
+      async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/pass/serviceLogin?sid=micoapi&_json=true`)).ok,
+      { label: 'mock 引擎' }
+    );
     await waitFor(async () => (await fetch(`http://127.0.0.1:${APP_PORT}/api/health`)).ok, { label: '点歌台' });
 
     console.log('\n=== ① 真实接口自测（搜索 → 取链 → CDN） ===');
