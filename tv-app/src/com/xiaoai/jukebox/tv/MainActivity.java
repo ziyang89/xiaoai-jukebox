@@ -37,7 +37,7 @@ import android.widget.Toast;
  *   1. 常亮 + 沉浸式全屏（彻底藏掉状态栏/导航栏，遥控器不会误触）
  *   2. 断网自动重连（原生遮罩 + 5 秒重试，比网页里的重连更可靠）
  *   3. 开机自启（BootReceiver → 直接拉起本页）
- *   4. 地址可改（默认写死局域网地址，长按「确定」可临时改成别的）
+ *   4. 地址可改（首次启动要求填一次，之后记住；长按「确定」随时改）
  *
  * 遥控器按键约定：
  *   · 返回 ×2（2 秒内）→ 退出应用
@@ -45,8 +45,8 @@ import android.widget.Toast;
  */
 public class MainActivity extends Activity {
 
-    /** 默认地址：装完即用，不用在电视上敲字。改地址见长按「确定」。 */
-    static final String DEFAULT_URL = "http://192.168.5.11:58092/tv";
+    /** 首次启动给用户看的地址示例。不预填、不默认连接 —— 每台电视指向的 NAS 都不一样。 */
+    static final String SAMPLE_URL = "http://192.168.1.100:58092/tv";
 
     private static final String PREFS = "tv_settings";
     private static final String KEY_URL = "url";
@@ -82,7 +82,7 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawable(new ColorDrawable(0xFF05060B));
 
         SharedPreferences sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        url = sp.getString(KEY_URL, DEFAULT_URL);
+        url = sp.getString(KEY_URL, "");
         // adb shell am start -n com.xiaoai.jukebox.tv/.MainActivity -e url http://x.x.x.x:58092/tv
         String fromIntent = readUrlFromIntent(getIntent());
         if (fromIntent != null) {
@@ -103,7 +103,18 @@ public class MainActivity extends Activity {
         buildOfflineView(root);
 
         setContentView(root);
-        web.loadUrl(url);
+        if (url != null && url.length() > 0) {
+            web.loadUrl(url);
+        } else {
+            // 首次启动：还没存过地址，先让用户填一次。
+            // 用 post 而不是直接调，保证对话框弹在 setContentView 之后。
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    showFirstRun();
+                }
+            });
+        }
     }
 
     @Override
@@ -345,21 +356,31 @@ public class MainActivity extends Activity {
 
     /* ================= 修改地址 ================= */
 
-    private void showSettings() {
+    private void showSettings() { showSettings(false); }
+
+    private void showFirstRun() { showSettings(true); }
+
+    private void showSettings(final boolean firstRun) {
         final EditText et = new EditText(this);
         et.setSingleLine(true);
-        et.setText(url);
+        et.setText(url == null ? "" : url);
         et.setSelection(et.getText().length());
+        et.setHint(SAMPLE_URL);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
 
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("点歌台地址")
+                .setMessage(firstRun ? "填一次就好，之后会记住。例如：\n" + SAMPLE_URL : null)
                 .setView(et)
                 .setPositiveButton("保存并重连", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         String v = et.getText().toString().trim();
-                        if (v.length() == 0) return;
+                        if (v.length() == 0) {
+                            Toast.makeText(MainActivity.this, "地址不能为空", Toast.LENGTH_SHORT).show();
+                            showSettings(firstRun);
+                            return;
+                        }
                         if (!v.startsWith("http://") && !v.startsWith("https://")) v = "http://" + v;
                         url = v;
                         getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_URL, url).commit();
@@ -367,17 +388,22 @@ public class MainActivity extends Activity {
                         if (web != null) web.loadUrl(url);
                     }
                 })
-                .setNeutralButton("恢复默认", new DialogInterface.OnClickListener() {
+                .setNegativeButton(firstRun ? "退出" : "取消", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        url = DEFAULT_URL;
-                        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_URL, url).commit();
-                        hideOffline();
-                        if (web != null) web.loadUrl(url);
+                        if (firstRun) finish();
                     }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                });
+        if (firstRun) {
+            // 遥控器按返回键 = 取消对话框，同样直接退出，避免留下黑屏
+            b.setOnCancelListener(new DialogInterface.OnCancelListener() {
+                @Override
+                public void onCancel(DialogInterface d) {
+                    finish();
+                }
+            });
+        }
+        b.show();
     }
 
     private static String readUrlFromIntent(Intent it) {

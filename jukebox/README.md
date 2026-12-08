@@ -782,7 +782,7 @@ APK 只是个「薄壳」，41 KB，界面全在服务端 `/tv` —— **以后�
 | 开机自启 | `BootReceiver` 监听 `BOOT_COMPLETED` / `QUICKBOOT_POWERON` |
 | 防误触 | 遥控器方向键无副作用；返回键 2 秒内连按两次才退出 |
 | 改地址 | 长按「确定」/「菜单」键弹出输入框，存 `SharedPreferences` |
-| 默认地址 | `http://192.168.5.11:58092/tv`（装完即用） |
+| 首次地址 | 不预置任何地址；首次启动弹框填一次（示例 `http://192.168.1.100:58092/tv`），存 `SharedPreferences` |
 
 构建与安装详见 [`tv-app/README.md`](../tv-app/README.md)。电视浏览器也可以直接打开
 `http://<NAS-IP>:58092/apk` 下载安装，或 U 盘拷贝。

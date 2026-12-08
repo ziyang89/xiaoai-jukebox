@@ -248,7 +248,7 @@ JB_CONFIG=./config.json node server.js
 
 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `xiaoai-jukebox-tv.apk`，U 盘拷入电视安装，或用 `adb install` 安装。
 
-默认连接 `http://192.168.5.11:58092/tv`，长按遥控器「确定」可修改地址。详见 [`tv-app/README.md`](tv-app/README.md)。
+首次启动会弹框让你填一次点歌台地址（示例 `http://192.168.1.100:58092/tv`），填完记住；之后长按遥控器「确定」可改。详见 [`tv-app/README.md`](tv-app/README.md)。
 
 ### 从旧版本升级（重要）
 
