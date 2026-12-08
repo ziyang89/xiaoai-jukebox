@@ -4693,7 +4693,8 @@ class MinaEngine {
       isOurs: String(detail.audio_id || '') === MINA.ourAudioId,
       positionMs: Number(detail.position) || 0,
       durationMs: Number(detail.duration) || 0,
-      raw: info,
+      raw: info,        // ← 整个 info 透传，含 play_song_detail
+      _ubusRaw: data,   // ← ubus 原始响应，diag 时用
     };
   }
 
@@ -6060,6 +6061,21 @@ async function tick() {
     if (st) {
       const cur = state.current;
       const measuredSec = cur.duration || 0;
+
+      // ---- Mina 直连补丁：L17A/LX06 等型号用 player_play_music 推流时，
+      // player_get_play_status 不返回 play_song_detail，position/duration 恒为 0。
+      // 此时用挂钟直接注入进度，让进度条和判尾能正常工作。
+      // 判据：playing=true 且 position=0 且 duration=0（不是闪一下 idle，而是一直如此）
+      if (st.playing && st.position === 0 && st.duration === 0 && cur.startedAt && measuredSec > 0) {
+        const elapsedSec = Math.max(0, (Date.now() - cur.startedAt) / 1000);
+        st = {
+          ...st,
+          position: Math.min(elapsedSec, measuredSec),
+          duration: measuredSec,
+          _clockInferred: true, // 标记本次是推算值（排障用）
+        };
+      }
+
       const verdict = decideEnd(st, {
         obs: state.obs,
         elapsedMs: Date.now() - (cur.startedAt || Date.now()),
@@ -6068,6 +6084,12 @@ async function tick() {
         leadSec: CONFIG.statusLeadSec, // 判定层与展示层共用同一个挂钟余量
       });
       state.obs = verdict.obs;
+      // 挂钟注入模式：设备不上报进度，直接标记 sawProgress 让平滑器展示推算值
+      if (st._clockInferred && state.obs && !state.obs.sawProgress && st.position > 0) {
+        state.obs.sawProgress = true;
+        state.obs.progPos = st.position;
+        state.obs.lastAdvanceMs = Date.now();
+      }
       state.lastVerdict = {
         reason: verdict.reason,
         pos: verdict.pos,
@@ -7940,10 +7962,14 @@ async function handle(req, res) {
   if (p === '/api/diag' && req.method === 'GET') {
     const live = u.searchParams.get('live') === '1';
     let raw = null;
+    let rawEngineStatus = null;
     let err = '';
     if (live) {
       try {
-        if (state.engineOk) raw = await ENGINE.status();
+        if (state.engineOk) {
+          raw = await ENGINE.status();
+          rawEngineStatus = raw;
+        }
       } catch (e) {
         err = e.message;
       }
@@ -7975,6 +8001,7 @@ async function handle(req, res) {
       },
       parsed: raw ? parseStatus(raw) : null,
       raw,
+      rawEngineStatus,
       err,
       /** 随机电台：为什么接上/没接上（队列空时的兜底） */
       radio: radioStatus(),
