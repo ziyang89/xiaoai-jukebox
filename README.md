@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.0.0-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.1.0-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -88,6 +88,16 @@
 
 > 微信内置浏览器对 `http://192.168.x.x` 有时会拦，扫不开就换相机或系统浏览器扫同一个码。
 > 没有 HTTPS 的站点装不了可离线的 PWA，「添加到主屏幕」只会生成带地址栏的快捷方式——能用，但不是原生 App。
+
+### 📺 电视大屏（`/tv`）
+
+客厅电视 / 投影常年挂着，只需要「看」。访问 `/tv` 打开只读大屏：**左边黑胶 + 歌名 / 歌手 / 点歌人 / 进度条，右边待播列表 + 扫码点歌二维码**。没有任何交互入口，遥控器怎么按都不会误操作。
+
+也可以装 **Android TV APK**（`Releases` 页下载 `xiaoai-jukebox-tv.apk`）：全屏沉浸、常亮、开机自启、断网自动重连，只要改一次地址，从此不用管。
+
+### 🗂️ 飞牛 fnOS 应用
+
+不想用 Docker？在飞牛应用中心直接安装（`Releases` 页下载 `XiaoaiJukebox.fpk`），应用中心管启停、自动升级，数据落在飞牛管理的分区，不影响音箱拉流。
 
 ## 它是怎么跑的
 
@@ -206,6 +216,22 @@ JB_CONFIG=./config.json node server.js
 口令只存 `sha256(salt::pin)` 哈希、不下发；忘了就删掉 `<数据目录>/admin.json` 重新设。
 
 > **音源凭据是可选项。** 不填也能搜能放——默认只走各平台无需账号的公开接口，代价是曲库完整度与音质有限。要用自己账号的权益，就在 🔒 → 音源设置里填一次；凭据只落在你自己的 `runtime-config.json`，不进代码、不进镜像、不进仓库。
+
+### 方式 C：飞牛 fnOS 原生应用（不用 Docker）
+
+在飞牛应用中心直接安装，无需 Docker 和命令行。
+
+1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox.fpk`
+2. 飞牛 Web 界面 → 应用中心 → 右上角「本地安装」→ 上传 `.fpk`
+3. 确认依赖（`Node.js v22`）→ 选存储卷 → 安装
+4. 进应用设置 → 授权音乐目录
+5. 打开应用 → 设置向导连接小爱音箱
+
+### 📺 电视大屏 APK
+
+从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `xiaoai-jukebox-tv.apk`，U 盘拷入电视安装，或用 `adb install` 安装。
+
+默认连接 `http://192.168.5.11:58092/tv`，长按遥控器「确定」可修改地址。详见 [`tv-app/README.md`](tv-app/README.md)。
 
 ### 从旧版本升级（重要）
 
