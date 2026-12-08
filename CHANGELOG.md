@@ -12,6 +12,7 @@
 - **二维码接口 `GET /api/qr.svg?text=&ec=`**：服务端内嵌 `qrcode-generator@1.4.4`（MIT，`jukebox/lib/qrcode.js`），**不引 npm 依赖**；路径合并成单条 SVG `path`，37 模块约 3 KB；进程内缓存 32 条。电视页优先用 `/api/state` 的 `qrBase`（新配置，二维码专用，如 `http://hicar.zhutihome.cn:58092`）生成二维码，没配才用 `publicBase`，再没配才回退 `location.origin`；`qrBase` 不影响音箱拉流地址。
 - **短链**：`/m` → `m.html`、`/setup` → `setup.html`、`/apk` → `xiaoai-tv.apk`（`/tv` → `tv.html`）。
 - **Android TV APK（`tv-app/`）**：全屏 WebView 薄壳，常亮 + 沉浸式全屏、断网原生遮罩每 5 秒重连、`BOOT_COMPLETED` 开机自启、返回键两次确认退出、长按确定改地址；默认地址 `http://192.168.5.11:58092/tv`。构建不依赖 Gradle：`aapt2 → javac → d8 → zipalign → apksigner` 一条 `build.ps1`。电视浏览器打开 `/apk` 可直接下载安装。
+- **飞牛 fnOS 应用（`fnapp/`）**：`XiaoaiJukebox.fpk` 能在飞牛应用中心本地安装，`cmd/main` 把系统的 `TRIM_*`（数据目录、配置目录、服务端口、用户授权路径）映射成 `JB_*`，音乐目录取授权路径第一段；零 Docker、零 npm 依赖（Node.js v22 由应用中心依赖提供）。**与 Docker 版同占 58092，二选一，不能同跑**。
 
 ### 兼容
 
@@ -20,6 +21,7 @@
 ### 文档
 
 - `jukebox/README.md` 新增「四·十三、电视显示端」；API 表补 `/api/qr.svg`，页面入口补 `/tv`、`/m`、`/setup`、`/apk`。
+- 主 `README.md` 安装章节补「方式 C：飞牛 fnOS 原生应用」，写明 Node.js v22 前置依赖、音乐目录授权、与 Docker 版端口互斥；`fnapp/README.md` 写明打包、签名、环境变量映射与升级方式。
 - `tv-app/README.md` 写明构建、安装、遥控器约定与排障；`build-tools;34.0.0` 的 d8 在本机会把匿名内部类编崩，改用 35.0.0。
 
 ## [2.0.0] - 2026-12-08
