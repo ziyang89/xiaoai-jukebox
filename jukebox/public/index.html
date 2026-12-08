@@ -1737,8 +1737,8 @@ async function refresh(){
   if (!ok) {
     banner = `<div class="banner">⚠️ 播放引擎未就绪：${esc(d.engineErr || '未配置')}
       <button class="btn ghost sm" id="btnRetry" style="margin-left:auto;flex:0 0 auto">重试</button></div>`;
-  } else if (d.devices && d.devices.length && !d.devices.some(x => x.managed) && d.engine === 'songloft') {
-    banner = `<div class="banner warn">⚠️ 音箱未启用设备管理，请在 songloft「智能音箱」页面勾选。</div>`;
+  } else if (d.devices && d.devices.length && !d.devices.some(x => x.managed) && d.engine === 'mina') {
+    banner = `<div class="banner warn">⚠️ 音箱未启用设备管理，请在设置向导中重新选择设备。</div>`;
   } else if (d.notice) {
     const isErr = d.notice.level === 'err';
     banner = `<div class="banner${isErr ? '' : ' warn'}">${isErr ? '⛔' : '⏳'} ${esc(d.notice.text)}</div>`;

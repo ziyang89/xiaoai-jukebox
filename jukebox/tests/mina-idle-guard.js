@@ -2,10 +2,7 @@
 /**
  * 僵尸长连接 TTL + 假 idle 挂钟续进 + 判尾防回退 · 端到端回归
  * ------------------------------------------------------------
- * 历史：songloft 时代 /player/status 每 ~5.7s 被清空一次回 idle/0/0，
- * 需要 /mina/status 备用通道补回。直连 Mina 后 ENGINE.status() 本身
- * 就是米家云原始读数，备用通道已删除（probeMina 恒 null），本测试的
- * 「备用通道补回」场景随之移除；保留仍然生效的守护逻辑回归：
+ * 保留仍然生效的守护逻辑回归：
  *   ① 半开 TCP 不触发 res.on('close')，超 TTL 的僵尸长连接被清理
  *   ② 纯函数 minaSaysPlaying / mergeMinaRead / isZeroRead 的反向约束
  *   ③ 关键源码分支（防回退）

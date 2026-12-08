@@ -243,10 +243,8 @@ async function main() {
   // ==================================================================
   // A 回：idle 闪烁 → 「来回跳」
   // ==================================================================
-  // TODO: mock-xiaomi 没有 /__statusMode 端点，无法模拟 realistic/blipEvery/residualSec 等真机脏数据。
-  // A 回和 B 回的 setup 及依赖这些特性的断言已注释掉。
-  // 该测试场景的单元级验证见 tests/status-smooth.js。
-  console.log('\n[4/4] ── A/B 回：idle 闪烁 / 残留值（需要 mock-songloft 专属特性，已跳过）──');
+  // A/B 回需要真机脏数据模拟（idle 闪烁 / 残留值），单元级验证见 tests/status-smooth.js。
+  console.log('\n[4/4] ── A/B 回：idle 闪烁 / 残留值（单元级验证见 status-smooth.js，此处跳过）──');
   /*
   // ==================================================================
   // A 回：idle 闪烁 → 「来回跳」

@@ -14,19 +14,18 @@
                            │  ④ /audio/<file> 提供音频     │
                            │  ⑤ 状态轮询 + 时长兜底续播    │
                            └─────────┬──────────────────┘
-                                     │ Bearer token
-             ┌───────────────────────┼───────────────────────┐
-             ▼                       ▼                       ▼
-    ┌────────────────┐   ┌────────────────────┐   ┌──────────────────┐
-    │ songloft :58091│   │ xiaomusic :58090   │   │ 自建 QQ 音源      │
-    │ 「智能音箱」插件 │   │ （零鉴权 HTTP API） │   │ u.y.qq.com       │
-    │  └ play-url    │   │  └ /playurl        │   │  └ musics.fcg    │
-    └───────┬────────┘   └─────────┬──────────┘   └──────────────────┘
-            └──────────┬───────────┘
-                       ▼
-              ┌─────────────────┐
-              │ 小爱音箱 L17A    │ ← 自己去 NAS 拉 /audio/xxx.mp3
-              └─────────────────┘
+                                     │ HTTPS（直连小米官方）
+                     ┌───────────────┴───────────────┐
+                     ▼                               ▼
+            ┌─────────────────┐           ┌──────────────────┐
+            │ account.xiaomi.com │        │ 自建 QQ 音源      │
+            │ 账号登录 / token 续期│        │ u.y.qq.com       │
+            └────────┬────────┘           └──────────────────┘
+                     │ serviceToken + UBus
+                     ▼
+            ┌─────────────────┐
+            │ 小爱音箱 L17A    │ ← 自己去 NAS 拉 /audio/xxx.mp3
+            └─────────────────┘
 ```
 
 ---
@@ -50,11 +49,9 @@ vol1/docker/xiaoai-dj/
   "port": 58092,
   "publicBase": "http://192.168.1.100:58092",
   "engine": {
-    "type": "songloft",
-    "base": "http://192.168.1.100:58091",
-    "prefix": "/api/v1/jsplugin/miot",
-    "username": "admin",
-    "password": "songloft 的登录密码"
+    "username": "13800138000",
+    "password": "小米账号密码",
+    "deviceId": ""
   },
   "volume": 15,
   "logLevel": "info"
@@ -115,10 +112,9 @@ trim-cli docker container create \
 | `publicBase` | 自动探测 | **音箱能访问到**的地址，务必填内网 IP |
 | `musicDir` | `/music` | 音频落地目录，容器内路径 |
 | `dataDir` | `/data` | 队列持久化 + 配置目录 |
-| `engine.type` | `songloft` | `songloft` 或 `xiaomusic` |
-| `engine.base` | — | 播放引擎地址 |
-| `engine.username/password` | — | songloft 登录凭据（xiaomusic 无需） |
-| `engine.deviceId` | 自动 | 指定音箱；留空自动挑 L17A 且在线且已启用的 |
+| `engine.username` | — | 小米账号（手机号 / 邮箱） |
+| `engine.password` | — | 小米账号密码 |
+| `engine.deviceId` | 自动 | 指定音箱；留空自动挑 L17A 且在线的 |
 | `sources` | `["qq"]` | 取链音源。**只有自建 QQ 源**（直连官方接口、不占公共配额）；GD 聚合源已于 2026-10-29 移除，老配置里残留的 `netease` 等值启动时会被清掉 |
 | `searchSources` | `["qq"]` | 搜索音源，同上 |
 | `searchEnough` | 3 | QQ 搜到多少条就不再问后面的源（`0` = 每个源都问一遍） |
@@ -202,10 +198,10 @@ trim-cli docker container create \
 ## 首次配置（推荐）
 
 不想往 NAS 上写 config.json 的话：容器起来后直接用浏览器打开点歌台，
-页面会自动摊开「⚙️ 连接播放引擎」面板，填 **songloft 地址 / 账号 / 密码**（可选填 device_id），
-点「保存并连接」即可。凭据会先探一次登录，通了才写入
+会自动跳转**初始化向导**（三步：小米账号登录 → 选择音箱 → 完成）。
+支持图形验证码和短信/邮箱二次验证。凭据写入
 `<dataDir>/runtime-config.json`（在数据卷里，容器重建不丢）；**密码不会回传到页面**。
-配好后按钮收起来，需要改时点右上角 ⚙ 再打开。
+需要改配置时点右上角 ⚙ → 「重新配置」。
 
 ---
 
@@ -260,7 +256,7 @@ trim-cli docker container create \
 2. **调度器**（默认 2s 一跳）：
    - 没有在播曲目 → 取队首 → **下载音频到 `/music`** → 推 `http://<publicBase>/audio/<file>` 给音箱。
    - 有在播曲目 → 轮询播放状态，检测到结束就切下一首。
-3. **结束判定（只认正向证据）**：真机实测发现 songloft 插件对小米 Sound Pro 的
+3. **结束判定（只认正向证据）**：真机实测发现小米 Sound Pro 的
    `is_playing` **恒为 false**，而且刚推流时 `position` 还是**上一首的残留值** ——
    旧逻辑 `is_playing=false && position>0` 会在第一次轮询就成立，导致「刚点歌就切歌」。
    现在的规则：
@@ -1083,8 +1079,8 @@ probeLan()  →  GET http://<内网IP>:58092/api/health   (AbortController, 1.5s
 | 现象 | 排查 |
 |---|---|
 | 手机打不开页面 | 容器是否运行；`docker logs xiaoai-jukebox`；端口是否被占 |
-| 页面顶部红条「播放引擎未就绪」 | songloft 的账号密码是否填对；songloft 是否在跑 |
-| 顶部黄条「音箱未启用」 | 到 songloft「智能音箱」插件页勾选设备 |
+| 页面顶部红条「播放引擎未就绪」 | 小米账号 / 密码是否配置；`/api/diag` 看 `engineErr` |
+| 顶部黄条「音箱未启用」 | 进入设置向导重新选择设备 |
 | **点了歌，队列里却没有** | 看顶部是否有 ⏳/⛔ 横幅。⏳ = 取链失败正在自动重试（**不用重新点**）；⛔ = 试满 `maxTries` 次、这首歌所有版本都要会员，或该曲下架，去 history 看原因。若 `state.qq.broken=true` 说明凭据被吊销/接口返回错误码，重填一次 `qm_keyst` 即可 |
 | 队列里的歌显示「等待重试」 | 正常现象：取链失败过一次，正在等冷却结束自动重试 |
 | 点了歌队列动但不响 | ① 音箱音量是否为 0；② `publicBase` 是否为 NAS 内网 IP；③ 音箱与 NAS 是否同一网段（关掉 AP 隔离） |

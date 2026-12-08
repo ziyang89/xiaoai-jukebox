@@ -316,8 +316,7 @@ async function main() {
     `HTTP ${adminStillClosed.status}`);
 
   // ---------- ⑥ 插件没有 stop/pause → 静音兜底 ----------
-  // TODO: mock-xiaomi 没有 /__nostop 开关，无法模拟「插件没有 stop/pause」场景，
-  //       此测试块依赖 mock-songloft 专属特性，暂时跳过。
+  // 无法在 mock-xiaomi 下模拟「设备不支持 stop/pause」场景，此块跳过。
   //
   // await post(`${MOCK}/__nostop`, { on: true });
   // await post(`${APP}/api/enqueue`, { song: songs[0], requester: '测试丙' });

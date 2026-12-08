@@ -8,7 +8,7 @@
  *   ① 音源搜索取链   自建 QQ 源（直连官方接口，不占公共配额）
  *   ② 音频落地缓存   命中本地即秒播；未命中则下载入 NAS 曲库（养本地库）
  *   ③ 点歌队列       内存队列 + JSON 持久化（重启不丢）
- *   ④ 播放推流       直接通过小爱音箱的 xiaomusic 协议推流
+ *   ④ 播放推流       直连小米 MIoT 协议（Mina UBus）推流
  *   ⑤ 自动续播       轮询播放状态 + 时长兜底，播完自动切下一首
  *   ⑥ 手机端 H5      /public/index.html
  *
@@ -4021,10 +4021,7 @@ function sleep(ms) {
 
 // ---------------------------------------------------------------- 播放引擎（直连小米 MIoT，参照 TrackFerry）
 //
-// 2026-12 起 songloft / xiaomusic 两套引擎彻底移除：
-//   · songloft —— 依赖第三方播放服务，多一跳、多一个要维护的组件
-//   · xiaomusic —— 需要音箱侧装客户端，且接口面窄
-// 现在直接用小米账号登录（account.xiaomi.com）拿 serviceToken，
+// 直接用小米账号登录（account.xiaomi.com）拿 serviceToken，
 // 走 Mina UBus 通道（api2.mina.mi.com/remote/ubus）控制音箱，和
 // madrays/trackferry 同一套协议。零第三方服务、零音箱侧安装。
 
@@ -4936,7 +4933,7 @@ function smoothDisplayStatus(st, ctx) {
 /**
  * 判定"当前曲目是否该切下一首"。
  * ------------------------------------------------------------
- * 2026-10-16 真机实测（小米 Sound Pro + songloft 插件）拿到的原始状态：
+ * 2026-10-16 真机实测拿到的原始状态：
  *
  *   { state:"paused", is_playing:false, position:92.37, duration:319.112, ... }   ← 刚推流时
  *   { state:"paused", is_playing:false, position:92.37,  duration:319.112 }       ← 3 次都不动

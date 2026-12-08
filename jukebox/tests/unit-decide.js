@@ -42,7 +42,7 @@ function series(t0, t1, step, fn) {
 }
 
 console.log('\n===== 切歌判定 单元测试 =====');
-console.log('（真机实测：songloft 插件对小米 Sound Pro 的 is_playing 恒为 false，position 会残留上一首的值）\n');
+console.log('（真机实测：小米 Sound Pro 的 is_playing 恒为 false，position 会残留上一首的值）\n');
 
 // ---------- 1. 【真机原始序列】刚推流时 position 是上一首的残留值 ----------
 // 数据来自 2026-10-16 在 NAS 上对 L17A 的静音推流探测（1.5s 采样）
@@ -273,7 +273,7 @@ console.log('\n===== 状态解析 单元测试 =====\n');
 }
 {
   const p = parseStatus({ is_playing: true, position: 10, total: 200 });
-  check('只有布尔字段的引擎（如 xiaomusic）→ 仍能识别', p.playing === true && p.duration === 200, `playing=${p.playing} dur=${p.duration}`);
+  check('只有布尔字段的原始对象 → 仍能识别', p.playing === true && p.duration === 200, `playing=${p.playing} dur=${p.duration}`);
 }
 
 console.log('\n===== 真实时长探测 单元测试 =====\n');
