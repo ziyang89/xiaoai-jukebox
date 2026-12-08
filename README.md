@@ -412,6 +412,70 @@ node tests/ui-check.js         # 前端结构断言
 
 再上一版 **1.1.0（2026-11-16）** 是手机端上线和播放判定换判据：「歌没播完就被切」和「断了又从头放」这两个老毛病都定位到同一类原因——**拿音箱上报的脏数据当事实**；现在判尾只看挂钟 + 已推字节比例，坏规则直接删掉而不是再叠一层拦截。
 
+## 致谢
+
+这个项目站在前人的肩膀上。没有下面这些项目，它不会存在：
+
+- **[xiaomusic](https://github.com/hanxi/xiaomusic)** —— 最早把「用程序控制小爱音箱放歌」这件事跑通的开源项目，本项目的源头。我们的音箱控制、状态回读，以及「拿音箱上报的数据当事实会踩坑」这些经验，最初都是从它这里学到的。项目现已停止维护，停更公告里把我们列为推荐的社区接力项目之一——受宠若惊，也谢谢这份信任 🙏
+- **[Songloft](https://github.com/songloft-org/songloft)** —— **本项目的播放引擎，直接依赖**。点歌台自己不会控制音箱，「出声」这件事整个交给它：我们通过它的「智能音箱 / MIoT」插件把音频 URL 推给小爱，再读回播放状态。它还提供曲库、歌单、插件体系等一大堆能力，我们只用了其中音箱控制这一小块。早期本项目还适配过 xiaomusic 作为引擎，后已移除。
+- **[TrackFerry](https://github.com/madrays/trackferry)** —— 同类项目里的集大成者。本项目 1.3.0 的**多在线音源**与**榜单**两块功能，思路直接来自它（多平台并发搜、取链后本地探测、榜单只当关键词来源）；它那份把每个来源、每一步耗时都摊开给你看的「流转」设计，也是我们排障思路的参照。
+
+## 相关项目
+
+如果这个小工具不合用，下面两个值得看看——它们比我们做得大得多：
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<a href="https://github.com/madrays/trackferry"><img src="https://raw.githubusercontent.com/madrays/trackferry/main/docs/images/hero.webp" alt="TrackFerry" width="100%"></a>
+<h3>⛴️ TrackFerry</h3>
+<sub>掌控喇叭的神 · 家里的喇叭谁来放</sub>
+<br><br>
+<a href="https://github.com/madrays/trackferry"><img src="https://img.shields.io/github/stars/madrays/trackferry?style=flat-square&logo=github&label=Stars&labelColor=142c38&color=f8c27e" alt="TrackFerry 星标"></a>
+<img src="https://img.shields.io/badge/Go-142c38?style=flat-square&logo=go" alt="Go">
+</td>
+<td width="50%" align="center" valign="top">
+<a href="https://github.com/songloft-org/songloft"><img src="https://raw.githubusercontent.com/songloft-org/songloft/main/docs/public/social-preview.png" alt="Songloft" width="100%"></a>
+<h3>🎵 Songloft</h3>
+<sub>插件化、无广告的免费音乐服务器</sub>
+<br><br>
+<a href="https://github.com/songloft-org/songloft"><img src="https://img.shields.io/github/stars/songloft-org/songloft?style=flat-square&logo=github&label=Stars&labelColor=142c38&color=8fd3d6" alt="Songloft 星标"></a>
+<a href="https://songloft.hanxi.cc/"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-songloft.hanxi.cc-b7e4c7?style=flat-square&labelColor=142c38" alt="Songloft 文档"></a>
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+- 🗣️ 对小爱说一声就能点，听得懂歌名、歌手、歌单、收藏
+- 📚 自己接飞牛、Navidrome、Jellyfin、Emby，也能扫音乐文件夹
+- 📺 有 Android TV 端，大屏点歌、看歌词
+- 🔊 多台音箱各放各的，还能在设备之间接力
+- 🏆 四家平台榜单、网易云歌单整张搬
+- 🏠 接 Home Assistant，每只音箱都是一个播放器
+
+</td>
+<td valign="top">
+
+- 📚 自己就是曲库，管本地音乐，也能放视频
+- 🧩 插件随便装，功能比我们多得多
+- 📱 安卓、iOS、Windows、macOS、鸿蒙都有原生客户端
+- 📺 还有 Kodi 插件，Xbox、Apple TV 上也能听
+- 🎒 手机上不用服务器也能直接放
+
+</td>
+</tr>
+</table>
+
+怎么选？
+
+| | 🎤 小爱点歌台 | ⛴️ TrackFerry | 🎵 Songloft |
+| --- | --- | --- | --- |
+| 主要管 | 一只音箱大家一起点 | 家里的喇叭谁来放 | 一整套音乐服务器 |
+| 歌从哪来 | 在线搜五家，播过的存到本地 | 接现成的飞牛、Navidrome、Jellyfin、Emby、文件夹，没有再去网上找 | 自己管本地曲库，插件扩展 |
+| 在哪用 | 网页，扫码就进 | 网页 + Android TV | 全平台原生客户端 + Kodi |
+| 依赖 | 需要 Songloft 提供音箱控制 | 独立运行，自带音箱控制 | 独立运行 |
+| 适合 | 办公室，或一家人抢一只音箱 | 想让小爱、电视、功放乖乖听话 | 想要功能多、客户端全 |
+
 ## 许可
 
 [MIT](LICENSE)。QQ 音乐、网易云、小爱音箱的相关权利归各自厂商所有；

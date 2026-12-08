@@ -2,6 +2,12 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
 
+## [未发布]
+
+### 文档
+
+- **README 新增「致谢」与「相关项目」两节**：写清这个项目站在谁的肩膀上——[xiaomusic](https://github.com/hanxi/xiaomusic)（源头，其停更公告把本项目列为推荐的社区接力项目之一）、[Songloft](https://github.com/songloft-org/songloft)（**本项目的播放引擎，直接依赖**）、[TrackFerry](https://github.com/madrays/trackferry)（1.3.0 的多音源与榜单思路来源）。另附同类项目卡片与三方对比表，方便读者按需要挑选。
+
 ## [1.3.0] - 2026-12-07
 
 点歌的**来源**和**不知道听什么**这两件事一起补齐：在线音源从一家扩到五家，页面上多了一个榜单页签。
