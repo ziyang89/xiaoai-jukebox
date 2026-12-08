@@ -344,7 +344,7 @@ jukebox/
   Dockerfile
   tests/                 45 个自测脚本（含 mock 音箱 / mock 音源 / mock QQ）
   README.md              实现细节、踩坑记录、调试手册
-tools/static-server.js   本地预览用的静态服务 + 反代
+tools/static-server.js   本地预览用的静态服务（无任何后端依赖）
 docs/screenshots/        README 里的界面截图
 CHANGELOG.md             版本更新记录
 ```

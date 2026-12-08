@@ -27,7 +27,7 @@ const os = require('os');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '1.0.0';
+const VERSION = '2.0.0';
 
 /** 音源：只有自建 QQ 源（2026-10-29 起 GD Studio 聚合源已彻底移除） */
 

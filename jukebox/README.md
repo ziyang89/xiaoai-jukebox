@@ -66,7 +66,7 @@ vol1/docker/xiaoai-dj/
 
 ```bash
 cd /vol1/docker/xiaoai-jukebox/jukebox
-docker build -t xiaoai-jukebox:1.0.0 .
+docker build -t xiaoai-jukebox:2.0.0 .
 ```
 
 ### 4. 建容器
@@ -80,14 +80,14 @@ docker run -d \
   -v /vol1/docker/xiaoai-jukebox/jukebox/data:/data \
   -e JB_CONFIG=/data/config.json \
   -e TZ=Asia/Shanghai \
-  xiaoai-jukebox:1.0.0
+  xiaoai-jukebox:2.0.0
 ```
 
 ### 5. 用 fnOS 的 Docker 管理接口建（无 SSH 时）
 
 ```
 trim-cli docker container create \
-  --image xiaoai-jukebox:1.0.0 \
+  --image xiaoai-jukebox:2.0.0 \
   --name xiaoai-jukebox --restart --start \
   --port "58092:58092" \
   --mount "/vol1/docker/xiaoai-jukebox/Music:/music:rw" \
@@ -115,9 +115,12 @@ trim-cli docker container create \
 | `engine.username` | — | 小米账号（手机号 / 邮箱） |
 | `engine.password` | — | 小米账号密码 |
 | `engine.deviceId` | 自动 | 指定音箱；留空自动挑 L17A 且在线的 |
-| `sources` | `["qq"]` | 取链音源。**只有自建 QQ 源**（直连官方接口、不占公共配额）；GD 聚合源已于 2026-10-29 移除，老配置里残留的 `netease` 等值启动时会被清掉 |
-| `searchSources` | `["qq"]` | 搜索音源，同上 |
-| `searchEnough` | 3 | QQ 搜到多少条就不再问后面的源（`0` = 每个源都问一遍） |
+| `online.order` | `["qq","kugou","kuwo","migu","netease"]` | 在线音源**问的先后**（1.3.0 起五家）。搜索时并发问，取链按这个顺序往后换：前一家给的是试听片段、非 MP3 或付费歌，自动换下一家再探测。页面「⚙ → 在线音源」也能改 |
+| `online.enabled` | 五家全 `true` | 单独关掉某一家（顺序保留，只是不参与）。某家抽风时用它，不用改顺序 |
+| `online.probe` | `true` | 取到直链后本地探测：Range 拉头、跳过 ID3、自己解 MP3 帧算时长。关掉就退回「平台说能放就信」，不建议 |
+| `online.minSongSec` / `online.minFullShare` | `45` / `0.85` | 探测时长不足 45 秒，或不到原曲时长的 85% → 判为试听片段，拒播 |
+| `online.deadTtlMs` | `43200000`（12h） | 「确定性失败」（付费 / 无版权 / 试听片段）的黑名单时长，到点自动解封；超时、限流、404 这类临时故障不记 |
+| `online.searchTimeoutMs` / `resolveTimeoutMs` | `3200` / `5000` | 单源搜索 / 取链超时。一家慢或挂掉不连坐其它家 |
 | `qq.key` | 空 | QQ 音乐的 `qm_keyst`。**别写进 config.json 模板**，用页面「管理员 → QQ 会员音源」写入 `runtime-config.json` |
 | `qq.uin` | 空 | QQ 号 |
 | `qq.guid` | `114514` | 设备指纹（随便一串数字），换它等于"换台设备" |

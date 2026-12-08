@@ -23,6 +23,8 @@
 - 删掉 `deviceIdOf()`（全文零调用的孤儿函数）与 `guardIdleBlip` 里「用 /mina/status 补回」的整段不可达分支。
 - `minaGuard` 的僵尸字段 `hits` / `lastResult`（永远返回 0 和空串）从对象与 `/api/diag` 一并移除。
 - 全库清零 songloft / xiaomusic 的历史注释（`server.js`、`index.html`、测试、配置一起清）。
+- `tools/static-server.js` 删掉 songloft 反向代理（`/sl/*` 路由、`proxyTarget` 参数与 502 提示），只留静态服务 —— 那段是 1.x 用来绕 CORS 的，现在没有任何调用方。
+- `VERSION` 从 `1.0.0` 改为 `2.0.0`（`/api/health` 与启动日志会报这个值），镜像标签示例同步改成 `xiaoai-jukebox:2.0.0`。
 
 ### 测试
 
@@ -32,6 +34,7 @@
 
 - 根 README 的**安装 / 架构 / 配置**三段重写为直连版 —— 原来还在教用户先起一个 songloft 容器、填 `JB_ENGINE_BASE` 和 `engine.base`，按那个装会白装一个用不上的服务。新增「从旧版本升级」一节，写明两个账号字段的同名不同义陷阱。
 - `docker-compose.yml` 与 `.env.example` 去掉 `JB_ENGINE_BASE` / `JB_ENGINE_DEVICE`（已是死变量），补上 `JB_MI_USER` / `JB_MI_PASS` / `JB_MI_DEVICE`，并删掉「songloft 需要单独起」的说明。
+- `jukebox/README.md` 配置表补上 1.3.0 遗漏的更新：`sources` / `searchSources` / `searchEnough` 三件套换成 `online.*`（`order` / `enabled` / `probe` / 探测与黑名单参数），内层文档与代码对齐。
 - **README 新增「致谢」与「相关项目」两节**：写清这个项目站在谁的肩膀上——[xiaomusic](https://github.com/hanxi/xiaomusic)（源头，其停更公告把本项目列为推荐的社区接力项目之一）、[Songloft](https://github.com/songloft-org/songloft)（第一个播放引擎，2.0.0 起已移除）、[TrackFerry](https://github.com/madrays/trackferry)（1.3.0 的多音源与榜单思路来源）。另附同类项目卡片与三方对比表。
 
 ## [1.3.0] - 2026-12-07
