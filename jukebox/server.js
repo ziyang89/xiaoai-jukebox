@@ -4104,6 +4104,8 @@ class MinaEngine {
     this.deviceSeed = null;
     this.sessionFile = '';
     this._tokenRefreshing = null;
+    this._pendingCaptcha = null;
+    this._pendingVerify = null;
   }
 
   get configured() {
@@ -4207,9 +4209,17 @@ class MinaEngine {
   // ---- 认证 ----
 
   /** 三步登录；成功后 _saveSession */
+  /**
+   * 三步登录；成功后 _saveSession。
+   * 验证码流程：小米在「新设备 + 密码对」的第二次提交起会要图形验证码 ——
+   *   第一次提交 → 响应 captchaUrl + Set-Cookie 里有 ick
+   *   我们拉下验证码图 → 通过 /api/setup/captcha 转给前端
+   *   用户看图输入 → 带上 captCode + ick 重新提交
+   * 中间态（jar 里的 cookie）暂存在 this._pendingCaptcha，5 分钟有效。
+   */
   async _loginWithPassword() {
-    const jar = new Map();
-    // ① 拿登录表单参数
+    const jar = this._pendingCaptcha && Date.now() < this._pendingCaptcha.expiresAt ? this._pendingCaptcha.jar : new Map();
+    // ① 拿登录表单参数（pending 状态下 _sign/qs 已在 jar 会话里，重新拿也兼容）
     const r1 = await this._rawFetch(`${MINA.accountBase}/pass/serviceLogin?sid=${MINA.sid}&_json=true`, {
       headers: { 'User-Agent': this._ua(), Cookie: this._baseCookie() },
       signal: AbortSignal.timeout(15000),
@@ -4217,7 +4227,7 @@ class MinaEngine {
     this._collectCookies(r1, jar);
     const j1 = JSON.parse(stripXiaomiPrefix(await r1.text()) || '{}');
 
-    // ② 提交账号 + MD5(密码)
+    // ② 提交账号 + MD5(密码)（+ 验证码，如果有）
     const body = new URLSearchParams({
       user: this.cfg.engine.username,
       hash: crypto.createHash('md5').update(this.cfg.engine.password).digest('hex').toUpperCase(),
@@ -4226,6 +4236,11 @@ class MinaEngine {
       qs: j1.qs || '',
       _sign: j1._sign || '',
     });
+    if (this._pendingCaptcha && Date.now() < this._pendingCaptcha.expiresAt && this._pendingCaptcha.captCode) {
+      body.set('captCode', this._pendingCaptcha.captCode);
+      // ick cookie（标识这次验证码会话）
+      if (this._pendingCaptcha.ick) jar.set('ick', this._pendingCaptcha.ick);
+    }
     const r2 = await this._rawFetch(`${MINA.accountBase}/pass/serviceLoginAuth2?_json=true`, {
       method: 'POST',
       headers: {
@@ -4239,12 +4254,81 @@ class MinaEngine {
     this._collectCookies(r2, jar);
     const raw2 = await r2.text();
     const j2 = JSON.parse(stripXiaomiPrefix(raw2) || '{}');
+
+    // 需要图形验证码：拉图 → 存中间态 → 上抛特定错误（带 captcha 标记）
+    if (j2.captchaUrl) {
+      let img = null;
+      let ick = null;
+      try {
+        const imgRes = await this._rawFetch(j2.captchaUrl, {
+          headers: { 'User-Agent': this._ua(), Cookie: this._cookieHeader(jar) },
+          signal: AbortSignal.timeout(15000),
+        });
+        this._collectCookies(imgRes, jar);
+        ick = jar.get('ick') || null;
+        img = Buffer.from(await imgRes.arrayBuffer()).toString('base64');
+      } catch (e) {
+        log('warn', `验证码图片拉取失败：${e.message}`);
+      }
+      this._pendingCaptcha = {
+        jar,
+        ick,
+        captCode: '',
+        expiresAt: Date.now() + 5 * 60 * 1000,
+      };
+      const err = new Error('小米要求图形验证码');
+      err.needCaptcha = true;
+      err.captchaImage = img; // base64（data:image/png;base64, 前缀由前端补）
+      if (img) err.captchaImageB64 = img;
+      throw err;
+    }
+
     if (j2.code !== 0) {
       const why = { 70016: '账号或密码错误', 70002: '账号不存在', 87001: '验证码错误' }[j2.code] || `code=${j2.code}`;
-      throw new Error(`小米账号登录失败：${why}${j2.desc ? `（${j2.desc}）` : ''}`);
+      const e = new Error(`小米账号登录失败：${why}${j2.desc ? `（${j2.desc}）` : ''}`);
+      // 验证码错了：中间态仍在，用户可以只重输验证码
+      if (j2.code === 87001 && this._pendingCaptcha) {
+        // 重新拉一张验证码图，等用户再输
+        try {
+          const r1b = await this._rawFetch(`${MINA.accountBase}/pass/serviceLogin?sid=${MINA.sid}&_json=true`, {
+            headers: { 'User-Agent': this._ua(), Cookie: this._baseCookie() },
+            signal: AbortSignal.timeout(15000),
+          });
+          this._collectCookies(r1b, jar);
+          const j1b = JSON.parse(stripXiaomiPrefix(await r1b.text()) || '{}');
+          const url = `${MINA.accountBase}/captcha.jpg?ts=${Date.now()}&sid=${MINA.sid}`;
+          const imgRes = await this._rawFetch(url, {
+            headers: { 'User-Agent': this._ua(), Cookie: this._cookieHeader(jar) },
+            signal: AbortSignal.timeout(15000),
+          });
+          this._collectCookies(imgRes, jar);
+          const img = Buffer.from(await imgRes.arrayBuffer()).toString('base64');
+          this._pendingCaptcha = { jar, ick: jar.get('ick') || null, captCode: '', expiresAt: Date.now() + 5 * 60 * 1000 };
+          const err = new Error('验证码不对，已换一张，请重新输入');
+          err.needCaptcha = true;
+          err.captchaImageB64 = img;
+          throw err;
+        } catch (e2) {
+          if (e2.needCaptcha) throw e2;
+          // 换图失败就退回普通错误
+        }
+      }
+      throw e;
     }
-    if (j2.captchaUrl) throw new Error('小米要求图形验证码（本引擎暂不支持，请稍后再试或更换网络）');
-    if (j2.notificationUrl) throw new Error('小米要求短信/邮箱二次验证（本引擎暂不支持，请稍后再试）');
+    this._pendingCaptcha = null;
+    if (j2.notificationUrl) {
+      this._pendingVerify = {
+        notificationUrl: j2.notificationUrl,
+        jar,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+        account: this.cfg.engine.username,
+      };
+      const err = new Error('小米要求短信/邮箱二次验证');
+      err.needVerify = true;
+      err.notificationUrl = j2.notificationUrl;
+      err.account = this.cfg.engine.username;
+      throw err;
+    }
     if (!j2.location) throw new Error('小米登录响应缺少 location');
 
     // ③ clientSign + 重定向链收 serviceToken
@@ -4269,6 +4353,75 @@ class MinaEngine {
       deviceSeed: this._sessionId(),
     });
     log('info', '小米账号登录成功（Mina serviceToken 已获取）');
+  }
+
+  /**
+   * 主动拉一张新的图形验证码图（供 /api/mi/captcha/refresh 用）。
+   * 依赖 _pendingCaptcha 里的 jar 会话（ick 绑定在里面）。
+   */
+  async fetchCaptchaImage() {
+    if (!this._pendingCaptcha) throw new Error('没有进行中的验证码会话');
+    const jar = this._pendingCaptcha.jar;
+    const url = `${MINA.accountBase}/captcha.jpg?ts=${Date.now()}&sid=${MINA.sid}`;
+    const r = await this._rawFetch(url, {
+      headers: { 'User-Agent': this._ua(), Cookie: this._cookieHeader(jar) },
+      signal: AbortSignal.timeout(15000),
+    });
+    this._collectCookies(r, jar);
+    this._pendingCaptcha.ick = jar.get('ick') || this._pendingCaptcha.ick;
+    this._pendingCaptcha.captCode = '';
+    this._pendingCaptcha.expiresAt = Date.now() + 5 * 60 * 1000;
+    return Buffer.from(await r.arrayBuffer()).toString('base64');
+  }
+
+  /** 提交手机/邮箱验证码（小米 notificationUrl 二次验证） */
+  async submitVerifyCode(code) {
+    if (!this._pendingVerify || Date.now() >= this._pendingVerify.expiresAt) {
+      throw new Error('验证会话已过期（10 分钟），请重新填写账号密码');
+    }
+    const url = this._pendingVerify.notificationUrl;
+    const jar = this._pendingVerify.jar;
+    // 判断是手机还是邮箱验证
+    const isEmail = /email/i.test(url);
+    const verifyUrl = isEmail
+      ? `${MINA.accountBase}/identity/auth/verifyEmail?_dc=${Date.now()}`
+      : `${MINA.accountBase}/identity/auth/verifyPhone?_dc=${Date.now()}`;
+    const body = new URLSearchParams({
+      ticket: code.trim(),
+      trust: 'true',
+      _json: 'true',
+      _flag: isEmail ? '8' : '4',
+    });
+    const r = await this._rawFetch(verifyUrl, {
+      method: 'POST',
+      headers: {
+        'User-Agent': this._ua(),
+        Cookie: this._cookieHeader(jar),
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(20000),
+    });
+    this._collectCookies(r, jar);
+    const raw = await r.text();
+    const j = JSON.parse(stripXiaomiPrefix(raw) || '{}');
+    if (j.code !== 0) throw new Error(`二次验证失败：${j.message || j.desc || `code=${j.code}`}`);
+    if (!j.location) throw new Error('二次验证响应缺少 location');
+
+    // 跟随最终重定向链收 serviceToken
+    await this._followRedirects(j.location, jar);
+    if (!jar.get('serviceToken')) throw new Error('二次验证重定向链未返回 serviceToken');
+
+    this._saveSession({
+      userId: String(jar.get('userId') || ''),
+      passToken: jar.get('passToken') || '',
+      serviceToken: jar.get('serviceToken'),
+      ssecurity: jar.get('ssecurity') || '',
+      obtainedAt: Date.now(),
+      deviceSeed: this._sessionId(),
+    });
+    this._pendingVerify = null;
+    log('info', '小米账号二次验证成功');
   }
 
   /** 用 passToken 换新 serviceToken（比密码重登温和，token 到期优先走这条） */
@@ -4915,6 +5068,8 @@ const state = {
 };
 
 let ENGINE = null;
+/** 配置设置流程中暂存的 MinaEngine 实例（持有 cookie 会话，支持验证码续轮） */
+let SETUP_ENG = null;
 
 function queueSnapshot() {
   return {
@@ -7437,37 +7592,122 @@ async function handle(req, res) {
     return send(res, 200, { ok: true, by, ...r });
   }
 
-  // ---- 首次配置：验证凭据 → 落盘 → 重新初始化引擎
-  if (p === '/api/setup' && req.method === 'POST') {
+  // ---------------------------------------------------------------- 小米账号初始化（五接口）
+  //
+  // 流程（参照 trackferry 的 onboarding）：
+  //   ① POST /api/mi/login        { username, password }    → 成功 | needCaptcha | needVerify
+  //   ② POST /api/mi/captcha      { captCode }               → 成功 | needCaptcha（图换了重输）
+  //   ③ POST /api/mi/captcha/refresh {}                     → { captchaImage }（看不清换一张）
+  //   ④ POST /api/mi/verify      { code }                   → 成功
+  //   ⑤ GET  /api/mi/devices                                → { devices[] }（须已登录）
+  //   ⑥ POST /api/mi/device      { deviceId, username, password }  → 选中并完成初始化
+  //
+  // 中间态（cookie jar）存在全局 SETUP_ENG，5~10 分钟有效。密码在 ⑥ 里随选中设备
+  // 一起落盘 —— 前面几步成功后密码只留在 SETUP_ENG 配置里，不提前写盘。
+
+  const _miFail = (res, e) => {
+    if (e.needCaptcha) {
+      return send(res, 200, { ok: false, needCaptcha: true, captchaImage: e.captchaImageB64 || null, error: e.message });
+    }
+    if (e.needVerify) {
+      return send(res, 200, { ok: false, needVerify: true, notificationUrl: e.notificationUrl, account: e.account, error: e.message });
+    }
+    return send(res, 400, { error: e.message });
+  };
+
+  if (p === '/api/mi/login' && req.method === 'POST') {
     const b = await readBody(req);
-    const next = {
-      username: String(b.username || '').trim() || CONFIG.engine.username,
-      password: b.password === undefined || b.password === null ? CONFIG.engine.password : String(b.password),
-      deviceId: b.deviceId === undefined ? CONFIG.engine.deviceId : String(b.deviceId || '').trim(),
-    };
-
+    const username = String(b.username || '').trim();
+    const password = String(b.password || '');
+    if (!username || !password) return send(res, 400, { error: '小米账号和密码都要填' });
+    SETUP_ENG = new MinaEngine({ ...CONFIG, engine: { ...CONFIG.engine, username, password } });
     try {
-      if (!next.username || !next.password)
-        return send(res, 400, { error: '小米账号和密码都不能为空' });
+      await SETUP_ENG.ensureToken();
+      return send(res, 200, { ok: true, step: 'devices' });
+    } catch (e) {
+      return _miFail(res, e);
+    }
+  }
 
-      // 先用新凭据探一次，通了才落盘
-      const probe = new MinaEngine({ engine: { ...CONFIG.engine, ...next } });
-      await probe.ensureToken();
-      const list = await probe.devices();
-      if (!list.length) return send(res, 400, { error: '登录成功，但这个小米账号下没有找到任何小爱音箱' });
+  if (p === '/api/mi/captcha' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!b.captCode) return send(res, 400, { error: '验证码不能为空' });
+    if (!SETUP_ENG || !SETUP_ENG._pendingCaptcha || Date.now() >= SETUP_ENG._pendingCaptcha.expiresAt) {
+      return send(res, 400, { error: '验证码会话已过期（5 分钟），请重新填写账号密码' });
+    }
+    SETUP_ENG._pendingCaptcha.captCode = String(b.captCode).trim();
+    try {
+      await SETUP_ENG.ensureToken();
+      return send(res, 200, { ok: true, step: 'devices' });
+    } catch (e) {
+      return _miFail(res, e);
+    }
+  }
 
-      await saveRuntimeConfig({ engine: next });
-      Object.assign(CONFIG.engine, next);
-      ENGINE = null;    // 丢掉旧实例，强制用新配置重建
+  if (p === '/api/mi/captcha/refresh' && req.method === 'POST') {
+    if (!SETUP_ENG || !SETUP_ENG._pendingCaptcha) return send(res, 400, { error: '没有待输入的验证码' });
+    try {
+      const img = await SETUP_ENG.fetchCaptchaImage();
+      return send(res, 200, { ok: true, captchaImage: img });
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
+  }
+
+  if (p === '/api/mi/verify' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!b.code) return send(res, 400, { error: '验证码不能为空' });
+    if (!SETUP_ENG || !SETUP_ENG._pendingVerify || Date.now() >= SETUP_ENG._pendingVerify.expiresAt) {
+      return send(res, 400, { error: '二次验证会话已过期（10 分钟），请重新填写账号密码' });
+    }
+    try {
+      await SETUP_ENG.submitVerifyCode(String(b.code));
+      return send(res, 200, { ok: true, step: 'devices' });
+    } catch (e) {
+      return _miFail(res, e);
+    }
+  }
+
+  if (p === '/api/mi/devices' && req.method === 'GET') {
+    // 登录未完成时给出引导；完成时直接列设备
+    const eng = SETUP_ENG && SETUP_ENG.session ? SETUP_ENG : ENGINE;
+    if (!eng || !eng.session) {
+      return send(res, 400, { error: '请先完成小米账号登录（POST /api/mi/login）' });
+    }
+    try {
+      const list = await eng.devices();
+      return send(res, 200, { ok: true, devices: list });
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
+  }
+
+  if (p === '/api/mi/device' && req.method === 'POST') {
+    const b = await readBody(req);
+    const deviceId = String(b.deviceId || '').trim();
+    if (!deviceId) return send(res, 400, { error: '请选择一台音箱' });
+    if (!SETUP_ENG || !SETUP_ENG.session) {
+      return send(res, 400, { error: '请先完成小米账号登录（POST /api/mi/login）' });
+    }
+    try {
+      // 校验设备在列表里
+      const list = await SETUP_ENG.devices();
+      const dev = list.find((d) => d.deviceID === deviceId);
+      if (!dev) return send(res, 400, { error: '所选音箱不在设备列表里，请刷新重选' });
+
+      const { username, password } = SETUP_ENG.cfg.engine;
+      await saveRuntimeConfig({ engine: { username, password, deviceId } });
+      Object.assign(CONFIG.engine, { username, password, deviceId });
+      ENGINE = null;
+      SETUP_ENG = null;
       const ok = await initEngine();
       return send(res, ok ? 200 : 502, {
         ok,
         error: ok ? undefined : state.engineErr,
-        devices: state.devices,
-        device: state.deviceInfo || null,
+        device: state.deviceInfo,
       });
     } catch (e) {
-      return send(res, 400, { error: e.message });
+      return _miFail(res, e);
     }
   }
 

@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小爱点歌台 · 初始化</title>
+<style>
+:root {
+  --bg: #05060b;
+  --card: #0f1118;
+  --border: rgba(255,255,255,.1);
+  --border2: rgba(255,255,255,.18);
+  --tx: #eef1fb;
+  --tx2: #a3adc8;
+  --tx3: #5a6380;
+  --pri: #7c5cff;
+  --pri2: #9b7fff;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+  --r: 16px;
+  --r2: 10px;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--tx); font: 15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif; -webkit-font-smoothing: antialiased; }
+
+/* 背景渐变光晕 */
+.glow { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.glow i { position: absolute; border-radius: 50%; }
+.glow i.a { left: -15vw; top: -20vh; width: 70vw; height: 70vw; background: radial-gradient(circle, #7c5cff 0%, transparent 65%); opacity: .18; }
+.glow i.b { right: -10vw; bottom: -25vh; width: 60vw; height: 60vw; background: radial-gradient(circle, #5eead4 0%, transparent 65%); opacity: .14; }
+
+/* 整体布局 */
+.wrap { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 48px 20px 60px; }
+
+/* 顶部标题 */
+.brand { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+.brand-icon { width: 44px; height: 44px; border-radius: 14px; background: linear-gradient(140deg,#5eead4,#7c5cff); display: grid; place-items: center; font-size: 22px; box-shadow: 0 8px 24px -8px #7c5cff; }
+.brand-name { font-size: 18px; font-weight: 700; letter-spacing: .3px; }
+.brand-sub { font-size: 12px; color: var(--tx3); }
+
+/* 步骤指示器 */
+.stepper { display: flex; align-items: center; gap: 0; margin-bottom: 36px; }
+.step { display: flex; align-items: center; gap: 8px; }
+.step-dot { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--border2); display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--tx3); transition: all .3s; flex-shrink: 0; }
+.step.done .step-dot { background: var(--ok); border-color: var(--ok); color: #000; }
+.step.done .step-dot::after { content: '✓'; }
+.step.done .step-dot span { display: none; }
+.step.current .step-dot { background: var(--pri); border-color: var(--pri); color: #fff; box-shadow: 0 0 0 4px rgba(124,92,255,.2); }
+.step-label { font-size: 13px; color: var(--tx3); white-space: nowrap; }
+.step.current .step-label { color: var(--tx); font-weight: 600; }
+.step.done .step-label { color: var(--ok); }
+.step-line { width: 32px; height: 2px; background: var(--border); margin: 0 2px; flex-shrink: 0; transition: background .3s; }
+.step-line.done { background: var(--ok); }
+
+/* 卡片 */
+.card { width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--border); border-radius: var(--r); padding: 32px; }
+.card-title { font-size: 20px; font-weight: 700; margin-bottom: 8px; }
+.card-lead { font-size: 14px; color: var(--tx2); margin-bottom: 28px; line-height: 1.6; }
+
+/* 表单元素 */
+.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.field label { font-size: 13px; color: var(--tx2); }
+.field input {
+  width: 100%; padding: 11px 14px; border-radius: var(--r2); border: 1px solid var(--border2);
+  background: rgba(255,255,255,.04); color: var(--tx); font-size: 15px;
+  outline: none; transition: border-color .2s, box-shadow .2s;
+}
+.field input:focus { border-color: var(--pri); box-shadow: 0 0 0 3px rgba(124,92,255,.18); }
+.field input::placeholder { color: var(--tx3); }
+
+/* 按钮 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 11px 20px; border-radius: var(--r2); border: none; font-size: 14px; font-weight: 600; cursor: pointer; transition: opacity .15s, transform .1s; }
+.btn:active { transform: scale(.97); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-primary { background: var(--pri); color: #fff; width: 100%; margin-top: 8px; }
+.btn-primary:hover:not(:disabled) { background: var(--pri2); }
+.btn-ghost { background: rgba(255,255,255,.07); color: var(--tx2); border: 1px solid var(--border); }
+.btn-ghost:hover { background: rgba(255,255,255,.11); color: var(--tx); }
+.btn-sm { padding: 7px 14px; font-size: 13px; }
+
+/* 分段选择器（密码/验证码切换） */
+.seg-ctrl { display: flex; gap: 4px; background: rgba(255,255,255,.05); border-radius: var(--r2); padding: 4px; margin-bottom: 24px; }
+.seg { flex: 1; padding: 8px; border-radius: 8px; border: none; background: none; color: var(--tx2); font-size: 13px; font-weight: 500; cursor: pointer; transition: all .2s; }
+.seg.on { background: var(--pri); color: #fff; }
+.seg-tag { font-size: 11px; background: rgba(255,255,255,.18); border-radius: 4px; padding: 1px 5px; margin-left: 4px; }
+
+/* 验证码区 */
+.captcha-row { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.captcha-img { height: 46px; border-radius: 8px; border: 1px solid var(--border2); background: rgba(255,255,255,.05); cursor: pointer; }
+.captcha-img.empty { width: 100px; display: grid; place-items: center; color: var(--tx3); font-size: 12px; }
+
+/* 提示框 */
+.notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r2); font-size: 13px; line-height: 1.5; margin-bottom: 16px; }
+.notice.warn { background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.25); color: #fcd34d; }
+.notice.err  { background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.25); color: #fca5a5; }
+.notice.ok   { background: rgba(52,211,153,.1);  border: 1px solid rgba(52,211,153,.25);  color: #6ee7b7; }
+.notice-icon { font-size: 16px; flex-shrink: 0; margin-top: 1px; }
+
+/* 步骤说明列表 */
+.step-tips { list-style: none; counter-reset: tips; display: flex; flex-direction: column; gap: 10px; margin-bottom: 24px; }
+.step-tips li { counter-increment: tips; display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--tx2); }
+.step-tips li::before { content: counter(tips); width: 22px; height: 22px; border-radius: 50%; background: rgba(124,92,255,.2); color: var(--pri2); font-size: 12px; font-weight: 700; display: grid; place-items: center; flex-shrink: 0; margin-top: 1px; }
+
+/* 设备列表 */
+.device-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
+.device-item { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: var(--r2); border: 2px solid var(--border); background: rgba(255,255,255,.03); cursor: pointer; transition: all .2s; }
+.device-item:hover { border-color: var(--border2); background: rgba(255,255,255,.06); }
+.device-item.selected { border-color: var(--pri); background: rgba(124,92,255,.1); }
+.device-icon { width: 40px; height: 40px; border-radius: 10px; background: rgba(124,92,255,.15); display: grid; place-items: center; font-size: 20px; flex-shrink: 0; }
+.device-info { flex: 1; min-width: 0; }
+.device-name { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.device-meta { font-size: 12px; color: var(--tx3); margin-top: 2px; display: flex; gap: 8px; align-items: center; }
+.presence { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.presence.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.presence.off { background: var(--tx3); }
+.device-check { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--border2); display: grid; place-items: center; flex-shrink: 0; transition: all .2s; }
+.device-item.selected .device-check { background: var(--pri); border-color: var(--pri); }
+.device-item.selected .device-check::after { content: '✓'; font-size: 11px; color: #fff; font-weight: 700; }
+
+/* 完成页 */
+.done-icon { width: 72px; height: 72px; border-radius: 50%; background: rgba(52,211,153,.15); border: 2px solid rgba(52,211,153,.3); display: grid; place-items: center; font-size: 36px; margin: 0 auto 20px; }
+.done-title { text-align: center; font-size: 22px; font-weight: 700; margin-bottom: 8px; }
+.done-sub { text-align: center; color: var(--tx2); font-size: 14px; margin-bottom: 28px; }
+.done-saylist { display: flex; flex-direction: column; gap: 6px; margin-bottom: 28px; }
+.done-sayitem { padding: 10px 14px; border-radius: var(--r2); background: rgba(255,255,255,.04); border: 1px solid var(--border); font-size: 14px; color: var(--tx2); }
+.done-sayitem strong { color: var(--tx); }
+
+/* spinner */
+.spin { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: spin .6s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* 底部次要链接 */
+.foot-link { margin-top: 20px; font-size: 13px; color: var(--tx3); text-align: center; }
+.foot-link a { color: var(--tx2); text-decoration: underline; cursor: pointer; }
+
+@media (max-width: 480px) {
+  .wrap { padding: 32px 16px 48px; }
+  .card { padding: 24px; }
+  .step-label { display: none; }
+  .step-line { width: 20px; }
+}
+</style>
+</head>
+<body>
+<div class="glow"><i class="a"></i><i class="b"></i></div>
+<div class="wrap">
+
+  <!-- 顶部品牌 -->
+  <div class="brand">
+    <div class="brand-icon">🎵</div>
+    <div>
+      <div class="brand-name">小爱点歌台</div>
+      <div class="brand-sub">初始化设置</div>
+    </div>
+  </div>
+
+  <!-- 步骤指示器 -->
+  <div class="stepper" id="stepper">
+    <div class="step current" id="s0">
+      <div class="step-dot"><span>1</span></div>
+      <div class="step-label">登录小米账号</div>
+    </div>
+    <div class="step-line" id="line01"></div>
+    <div class="step" id="s1">
+      <div class="step-dot"><span>2</span></div>
+      <div class="step-label">选择音箱</div>
+    </div>
+    <div class="step-line" id="line12"></div>
+    <div class="step" id="s2">
+      <div class="step-dot"><span>3</span></div>
+      <div class="step-label">完成</div>
+    </div>
+  </div>
+
+  <!-- 步骤面板 -->
+  <div class="card" id="panel"></div>
+
+</div>
+<script>
+'use strict';
+
+// ---------------------------------------------------------------- 状态
+let step = 0;          // 0=登录 1=选设备 2=完成
+let devices = [];      // 从 /api/mi/devices 拿到的列表
+let chosenId = '';     // 用户选中的 deviceID
+let loginAccount = ''; // 显示用（不含密码）
+
+// ---------------------------------------------------------------- 步骤指示器
+function setStep(n) {
+  step = n;
+  [0,1,2].forEach(i => {
+    const el = document.getElementById('s'+i);
+    el.className = 'step ' + (i < n ? 'done' : i === n ? 'current' : '');
+    const dot = el.querySelector('.step-dot');
+    dot.innerHTML = i < n ? '' : `<span>${i+1}</span>`;
+  });
+  document.getElementById('line01').className = 'step-line' + (n > 0 ? ' done' : '');
+  document.getElementById('line12').className = 'step-line' + (n > 1 ? ' done' : '');
+}
+
+// ---------------------------------------------------------------- 工具
+function esc(s) {
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function notice(type, icon, text) {
+  return `<div class="notice ${type}"><span class="notice-icon">${icon}</span><span>${esc(text)}</span></div>`;
+}
+async function api(method, path, body) {
+  const opt = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body !== undefined) opt.body = JSON.stringify(body);
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok && !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+// ---------------------------------------------------------------- 步骤 0：登录
+function renderLogin(opts = {}) {
+  const { captchaImage = null, verifyUrl = '', verifyAccount = '', err = '', mode = 'password' } = opts;
+  const panel = document.getElementById('panel');
+
+  if (verifyUrl) {
+    // 子状态：手机/邮箱验证码
+    panel.innerHTML = `
+      <div class="card-title">二次验证</div>
+      <div class="card-lead">小米要求验证 <strong>${esc(verifyAccount)}</strong> 绑定的手机或邮箱。</div>
+      ${err ? notice('err','⚠️',err) : ''}
+      <ol class="step-tips">
+        <li>点下面按钮，在新窗口打开小米验证页面</li>
+        <li>在那个页面点「获取验证码」</li>
+        <li>把验证码填到这里，<strong>不要</strong>在小米页面提交</li>
+      </ol>
+      <a class="btn btn-ghost" href="${esc(verifyUrl)}" target="_blank" style="margin-bottom:16px;text-decoration:none">打开小米验证页面 ↗</a>
+      <div class="field"><label>验证码</label><input id="verCode" inputmode="numeric" autocomplete="one-time-code" placeholder="输入短信/邮箱验证码"></div>
+      <button class="btn btn-primary" id="btnVerify"><span>完成验证</span></button>
+      <div class="foot-link"><a id="restartLink">重新输入账号密码</a></div>
+    `;
+    document.getElementById('btnVerify').onclick = submitVerify;
+    document.getElementById('restartLink').onclick = () => renderLogin();
+    document.getElementById('verCode').addEventListener('keydown', e => { if (e.key==='Enter') submitVerify(); });
+    return;
+  }
+
+  if (captchaImage) {
+    // 子状态：图形验证码
+    panel.innerHTML = `
+      <div class="card-title">图形验证码</div>
+      <div class="card-lead">小米要求输入图形验证码（新设备首次登录常见）。</div>
+      ${err ? notice('err','⚠️',err) : ''}
+      <div class="captcha-row">
+        <img class="captcha-img" id="captchaImg" src="data:image/png;base64,${captchaImage}" alt="验证码" title="点击换一张" onclick="refreshCaptcha()">
+        <button class="btn btn-ghost btn-sm" onclick="refreshCaptcha()">看不清换一张</button>
+      </div>
+      <div class="field"><label>图中的字符</label><input id="captCode" autocomplete="off" autocapitalize="off" autofocus placeholder="输入验证码"></div>
+      <button class="btn btn-primary" id="btnCaptcha"><span>继续登录</span></button>
+      <div class="foot-link"><a id="restartLink">换个账号</a></div>
+    `;
+    document.getElementById('btnCaptcha').onclick = submitCaptcha;
+    document.getElementById('restartLink').onclick = () => renderLogin();
+    document.getElementById('captCode').addEventListener('keydown', e => { if (e.key==='Enter') submitCaptcha(); });
+    return;
+  }
+
+  // 默认：账号密码
+  panel.innerHTML = `
+    <div class="card-title">登录小米账号</div>
+    <div class="card-lead">用来读取绑定的小爱音箱，密码只在这台 NAS 上保存，用于自动续期登录状态。</div>
+    ${err ? notice('err','⚠️',err) : ''}
+    <div class="field"><label>小米账号</label><input id="miUser" type="text" placeholder="手机号 / 邮箱" autocomplete="off" autocapitalize="off"></div>
+    <div class="field"><label>密码</label><input id="miPass" type="password" placeholder="小米账号密码" autocomplete="off"></div>
+    <button class="btn btn-primary" id="btnLogin"><span>登录</span></button>
+    <div class="foot-link" style="margin-top:16px;color:var(--tx3);font-size:12px">密码仅发给本 NAS 服务端，不转发到任何第三方</div>
+  `;
+  document.getElementById('btnLogin').onclick = submitLogin;
+  ['miUser','miPass'].forEach(id => {
+    document.getElementById(id).addEventListener('keydown', e => { if (e.key==='Enter') submitLogin(); });
+  });
+}
+
+async function submitLogin() {
+  const btn = document.getElementById('btnLogin');
+  const username = document.getElementById('miUser').value.trim();
+  const password = document.getElementById('miPass').value;
+  if (!username || !password) {
+    renderLogin({ err: '账号和密码都要填' });
+    return;
+  }
+  loginAccount = username;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> 登录中…';
+  try {
+    const r = await api('POST', '/api/mi/login', { username, password });
+    if (r.needCaptcha) { renderLogin({ captchaImage: r.captchaImage, err: r.error }); return; }
+    if (r.needVerify)  { renderLogin({ verifyUrl: r.notificationUrl, verifyAccount: r.account || loginAccount, err: r.error }); return; }
+    if (r.ok) goToDevices();
+    else renderLogin({ err: r.error || '登录失败' });
+  } catch (e) {
+    renderLogin({ err: e.message });
+  }
+}
+
+async function submitCaptcha() {
+  const btn = document.getElementById('btnCaptcha');
+  const captCode = document.getElementById('captCode').value.trim();
+  if (!captCode) return;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> 验证中…';
+  try {
+    const r = await api('POST', '/api/mi/captcha', { captCode });
+    if (r.needCaptcha) { renderLogin({ captchaImage: r.captchaImage, err: r.error }); return; }
+    if (r.needVerify)  { renderLogin({ verifyUrl: r.notificationUrl, verifyAccount: loginAccount, err: r.error }); return; }
+    if (r.ok) goToDevices();
+    else renderLogin({ captchaImage: null, err: r.error || '验证失败' });
+  } catch (e) {
+    renderLogin({ err: e.message });
+  }
+}
+
+async function refreshCaptcha() {
+  const img = document.getElementById('captchaImg');
+  if (!img) return;
+  img.style.opacity = '.4';
+  try {
+    const r = await api('POST', '/api/mi/captcha/refresh', {});
+    if (r.captchaImage) img.src = 'data:image/png;base64,' + r.captchaImage;
+    const inp = document.getElementById('captCode');
+    if (inp) { inp.value = ''; inp.focus(); }
+  } catch {}
+  img.style.opacity = '1';
+}
+window.refreshCaptcha = refreshCaptcha;
+
+async function submitVerify() {
+  const btn = document.getElementById('btnVerify');
+  const code = document.getElementById('verCode').value.trim();
+  if (!code) return;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> 验证中…';
+  try {
+    const r = await api('POST', '/api/mi/verify', { code });
+    if (r.ok) goToDevices();
+    else renderLogin({ verifyUrl: '', err: r.error || '验证失败，请重试' });
+  } catch (e) {
+    renderLogin({ err: e.message });
+  }
+}
+
+// ---------------------------------------------------------------- 步骤 1：选择音箱
+async function goToDevices() {
+  setStep(1);
+  renderDevices({ loading: true });
+  try {
+    const r = await api('GET', '/api/mi/devices');
+    devices = r.devices || [];
+    if (!devices.length) {
+      renderDevices({ err: '这个小米账号下没有找到小爱音箱，请确认米家里已添加并在线' });
+    } else {
+      chosenId = devices.find(d => d.presence === 'online')?.deviceID || devices[0]?.deviceID || '';
+      renderDevices({});
+    }
+  } catch (e) {
+    renderDevices({ err: e.message });
+  }
+}
+
+function renderDevices({ loading = false, err = '' }) {
+  const panel = document.getElementById('panel');
+
+  if (loading) {
+    panel.innerHTML = `
+      <div class="card-title">选择音箱</div>
+      <div class="card-lead">正在读取设备列表…</div>
+      <div style="text-align:center;padding:32px 0"><span class="spin" style="width:28px;height:28px;border-width:3px"></span></div>
+    `;
+    return;
+  }
+
+  const listHtml = devices.map(d => {
+    const online = d.presence === 'online';
+    const sel = d.deviceID === chosenId;
+    return `
+      <div class="device-item${sel ? ' selected' : ''}" onclick="selectDevice('${esc(d.deviceID)}')">
+        <div class="device-icon">🔊</div>
+        <div class="device-info">
+          <div class="device-name">${esc(d.name || '未知设备')}</div>
+          <div class="device-meta">
+            <span class="presence ${online ? 'on' : 'off'}"></span>
+            <span>${online ? '在线' : '离线'}</span>
+            ${d.hardware ? `<span>${esc(d.hardware)}</span>` : ''}
+          </div>
+        </div>
+        <div class="device-check"></div>
+      </div>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <div class="card-title">选择音箱</div>
+    <div class="card-lead">点击选中要接入点歌台的那台音箱。</div>
+    ${err ? notice('err','⚠️',err) : ''}
+    <div class="device-list">${listHtml || '<div style="color:var(--tx3);text-align:center;padding:20px">暂无设备</div>'}</div>
+    <button class="btn btn-ghost btn-sm" onclick="reloadDevices()" style="margin-bottom:16px">↻ 刷新列表</button>
+    <button class="btn btn-primary" id="btnConfirm" ${!chosenId ? 'disabled' : ''}>
+      <span>确认选择，完成初始化</span>
+    </button>
+  `;
+  document.getElementById('btnConfirm').onclick = confirmDevice;
+}
+
+window.selectDevice = function(id) {
+  chosenId = id;
+  document.querySelectorAll('.device-item').forEach(el => {
+    const sel = el.onclick.toString().includes(`'${id}'`);
+    el.className = 'device-item' + (sel ? ' selected' : '');
+  });
+  const btn = document.getElementById('btnConfirm');
+  if (btn) btn.disabled = false;
+};
+
+window.reloadDevices = async function() {
+  renderDevices({ loading: true });
+  try {
+    const r = await api('GET', '/api/mi/devices');
+    devices = r.devices || [];
+    if (!devices.length) renderDevices({ err: '没有找到设备' });
+    else { if (!chosenId) chosenId = devices.find(d => d.presence==='online')?.deviceID || devices[0]?.deviceID || ''; renderDevices({}); }
+  } catch (e) { renderDevices({ err: e.message }); }
+};
+
+async function confirmDevice() {
+  if (!chosenId) return;
+  const btn = document.getElementById('btnConfirm');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> 保存中…';
+  try {
+    const r = await api('POST', '/api/mi/device', { deviceId: chosenId });
+    if (r.ok) {
+      const dev = devices.find(d => d.deviceID === chosenId);
+      goToDone(dev);
+    } else {
+      renderDevices({ err: r.error || '保存失败' });
+    }
+  } catch (e) {
+    renderDevices({ err: e.message });
+  }
+}
+
+// ---------------------------------------------------------------- 步骤 2：完成
+function goToDone(dev) {
+  setStep(2);
+  const name = dev ? (dev.name || '音箱') : '音箱';
+  const panel = document.getElementById('panel');
+  panel.innerHTML = `
+    <div class="done-icon">✓</div>
+    <div class="done-title">设置完成！</div>
+    <div class="done-sub">「${esc(name)}」已接入点歌台，可以开口点歌了。</div>
+    <div class="done-saylist">
+      <div class="done-sayitem">对音箱说：<strong>「播放晴天」</strong></div>
+      <div class="done-sayitem">对音箱说：<strong>「放一首周杰伦的歌」</strong></div>
+      <div class="done-sayitem">对音箱说：<strong>「停止播放」</strong></div>
+    </div>
+    <button class="btn btn-primary" onclick="location.href='/'">进入点歌台</button>
+  `;
+}
+
+// ---------------------------------------------------------------- 初始化
+(async () => {
+  // 检查是否已经配置好了（直接跳主界面）
+  try {
+    const st = await api('GET', '/api/health');
+    if (st.engineOk) { location.href = '/'; return; }
+  } catch {}
+  setStep(0);
+  renderLogin();
+})();
+</script>
+</body>
+</html>

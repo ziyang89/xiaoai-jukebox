@@ -907,13 +907,19 @@
     <h2>⚙️ 设置 <button class="x" id="btnSetupClose" type="button" title="关闭">✕</button></h2>
     <div class="secttl">🔌 连接小爱音箱</div>
     <div class="desc">
-      用你的小米账号直连音箱，无需任何第三方服务。账号密码只发给服务端，不回传到本页面。
+      用你的小米账号直连音箱，无需任何第三方服务。账号密码只发给服务端，不回传到本页面。<br>
+      如果小米要求图形验证码，会在这里显示图片，看图输入即可。
     </div>
     <div class="searchbar">
       <input id="suUser" placeholder="小米账号（手机号 / 邮箱）">
       <input id="suPass" type="password" placeholder="小米账号密码">
       <input id="suDev" placeholder="指定音箱 deviceID（可留空，自动挑在线 Sound Pro）">
       <button class="btn" id="suGo" style="flex:0 0 auto">保存并连接</button>
+    </div>
+    <div id="suCaptcha" style="display:none;margin-top:10px;align-items:center;gap:10px">
+      <img id="suCaptchaImg" alt="验证码" style="height:44px;border-radius:8px;border:1px solid var(--line);cursor:pointer" title="点击换一张" onclick="this.src=this.src">
+      <input id="suCapt" placeholder="输入上图验证码" style="max-width:160px" autocomplete="off">
+      <button class="btn sm" id="suGo2">提交验证码</button>
     </div>
     <div class="msg" id="suMsg"></div>
 
@@ -1751,9 +1757,9 @@ async function refresh(){
     };
   }
 
-  // 首次配置引导
+  // 首次配置引导：跳到专属初始化页
   fillSetup(d);
-  if (d.needSetup) showSetup(true);
+  if (d.needSetup) { location.href = '/setup.html'; return; }
 
   // 在线人数 / 投票（state 里也有，live 拿不到时兜底）
   if (typeof d.online === 'number') setText($('onlineN'), d.online);
@@ -2181,15 +2187,47 @@ $('suGo').onclick = async () => {
     msg.innerHTML = '<span style="color:var(--err)">小米账号和密码都要填</span>';
     return;
   }
+  await _doSetup(msg, { username, password, deviceId: $('suDev').value.trim() });
+};
 
-  const btn = $('suGo');
+$('suGo2').onclick = async () => {
+  const msg = $('suMsg');
+  const captCode = $('suCapt').value.trim();
+  if (!captCode) {
+    msg.innerHTML = '<span style="color:var(--err)">请输入图中的验证码</span>';
+    return;
+  }
+  await _doSetup(msg, { captCode });
+};
+
+async function _doSetup(msg, payload) {
+  // 确定是哪个触发按钮
+  const isMain = !payload.captCode;
+  const btn = isMain ? $('suGo') : $('suGo2');
   btn.disabled = true;
   btn.innerHTML = '<span class="spin"></span>';
-  msg.textContent = '正在登录小米账号并读取设备…';
+  msg.textContent = isMain ? '正在登录小米账号并读取设备…' : '正在验证…';
   try {
-    const payload = { username, password, deviceId: $('suDev').value.trim() };
     const r = await post('/api/setup', payload);
+    if (r.needCaptcha) {
+      // 小米要求图形验证码
+      const img = $('suCaptchaImg');
+      $('suCapt').value = '';
+      if (r.captchaImage) {
+        img.src = 'data:image/png;base64,' + r.captchaImage;
+      } else {
+        img.src = '';
+        img.alt = '（图片获取失败）';
+      }
+      $('suCaptcha').style.display = 'flex';
+      msg.innerHTML = '<span style="color:var(--warn)">🔐 小米需要图形验证，请看左边图片输入验证码</span>';
+      $('suCapt').focus();
+      return;
+    }
+    // 成功
+    $('suCaptcha').style.display = 'none';
     $('suPass').value = '';
+    $('suCapt').value = '';
     const dev = r.device;
     msg.innerHTML = `<span style="color:var(--ok)">✅ 已连接，读到 ${r.devices ? r.devices.length : 0} 台设备`
       + (dev ? `，播放目标：${esc(dev.name)}${dev.hardware ? ' [' + esc(dev.hardware) + ']' : ''}` : '') + '</span>';
@@ -2197,9 +2235,10 @@ $('suGo').onclick = async () => {
     setTimeout(() => { showSetup(false); refresh(); }, 1200);
   } catch (e) {
     msg.innerHTML = '<span style="color:var(--err)">❌ ' + esc(e.message) + '</span>';
+    $('suCaptcha').style.display = 'none';
   } finally {
     btn.disabled = false;
-    btn.textContent = '保存并连接';
+    btn.textContent = isMain ? '保存并连接' : '提交验证码';
   }
 };
 
