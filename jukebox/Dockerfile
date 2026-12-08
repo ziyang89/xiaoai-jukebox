@@ -12,6 +12,7 @@ RUN apk add --no-cache tzdata curl && \
 
 WORKDIR /app
 COPY server.js ./
+COPY lib/ ./lib/
 COPY public/ ./public/
 
 # 默认配置（可被挂载的 /data/config.json 覆盖，或被 JB_* 环境变量覆盖）

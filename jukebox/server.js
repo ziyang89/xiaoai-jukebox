@@ -24,10 +24,12 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
+// 纯 JS 二维码编码器（MIT，Kazuhiko Arase），TV 端「扫码点歌」用；项目保持零 npm 依赖
+const qrcode = require('./lib/qrcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 
 /** 音源：只有自建 QQ 源（2026-10-29 起 GD Studio 聚合源已彻底移除） */
 
@@ -38,6 +40,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.apk': 'application/vnd.android.package-archive',
   '.mp3': 'audio/mpeg',
   '.flac': 'audio/flac',
   '.m4a': 'audio/mp4',
@@ -6965,6 +6968,51 @@ async function serveAudio(req, res, fileName) {
   trackAudioStream(rec, fs.createReadStream(full)).pipe(res);
 }
 
+/**
+ * 生成二维码 SVG（白底黑码 + 静默区），给 TV 端「扫码点歌」用。
+ * ------------------------------------------------------------------
+ * 为什么放服务端：电视端只要一张 <img src="/api/qr.svg?text=...">，
+ * 不用在电视盒子的弱 GPU 上跑二维码渲染；同时文字可用 publicBase()
+ * 拼出手机真正能访问的地址（不能依赖电视页面自己的 location）。
+ * 结果按 text+ec 内存缓存，重复请求零成本。
+ */
+const qrSvgCache = new Map(); // key -> svg 字符串
+function qrSvg(text, ec = 'M', quiet = 4) {
+  const key = `${ec}|${quiet}|${text}`;
+  const hit = qrSvgCache.get(key);
+  if (hit) return hit;
+
+  const qr = qrcode(0, ec); // typeNumber 0 = 按内容自动选版本
+  qr.addData(String(text), 'Byte');
+  qr.make();
+  const n = qr.getModuleCount();
+  const total = n + quiet * 2;
+
+  // 每一行把连续的暗块合并成一条 h 指令，路径比逐块 <rect> 小得多
+  const parts = [];
+  for (let row = 0; row < n; row++) {
+    let col = 0;
+    while (col < n) {
+      if (!qr.isDark(row, col)) { col++; continue; }
+      let run = 1;
+      while (col + run < n && qr.isDark(row, col + run)) run++;
+      parts.push(`M${col + quiet} ${row + quiet}h${run}v1h-${run}z`);
+      col += run;
+    }
+  }
+
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="${total}" ` +
+    `viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges">` +
+    `<rect width="${total}" height="${total}" fill="#fff"/>` +
+    `<path d="${parts.join('')}" fill="#000"/></svg>`;
+
+  // 只保留最近 32 个，防止有人刷不同 text 把内存撑大
+  if (qrSvgCache.size >= 32) qrSvgCache.delete(qrSvgCache.keys().next().value);
+  qrSvgCache.set(key, svg);
+  return svg;
+}
+
 async function handle(req, res) {
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const p = u.pathname;
@@ -7003,6 +7051,25 @@ async function handle(req, res) {
   }
 
   // ---- API
+  // ---- 二维码（TV 端扫码点歌）
+  if (p === '/api/qr.svg' && req.method === 'GET') {
+    let text = (u.searchParams.get('text') || '').trim();
+    if (!text) return send(res, 400, { error: 'missing text' });
+    if (text.length > 512) text = text.slice(0, 512);
+    const ecRaw = (u.searchParams.get('ec') || 'M').toUpperCase();
+    const ec = ['L', 'M', 'Q', 'H'].includes(ecRaw) ? ecRaw : 'M';
+    let svg;
+    try {
+      svg = qrSvg(text, ec);
+    } catch (e) {
+      return send(res, 400, { error: `二维码生成失败：${e.message}` });
+    }
+    return send(res, 200, svg, {
+      'Content-Type': 'image/svg+xml; charset=utf-8',
+      'Cache-Control': 'public, max-age=86400',
+    });
+  }
+
   if (p === '/api/state' && req.method === 'GET') {
     return send(res, 200, queueSnapshot());
   }
@@ -8100,9 +8167,12 @@ async function handle(req, res) {
 
   // ---- 静态资源
   if (req.method === 'GET') {
+    // 看得懂的短地址：/tv 给电视端、/m 给手机端、/setup 给初始化向导
+    const shortPaths = { '/': 'index.html', '/tv': 'tv.html', '/m': 'm.html', '/setup': 'setup.html', '/apk': 'xiaoai-tv.apk' };
+    const cleanPath = p.length > 1 ? p.replace(/\/+$/, '') : p;
     let rel;
     try {
-      rel = p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, '');
+      rel = shortPaths[cleanPath] || decodeURIComponent(p).replace(/^\/+/, '');
     } catch {
       return send(res, 400, { error: 'bad path' });
     }

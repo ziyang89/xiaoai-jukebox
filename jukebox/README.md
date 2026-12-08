@@ -207,6 +207,16 @@ trim-cli docker container create \
 
 ## 三、API
 
+页面入口（短链都指向下面 `public/` 里的实际文件）：
+
+| 路径 | 文件 | 说明 |
+|---|---|---|
+| `/` | `index.html` | 主页面（点歌 / 聊天室 / 打榜） |
+| `/tv` | `tv.html` | **电视显示端**（只读大屏，见「四·十三」） |
+| `/m` | `m.html` | 手机扫码点歌页 |
+| `/setup` | `setup.html` | 首次配置向导 |
+| `/apk` | `xiaoai-tv.apk` | 电视端 APK 下载 |
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/state` | 全量状态：当前曲目 / 队列 / 音箱 / 进度，另含 `notice`（给用户看的提示）/ `cooldownLeftSec` / `retryInSec` / `maxTries` / `library`（曲库概况）/ `preferCache` |
@@ -245,6 +255,7 @@ trim-cli docker container create \
 | GET | `/api/diag/log?n=120` | 排障：最近日志（容器里看不到 stdout 时的入口） |
 | GET | `/audio/<文件名>` | 音频服务（支持 Range） |
 | GET | `/api/cover?id=&source=` | 封面代理（同源，避免跨域） |
+| GET | `/api/qr.svg?text=&ec=` | **二维码 SVG**（电视端点歌码）：`text` 最长 512 字符，`ec` 取 `L/M/Q/H`（默认 `M`）。进程内缓存 32 条，路径已合并压缩 |
 
 ---
 
@@ -721,6 +732,59 @@ probeLan()  →  GET http://<内网IP>:58092/api/health   (AbortController, 1.5s
 | `minaGuard` | `/mina/status` 复核的命中次数、最近结论 |
 | `liveAudio[]` | 活着的音频连接：已发字节、持续时间、空闲秒数 |
 | `audioLog[]` | 每首歌的拉流记录（`bytesSent` / `aborted` / `closedMs`），判「到底推完了没」看这里 |
+
+---
+
+## 四·十三、电视显示端（`/tv` + APK，2026-12-08）
+
+家里电视 / 投影常年挂在墙上，只需要「看」：左边大黑胶显示正在播放，右边一条竖栏是待播列表和点歌二维码。没有聊天室、投票、音量、管理入口 —— 遥控器怎么按都不会误操作。
+
+### 为什么是单独一页
+
+主页面 150 KB+，还带聊天室长连接和一堆交互；电视盒子（尤其国产 Android 7~9）的内核老、内存小，跑主页面又慢又容易误触。所以 `tv.html` 是**全新的只读页**：一次 `/api/state` 轮询出全部内容，DOM 只增删队列条目。
+
+### 老内核兼容
+
+国产盒子 WebView 常年冻结在 Chrome 5x~7x，写 CSS 时有意避开：
+
+| 没用 | 替代 |
+|---|---|
+| `display:grid` | `display:flex` |
+| `gap` / `column-gap` | `.qi + .qi{margin-top:...}` |
+| `clamp()` / `min()` / `max()` | `vh` / `vw` 与固定 px |
+| `inset` / `place-items` / `backdrop-filter` | 常规定位 / 背景色 |
+| 黑胶中心孔 `mask` | 独立的深色圆 `div`（转起来更省） |
+| `fetch()` | `XMLHttpRequest` |
+
+待播列表显示几条不是写死的：脚本量第一条高度和相邻两条的 `top` 差得到节距，再按容器高度算能放几条，放不下的收成「还有 N 首在排队…」。
+
+### 二维码
+
+电视上不放死网址，直接调 `GET /api/qr.svg?text=<点歌页地址>` 生成 SVG：
+
+- 地址优先取 `/api/state` 的 `publicBase`（`JB_PUBLIC_BASE`），没配才回退 `location.origin` ——
+  否则用 `localhost` 打开电视页时，二维码会指向电视自己，手机扫了打不开；
+- 编码器 `jukebox/lib/qrcode.js` 是内嵌的 `qrcode-generator@1.4.4`（MIT），**不引 npm 依赖**；
+- 服务端把二维码合并成一条 `<path>` 再输出，37 模块的码约 3 KB。
+
+### APK（`tv-app/`）
+
+APK 只是个「薄壳」，41 KB，界面全在服务端 `/tv` —— **以后改样式只要更新 NAS，不用重装 APK**。
+
+| 能力 | 做法 |
+|---|---|
+| 全屏常亮 | 沉浸式 `SYSTEM_UI_FLAG_IMMERSIVE_STICKY` + `FLAG_KEEP_SCREEN_ON` |
+| 断网重连 | 主文档加载失败 → 原生遮罩（不依赖网页），每 5 秒 `loadUrl` 重试 |
+| 开机自启 | `BootReceiver` 监听 `BOOT_COMPLETED` / `QUICKBOOT_POWERON` |
+| 防误触 | 遥控器方向键无副作用；返回键 2 秒内连按两次才退出 |
+| 改地址 | 长按「确定」/「菜单」键弹出输入框，存 `SharedPreferences` |
+| 默认地址 | `http://192.168.5.11:58092/tv`（装完即用） |
+
+构建与安装详见 [`tv-app/README.md`](../tv-app/README.md)。电视浏览器也可以直接打开
+`http://<NAS-IP>:58092/apk` 下载安装，或 U 盘拷贝。
+
+> 覆盖安装必须用同一张签名证书（`tv-app/keystore.jks`，**勿删**）；换了证书只能先卸载再装。
+> 构建用 `build-tools;35.0.0`：34.0.0 的 d8 在本机会把匿名内部类编崩。
 
 ---
 
