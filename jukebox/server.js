@@ -8,7 +8,7 @@
  *   ① 音源搜索取链   自建 QQ 源（直连官方接口，不占公共配额）
  *   ② 音频落地缓存   命中本地即秒播；未命中则下载入 NAS 曲库（养本地库）
  *   ③ 点歌队列       内存队列 + JSON 持久化（重启不丢）
- *   ④ 播放推流       把音频 URL 通过 songloft 插件推给小爱音箱
+ *   ④ 播放推流       直接通过小爱音箱的 xiaomusic 协议推流
  *   ⑤ 自动续播       轮询播放状态 + 时长兜底，播完自动切下一首
  *   ⑥ 手机端 H5      /public/index.html
  *
@@ -84,18 +84,11 @@ const DEFAULT_CONFIG = {
   dataDir: path.join(ROOT, 'data'),
 
   engine: {
-    /** 只支持 songloft */
-    type: 'songloft',
-    /** 播放引擎地址（songloft 一般 58091） */
-    base: 'http://127.0.0.1:58091',
-    /** songloft 插件前缀 */
-    prefix: '/api/v1/jsplugin/miot',
-    /** songloft 管理账号 */
-    username: 'admin',
+    /** 小米账号（手机号/邮箱），直连 account.xiaomi.com 登录，不需要任何第三方服务 */
+    username: '',
     password: '',
-    /** 指定音箱；留空则自动挑：L17A 且 managed 且在线 */
+    /** 指定音箱的 Mina deviceID；留空则自动挑：优先 L17A（Sound Pro）且在线 */
     deviceId: '',
-    accountId: '',
   },
 
   /**
@@ -340,13 +333,14 @@ function loadConfig() {
   let cfg = deepMerge(DEFAULT_CONFIG, user);
   // 环境变量覆盖（容器部署用）
   if (process.env.JB_PORT) cfg.port = Number(process.env.JB_PORT);
-  if (process.env.JB_ENGINE_TYPE) cfg.engine.type = process.env.JB_ENGINE_TYPE;
-  if (process.env.JB_ENGINE_BASE) cfg.engine.base = process.env.JB_ENGINE_BASE;
+  // 播放引擎（小米账号直连）：JB_MI_USER / JB_MI_PASS / JB_MI_DEVICE
+  if (process.env.JB_MI_USER) cfg.engine.username = process.env.JB_MI_USER;
+  if (process.env.JB_MI_PASS) cfg.engine.password = process.env.JB_MI_PASS;
+  if (process.env.JB_MI_DEVICE) cfg.engine.deviceId = process.env.JB_MI_DEVICE;
+  // 老变量名兼容（曾经叫 JB_ENGINE_*）：songloft 时代的配置原样映射到小米账号
   if (process.env.JB_ENGINE_USER) cfg.engine.username = process.env.JB_ENGINE_USER;
   if (process.env.JB_ENGINE_PASS) cfg.engine.password = process.env.JB_ENGINE_PASS;
   if (process.env.JB_ENGINE_DEVICE) cfg.engine.deviceId = process.env.JB_ENGINE_DEVICE;
-  if (process.env.JB_ENGINE_ACCOUNT) cfg.engine.accountId = process.env.JB_ENGINE_ACCOUNT;
-  if (process.env.JB_ENGINE_PREFIX) cfg.engine.prefix = process.env.JB_ENGINE_PREFIX;
   if (process.env.JB_VOLUME) cfg.volume = Number(process.env.JB_VOLUME);
   if (process.env.JB_MIN_PLAY_SEC) cfg.minPlaySec = Number(process.env.JB_MIN_PLAY_SEC);
   if (process.env.JB_MAX_TRIES) cfg.maxTries = Number(process.env.JB_MAX_TRIES);
@@ -409,7 +403,6 @@ function loadConfig() {
       .filter((x) => KNOWN_SOURCES.includes(x));
   // 老配置里的 sources/searchSources（单源时代）不再单独搬运 —— 一律以 online 段为准
   cfg.online = sanitizeOnlineCfg(cfg.online);
-  cfg.engine.type = 'songloft'; // 引擎只剩 songloft：老配置里的 xiaomusic / mina 一律归一
 
   // 环境变量（优先级最高）：JB_SOURCES_ORDER=qq,kuwo / JB_SOURCES_OFF=migu / JB_PROBE=0
   if (process.env.JB_SOURCES_ORDER) {
@@ -4026,221 +4019,528 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-// ---------------------------------------------------------------- 播放引擎
+// ---------------------------------------------------------------- 播放引擎（直连小米 MIoT，参照 TrackFerry）
+//
+// 2026-12 起 songloft / xiaomusic 两套引擎彻底移除：
+//   · songloft —— 依赖第三方播放服务，多一跳、多一个要维护的组件
+//   · xiaomusic —— 需要音箱侧装客户端，且接口面窄
+// 现在直接用小米账号登录（account.xiaomi.com）拿 serviceToken，
+// 走 Mina UBus 通道（api2.mina.mi.com/remote/ubus）控制音箱，和
+// madrays/trackferry 同一套协议。零第三方服务、零音箱侧安装。
 
-class SongloftEngine {
+const MINA = {
+  accountBase: process.env.MINA_ACCOUNT_BASE || 'https://account.xiaomi.com',
+  apiBase: process.env.MINA_API_BASE || 'https://api2.mina.mi.com',
+  /** Mina（小爱音箱）服务的 SID */
+  sid: 'micoapi',
+  sdkVersion: '3.8.6',
+  /** 模拟米家 App 的 UA；deviceId 每实例随机生成，登录后固定复用 */
+  uaTemplate: (deviceId) =>
+    `Android-7.1.1-1.0.0-ONEPLUS A3010-136-${deviceId} APP/xiaomi.smarthome APPV/62830`,
+  /** 我们推流时占用的 audio_id（TrackFerry 同款哨兵值，用于识别"音箱在播我们的流"） */
+  ourAudioId: '1732418460076477549',
+  /** 需要走 player_play_music（Music API）的触屏型号；其余用 player_play_url */
+  musicApiModels: [
+    'X08C', 'X08E', 'X8S', 'X8F', 'X4B', 'LX05', 'OH11', 'OH2', 'OH2P', 'OH1P', 'OH1M',
+    'OH8', 'OH27', 'X6A', 'LX04', 'L05B', 'L05C', 'LX06', 'L06A', 'X08A', 'X10A',
+    'L15A', 'L16A', 'L17A',
+  ],
+  /** serviceToken 有效期（12h），到期前 2h 主动续 */
+  tokenLifetimeMs: 12 * 3600 * 1000,
+  tokenRefreshMarginMs: 2 * 3600 * 1000,
+};
+
+/** 生成登录用的模拟设备 ID（32 位 hex） */
+function minaDeviceId() {
+  return crypto.randomBytes(16).toString('hex');
+}
+
+/** 生成 ubus requestId：app_ios_<30 位随机小写字母数字> */
+function minaRequestId() {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let s = '';
+  for (let i = 0; i < 30; i++) s += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return 'app_ios_' + s;
+}
+
+/** 去掉小米接口响应的 &&&START&&& 前缀 */
+function stripXiaomiPrefix(text) {
+  return String(text || '').replace(/^&&&START&&&/, '').trim();
+}
+
+/** nonce 是超过 2^53 的大整数，不能 JSON.parse，用正则从原文提取 */
+function extractBigNonce(text) {
+  const m = String(text).match(/"nonce"\s*:\s*(\d+)/);
+  return m ? m[1] : null;
+}
+
+/**
+ * MinaEngine：小爱音箱直连引擎。
+ * ------------------------------------------------------------
+ * 认证（密码模式，三步，全部直连 account.xiaomi.com）：
+ *   ① GET /pass/serviceLogin?sid=micoapi&_json=true      → { _sign, qs, callback }
+ *   ② POST /pass/serviceLoginAuth2 (user + hash=MD5(pwd))  → { code, location, ssecurity, nonce, ... }
+ *      · 需要图形验证码时返回 captchaUrl —— 本引擎不支持轮转验证码（自助 NAS 场景
+ *        极少触发；真触发了让用户换网络/稍后再试，比引入复杂状态机划算）
+ *      · 需要二次验证时返回 notificationUrl —— 同上
+ *   ③ clientSign = base64(SHA1(`nonce=${nonce}&${ssecurity}`))，
+ *      GET location?...&clientSign=... 跟随重定向，从 Set-Cookie 收 serviceToken
+ *
+ * 控制（全部走 POST api2.mina.mi.com/remote/ubus，form-urlencoded）：
+ *   · 推流   player_play_url / player_play_music（按型号二选一）
+ *   · 状态   player_get_play_status → data.info 是再包一层 JSON 的字符串
+ *   · 音量   player_set_volume
+ *   · 停止   player_play_operation { action: pause } + { action: stop } 连发两次
+ *
+ * 设备发现：GET api2.mina.mi.com/admin/v2/device_list?master=1
+ */
+class MinaEngine {
   constructor(cfg) {
     this.cfg = cfg;
-    this.base = String(cfg.engine.base || '').replace(/\/+$/, '');
-    this.prefix = cfg.engine.prefix || '/api/v1/jsplugin/miot';
-    this.token = null;
-    this.expireAt = 0;
-    this.refreshToken = null;
     this.device = null;
-    this.lastLoginErr = null;
+    /** 登录会话（持久化到 <dataDir>/mina-session.json） */
+    this.session = null;
+    /** loginDeviceId：模拟 Android 设备的 ID，跟随会话持久化（换一个等于换台设备，可能触发风控） */
+    this.deviceSeed = null;
+    this.sessionFile = '';
+    this._tokenRefreshing = null;
   }
 
   get configured() {
-    return !!(this.base && this.cfg.engine.username && this.cfg.engine.password);
+    return !!(this.cfg.engine.username && this.cfg.engine.password);
   }
 
-  async login() {
-    if (!this.configured) throw new Error('songloft 未配置账号密码（config.json → engine.username / engine.password）');
-    const r = await fetch(`${this.base}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: this.cfg.engine.username, password: this.cfg.engine.password }),
-      signal: AbortSignal.timeout(15000),
-    });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok || !body.access_token) {
-      throw new Error(`songloft 登录失败：${body.error || body.message || 'HTTP ' + r.status}`);
-    }
-    this.token = body.access_token;
-    this.refreshToken = body.refresh_token || null;
-    this.expireAt = Date.now() + Math.max(60, (body.expires_in || 3600) - 90) * 1000;
-    this.lastLoginErr = null;
-    log('info', 'songloft 登录成功');
+  // ---- 会话持久化（serviceToken 12h 一换，passToken 长期有效；重启不必重登） ----
+
+  _resolveSessionFile() {
+    if (this.sessionFile) return this.sessionFile;
+    const dir = resolveDir((this.cfg && this.cfg.dataDir) || DEFAULT_CONFIG.dataDir);
+    this.sessionFile = path.join(dir, 'mina-session.json');
+    return this.sessionFile;
   }
 
-  async ensureToken() {
-    if (!this.token || Date.now() >= this.expireAt) await this.login();
-    return this.token;
-  }
-
-  async call(method, sub, { query, body, retry = 2, timeoutMs = 20000 } = {}) {
-    for (let attempt = 0; attempt <= retry; attempt++) {
-      const token = await this.ensureToken();
-      let url = `${this.base}${this.prefix}${sub}`;
-      if (query) {
-        const qs = new URLSearchParams(
-          Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')
-        ).toString();
-        if (qs) url += `?${qs}`;
+  _loadSession() {
+    if (this.session) return this.session;
+    try {
+      const f = this._resolveSessionFile();
+      if (fs.existsSync(f)) {
+        this.session = JSON.parse(fs.readFileSync(f, 'utf8'));
+        this.deviceSeed = this.session.deviceSeed || null;
       }
-      const opt = {
-        method,
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(timeoutMs),
-      };
-      if (body !== undefined) opt.body = JSON.stringify(body);
+    } catch {
+      /* 损坏就当没有，走密码重登 */
+    }
+    return this.session;
+  }
 
-      const r = await fetch(url, opt);
-      if (r.status === 401 && attempt < retry) {
-        this.token = null;
+  _saveSession(sess) {
+    this.session = sess;
+    this.deviceSeed = sess.deviceSeed || this.deviceSeed;
+    try {
+      const f = this._resolveSessionFile();
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, JSON.stringify(sess, null, 2), { mode: 0o600 });
+    } catch (e) {
+      log('warn', `Mina 会话保存失败（不影响运行）：${e.message}`);
+    }
+  }
+
+  _sessionId() {
+    if (!this.deviceSeed) this.deviceSeed = minaDeviceId();
+    return this.deviceSeed;
+  }
+
+  _ua() {
+    return MINA.uaTemplate(this._sessionId());
+  }
+
+  _baseCookie() {
+    return `sdkVersion=${MINA.sdkVersion}; deviceId=${this._sessionId()}`;
+  }
+
+  // ---- HTTP 小工具（小米接口都是短超时 + 手动跟随重定向收 Cookie） ----
+
+  async _rawFetch(url, opt) {
+    return fetch(url, { redirect: 'manual', ...opt });
+  }
+
+  /** 从 Response 的 set-cookie 头里收 cookie 进 map（多值头） */
+  _collectCookies(res, jar) {
+    const raw = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+    for (const line of raw) {
+      const idx = line.indexOf('=');
+      if (idx < 1) continue;
+      const name = line.slice(0, idx).trim();
+      const rest = line.slice(idx + 1);
+      const val = rest.split(';')[0];
+      if (val !== '') jar.set(name, val);
+    }
+  }
+
+  _cookieHeader(jar) {
+    return Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+  }
+
+  /** 跟随小米的重定向链（最多 10 跳），全程带 cookie jar，返回最后一跳的 Response */
+  async _followRedirects(url, jar, { maxHops = 10 } = {}) {
+    let cur = url;
+    let res = null;
+    for (let hop = 0; hop < maxHops; hop++) {
+      res = await this._rawFetch(cur, {
+        headers: {
+          'User-Agent': this._ua(),
+          Cookie: this._cookieHeader(jar),
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+      this._collectCookies(res, jar);
+      const loc = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && loc) {
+        cur = new URL(loc, cur).toString();
         continue;
       }
-      const text = await r.text();
-      let data;
-      try {
-        data = text ? JSON.parse(text) : null;
-      } catch {
-        throw new Error(`songloft 返回非 JSON（HTTP ${r.status}）`);
-      }
-      if (!r.ok) throw new Error(`songloft HTTP ${r.status}：${data?.error || data?.message || text.slice(0, 120)}`);
-      // 插件统一包 {success, data}
-      if (data && typeof data === 'object' && 'success' in data) {
-        if (data.success === false) throw new Error(data.error || '插件返回失败');
-        return data.data;
-      }
-      return data;
+      return res;
     }
-    throw new Error('songloft 请求失败');
+    return res;
   }
 
-  get(pathname, query, opt) {
-    return this.call('GET', pathname, { query, ...(opt || {}) });
+  // ---- 认证 ----
+
+  /** 三步登录；成功后 _saveSession */
+  async _loginWithPassword() {
+    const jar = new Map();
+    // ① 拿登录表单参数
+    const r1 = await this._rawFetch(`${MINA.accountBase}/pass/serviceLogin?sid=${MINA.sid}&_json=true`, {
+      headers: { 'User-Agent': this._ua(), Cookie: this._baseCookie() },
+      signal: AbortSignal.timeout(15000),
+    });
+    this._collectCookies(r1, jar);
+    const j1 = JSON.parse(stripXiaomiPrefix(await r1.text()) || '{}');
+
+    // ② 提交账号 + MD5(密码)
+    const body = new URLSearchParams({
+      user: this.cfg.engine.username,
+      hash: crypto.createHash('md5').update(this.cfg.engine.password).digest('hex').toUpperCase(),
+      callback: j1.callback || '',
+      sid: MINA.sid,
+      qs: j1.qs || '',
+      _sign: j1._sign || '',
+    });
+    const r2 = await this._rawFetch(`${MINA.accountBase}/pass/serviceLoginAuth2?_json=true`, {
+      method: 'POST',
+      headers: {
+        'User-Agent': this._ua(),
+        Cookie: this._cookieHeader(jar),
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(20000),
+    });
+    this._collectCookies(r2, jar);
+    const raw2 = await r2.text();
+    const j2 = JSON.parse(stripXiaomiPrefix(raw2) || '{}');
+    if (j2.code !== 0) {
+      const why = { 70016: '账号或密码错误', 70002: '账号不存在', 87001: '验证码错误' }[j2.code] || `code=${j2.code}`;
+      throw new Error(`小米账号登录失败：${why}${j2.desc ? `（${j2.desc}）` : ''}`);
+    }
+    if (j2.captchaUrl) throw new Error('小米要求图形验证码（本引擎暂不支持，请稍后再试或更换网络）');
+    if (j2.notificationUrl) throw new Error('小米要求短信/邮箱二次验证（本引擎暂不支持，请稍后再试）');
+    if (!j2.location) throw new Error('小米登录响应缺少 location');
+
+    // ③ clientSign + 重定向链收 serviceToken
+    const nonce = extractBigNonce(raw2) || String(j2.nonce || '');
+    if (!nonce || !j2.ssecurity) throw new Error('小米登录响应缺少 nonce/ssecurity');
+    const clientSign = crypto
+      .createHash('sha1')
+      .update(`nonce=${nonce}&${j2.ssecurity}`)
+      .digest('base64');
+    const sep = j2.location.includes('?') ? '&' : '?';
+    const finalUrl = `${j2.location}${sep}_userIdNeedEncrypt=true&clientSign=${encodeURIComponent(clientSign)}`;
+
+    const res = await this._followRedirects(finalUrl, jar);
+    if (!jar.get('serviceToken')) throw new Error('登录重定向链未返回 serviceToken');
+
+    this._saveSession({
+      userId: String(j2.userId || jar.get('userId') || ''),
+      passToken: jar.get('passToken') || '',
+      serviceToken: jar.get('serviceToken'),
+      ssecurity: j2.ssecurity,
+      obtainedAt: Date.now(),
+      deviceSeed: this._sessionId(),
+    });
+    log('info', '小米账号登录成功（Mina serviceToken 已获取）');
   }
 
-  post(pathname, body) {
-    return this.call('POST', pathname, { body });
+  /** 用 passToken 换新 serviceToken（比密码重登温和，token 到期优先走这条） */
+  async _refreshWithPassToken() {
+    const sess = this._loadSession();
+    if (!sess || !sess.passToken) return false;
+    const jar = new Map();
+    if (sess.passToken) jar.set('passToken', sess.passToken);
+    if (sess.userId) jar.set('userId', sess.userId);
+    jar.set('deviceId', this._sessionId());
+    jar.set('sdkVersion', MINA.sdkVersion);
+
+    const r1 = await this._rawFetch(`${MINA.accountBase}/pass/serviceLogin?sid=${MINA.sid}&_json=true`, {
+      headers: { 'User-Agent': this._ua(), Cookie: this._cookieHeader(jar) },
+      signal: AbortSignal.timeout(15000),
+    });
+    this._collectCookies(r1, jar);
+    const raw1 = await r1.text();
+    const j1 = JSON.parse(stripXiaomiPrefix(raw1) || '{}');
+    if (j1.code !== 0 || !j1.location) return false;
+
+    const nonce = extractBigNonce(raw1) || String(j1.nonce || '');
+    if (!nonce || !j1.ssecurity) return false;
+    const clientSign = crypto
+      .createHash('sha1')
+      .update(`nonce=${nonce}&${j1.ssecurity}`)
+      .digest('base64');
+    const sep = j1.location.includes('?') ? '&' : '?';
+    const finalUrl = `${j1.location}${sep}_userIdNeedEncrypt=true&clientSign=${encodeURIComponent(clientSign)}`;
+    await this._followRedirects(finalUrl, jar);
+    if (!jar.get('serviceToken')) return false;
+
+    this._saveSession({
+      ...sess,
+      passToken: jar.get('passToken') || sess.passToken,
+      serviceToken: jar.get('serviceToken'),
+      ssecurity: j1.ssecurity,
+      obtainedAt: Date.now(),
+    });
+    log('info', 'Mina serviceToken 已通过 passToken 续期');
+    return true;
   }
+
+  /** 确保会话有效（并发去重：多个调用同时到期只打一次） */
+  async ensureToken() {
+    const sess = this._loadSession();
+    const fresh =
+      sess &&
+      sess.serviceToken &&
+      Date.now() - (sess.obtainedAt || 0) < MINA.tokenLifetimeMs - MINA.tokenRefreshMarginMs;
+    if (fresh) return sess.serviceToken;
+
+    if (this._tokenRefreshing) return this._tokenRefreshing;
+    this._tokenRefreshing = (async () => {
+      try {
+        if (await this._refreshWithPassToken()) return this.session.serviceToken;
+        await this._loginWithPassword();
+        return this.session.serviceToken;
+      } finally {
+        this._tokenRefreshing = null;
+      }
+    })();
+    return this._tokenRefreshing;
+  }
+
+  _apiCookie() {
+    const sess = this.session;
+    return `userId=${sess.userId}; serviceToken=${sess.serviceToken}; channel=MI_APP_STORE`;
+  }
+
+  // ---- 设备发现 ----
 
   async devices() {
-    const groups = (await this.get('/mina/devices')) || [];
-    const flat = [];
-    for (const g of groups) {
-      for (const d of g.devices || []) {
-        flat.push({ ...d, account_id: g.account_id, account_name: g.account_name });
-      }
+    const token = await this.ensureToken();
+    const r = await fetch(`${MINA.apiBase}/admin/v2/device_list?master=1&requestId=${minaRequestId()}`, {
+      headers: { 'User-Agent': this._ua(), Cookie: this._apiCookie() },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (r.status === 401) {
+      // token 失效：强制重登一次再试
+      this.session = null;
+      await this.ensureToken();
+      return this.devices();
     }
-    return flat;
+    const body = await r.json().catch(() => ({}));
+    if (body.code !== 0) throw new Error(`设备列表获取失败：${body.message || 'HTTP ' + r.status}`);
+    return (body.data || []).map((d) => ({
+      deviceID: String(d.deviceID || d.device_id || ''),
+      name: d.name || d.alias || '未知设备',
+      alias: d.alias || d.name || '',
+      model: d.model || '',
+      hardware: d.hardware || d.model || '',
+      miotDID: String(d.miotDID || d.miot_did || ''),
+      presence: d.presence || 'unknown',
+      ip: d.ip || '',
+      mac: d.mac || '',
+    }));
   }
 
   async pickDevice() {
-    const want = this.cfg.engine.deviceId;
+    const want = String(this.cfg.engine.deviceId || '').trim();
     const list = await this.devices();
     let dev = null;
-    if (want) dev = list.find((d) => deviceIdOf(d) === want);
+    if (want) dev = list.find((d) => d.deviceID === want);
     if (want && !dev) {
-      log('warn', `配置的 deviceId=${want} 不在设备列表里，已自动降级挑选`);
-      log('warn', '当前可用设备：' + list.map((d) => `${d.name || '?'}[${deviceIdOf(d)}]`).join('  /  '));
+      log('warn', `配置的 deviceId=${want} 不在设备列表，自动降级挑选`);
+      log('warn', '当前可用设备：' + list.map((d) => `${d.name}[${d.deviceID}]`).join('  /  '));
     }
-    if (!want) log('info', '未配置 deviceId，自动挑选目标音箱（优先 L17A + 已启用 + 在线）');
-    if (!dev) dev = list.find((d) => d.managed && d.presence === 'online' && /L17A/i.test(d.hardware || ''));
-    if (!dev) dev = list.find((d) => d.managed && d.presence === 'online');
-    if (!dev) dev = list.find((d) => d.managed);
-    if (!dev) throw new Error('未找到可用音箱（需在 songloft 插件中启用设备管理）');
+    if (!dev) dev = list.find((d) => d.presence === 'online' && /L17A/i.test(d.hardware || ''));
+    if (!dev) dev = list.find((d) => d.presence === 'online');
+    if (!dev) dev = list[0];
+    if (!dev) throw new Error('米家账号下没有找到小爱音箱（设备列表为空）');
     this.device = {
-      accountId: String(dev.account_id || this.cfg.engine.accountId || ''),
-      deviceId: deviceIdOf(dev),
-      name: dev.name || dev.alias || '未知设备',
-      hardware: dev.hardware || '',
+      deviceId: dev.deviceID,
+      name: dev.name,
+      hardware: dev.hardware,
+      miotDID: dev.miotDID,
     };
     log('info', `✅ 目标音箱：${this.device.name}（${this.device.deviceId}）机型 ${this.device.hardware || '-'}`);
     return this.device;
   }
 
   async ensureDevice() {
-    // 注意：这里曾经写成"配了 deviceId 就每次重新 pick"，
-    // 结果 status() 每 2 秒都会连带打一次 /mina/devices（米家云接口），
-    // 既浪费又可能触发云端节流 → 改为缓存，命中就用缓存。
     if (this.device && (!this.cfg.engine.deviceId || this.device.deviceId === this.cfg.engine.deviceId)) {
       return this.device;
     }
     return this.pickDevice();
   }
 
-  async playUrl(url) {
+  // ---- UBus 通道 ----
+
+  async _ubus(method, ubusPath, message) {
     const dev = await this.ensureDevice();
-    return this.post('/mina/play-url', {
-      account_id: dev.accountId,
-      device_id: dev.deviceId,
-      url,
+    await this.ensureToken();
+    const body = new URLSearchParams({
+      deviceId: dev.deviceId,
+      method,
+      path: ubusPath,
+      message: JSON.stringify(message || {}),
+      requestId: minaRequestId(),
     });
+    const r = await fetch(`${MINA.apiBase}/remote/ubus`, {
+      method: 'POST',
+      headers: {
+        'User-Agent': this._ua(),
+        Cookie: this._apiCookie(),
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(20000),
+    });
+    const out = await r.json().catch(() => ({}));
+    if (out.code !== 0) throw new Error(`ubus ${method} 云端未受理：${out.message || 'HTTP ' + r.status}`);
+    if (out.data && typeof out.data === 'object' && out.data.code !== undefined && out.data.code !== 0) {
+      throw new Error(`ubus ${method} 音箱执行失败：code=${out.data.code}`);
+    }
+    return out.data || {};
   }
 
-  async status() {
-    const dev = await this.ensureDevice();
-    return this.get('/player/status', { account_id: dev.accountId, device_id: dev.deviceId });
+  // ---- 播放控制 ----
+
+  _usesMusicApi() {
+    return MINA.musicApiModels.some((m) => new RegExp(`^${m}$`, 'i').test(this.device?.hardware || ''));
+  }
+
+  async playUrl(url) {
+    if (this._usesMusicApi()) {
+      const music = JSON.stringify({
+        payload: {
+          audio_type: '',
+          audio_items: [
+            {
+              item_id: {
+                audio_id: MINA.ourAudioId,
+                cp: { album_id: '-1', episode_index: 0, id: '355454500', name: 'xiaowei' },
+              },
+              stream: { url },
+            },
+          ],
+          list_params: { listId: '-1', loadmore_offset: 0, origin: 'xiaowei', type: 'MUSIC' },
+        },
+        play_behavior: 'REPLACE_ALL',
+      });
+      try {
+        return await this._ubus('player_play_music', 'mediaplayer', {
+          startaudioid: MINA.ourAudioId,
+          music,
+        });
+      } catch (e) {
+        log('warn', `player_play_music 失败（${e.message}），回退 player_play_url`);
+      }
+    }
+    return this._ubus('player_play_url', 'mediaplayer', { url, type: 2, media: 'app_ios' });
   }
 
   /**
-   * 备用状态通道：/mina/status 直读米家云，不走 /player/status 的播放器缓存。
-   * 2026-11-09 实测：插件每 ~5.7s 会把 /player/status 的内部缓存清空一次，
-   * 回 {state:"idle",position:0,duration:0}，而同一毫秒 /mina/status 仍是
-   * {state:"playing",position:...,is_playing:true} —— 音箱其实一直在播。
-   * 只在「/player/status 读到全零」或「连续 idle 要判尾」时调用，节流 + 短超时。
-   * 该通道不返回 duration，时长一律用本地实测值补。
+   * 播放状态。data.info 是再包一层 JSON 的字符串：
+   *   { status:1, volume:45, play_song_detail:{ audio_id, position, duration } }
+   * status: 0=停止 1=播放中 2=暂停 3=空闲
    */
-  async minaStatus() {
-    const dev = await this.ensureDevice();
-    return this.get(
-      '/mina/status',
-      { account_id: dev.accountId, device_id: dev.deviceId },
-      { retry: 0, timeoutMs: 4000 }
-    );
+  async status() {
+    const data = await this._ubus('player_get_play_status', 'mediaplayer', {});
+    let info = {};
+    try {
+      info = typeof data.info === 'string' ? JSON.parse(data.info) : data.info || {};
+    } catch {
+      info = {};
+    }
+    const detail = info.play_song_detail || {};
+    return {
+      status: info.status,
+      playing: info.status === 1,
+      volume: typeof info.volume === 'number' && info.volume >= 0 ? info.volume : -1,
+      audioId: String(detail.audio_id || ''),
+      isOurs: String(detail.audio_id || '') === MINA.ourAudioId,
+      positionMs: Number(detail.position) || 0,
+      durationMs: Number(detail.duration) || 0,
+      raw: info,
+    };
   }
 
   async setVolume(volume) {
-    const dev = await this.ensureDevice();
-    return this.post('/mina/volume', {
-      account_id: dev.accountId,
-      device_id: dev.deviceId,
-      volume: Math.max(0, Math.min(100, Math.round(volume))),
-    });
+    const v = Math.max(0, Math.min(100, Math.round(volume)));
+    return this._ubus('player_set_volume', 'mediaplayer', { volume: v, media: 'app_ios' });
+  }
+
+  async _playerOp(action) {
+    return this._ubus('player_play_operation', 'mediaplayer', { action, media: 'app_ios' });
   }
 
   /**
-   * 让音箱立刻停下来。
-   * 插件并不保证同时提供 stop / pause，所以按「最可能有效 → 兜底」逐级试：
-   *   ① POST /mina/stop
-   *   ② POST /mina/pause
-   *   ③ 推 1 秒静音（播完自然静音结束，等价于停）
-   * 返回真正生效的方式，会写进日志——以后就能确定这版插件到底吃哪个端点。
+   * 停止：部分型号对单独 stop 无响应，按 TrackFerry 的做法
+   * 连发两轮 pause+stop（中间 600ms），确保原生队列也被掐掉。
    */
   async stop() {
-    const dev = await this.ensureDevice();
-    const body = { account_id: dev.accountId, device_id: dev.deviceId };
-    const errs = [];
-    for (const sub of ['/mina/stop', '/mina/pause']) {
-      try {
-        await this.post(sub, body);
-        return `${sub}`;
-      } catch (e) {
-        errs.push(`${sub}→${e.message}`);
-      }
+    for (let round = 0; round < 2; round++) {
+      try { await this._playerOp('pause'); } catch { /* 尽力而为 */ }
+      try { await this._playerOp('stop'); } catch { /* 尽力而为 */ }
+      if (round === 0) await sleep(600);
     }
-    try {
-      await this.post('/mina/play-url', { ...body, url: `${publicBase()}/audio/${SILENCE_NAME}` });
-      return '静音兜底';
-    } catch (e) {
-      errs.push(`静音兜底→${e.message}`);
-    }
-    throw new Error(errs.join('；'));
+    return 'pause+stop ×2';
   }
 }
+
 
 function deviceIdOf(d) {
   return String(d.device_id || d.deviceID || d.id || '');
 }
 
-/** 播放状态容错解析：不同引擎字段不一，全部试一遍 */
+/**
+ * 播放状态容错解析：统一转为 { playing, position(秒), duration(秒), volume, playMode, raw }。
+ * 兼容两种来源：
+ *   · MinaEngine.status() 直接返回 → positionMs/durationMs（毫秒），playing 是布尔，status 是整数
+ *   · 诊断/测试用的原始对象 → 多种字段名兜底
+ */
 function parseStatus(raw) {
-  const p = (raw && (raw.data || raw)) || {};
-  // 注意真机实测：songloft 插件会同时给出 `state:"playing"` 和 `is_playing:false`，
-  // 布尔值不可信 —— 所以先找"明确表示在播"的信号（字符串状态 / true），
-  // 都没有时才按"停"处理。（曾经优先读布尔，导致 playing 永远是 false）
+  if (!raw) return { playing: null, position: 0, duration: 0, volume: 0, playMode: '', raw: {} };
+
+  // MinaEngine 直接返回的结构（有 positionMs 字段是判断依据）
+  if ('positionMs' in raw || 'durationMs' in raw) {
+    return {
+      playing: !!raw.playing,
+      position: (Number(raw.positionMs) || 0) / 1000,
+      duration: (Number(raw.durationMs) || 0) / 1000,
+      volume: Number(raw.volume) >= 0 ? Number(raw.volume) : 0,
+      playMode: '',
+      raw: raw.raw || raw,
+    };
+  }
+
+  // 兜底：原始 JSON 的多种字段名（测试 mock / 单元测试用）
+  const p = (raw.data || raw) || {};
   const bool = (...vals) => {
     let neg = null;
     for (const v of vals) {
@@ -4619,7 +4919,7 @@ let ENGINE = null;
 function queueSnapshot() {
   return {
     version: VERSION,
-    engine: state.cfg.engine.type,
+    engine: 'mina',
     engineOk: state.engineOk,
     engineErr: state.engineErr,
     device: state.deviceInfo,
@@ -4755,7 +5055,6 @@ function queueSnapshot() {
 
     // 首次配置引导（只暴露"是否已配"，绝不回传密码）
     needSetup: !(state.cfg.engine.username && state.cfg.engine.password),
-    engineBase: state.cfg.engine.base || '',
     engineUser: state.cfg.engine.username || '',
     engineDeviceId: state.cfg.engine.deviceId || '',
     hasPassword: !!state.cfg.engine.password,
@@ -5716,16 +6015,9 @@ async function probeMina() {
   const now = Date.now();
   if (now - minaGuard.lastProbeAt < minaCfg('PROBE_MIN_MS', 6000)) return null;
   minaGuard.lastProbeAt = now;
-  if (typeof ENGINE.minaStatus !== 'function') return null; // 非 songloft 引擎保持原行为
-  try {
-    const m = parseStatus(await ENGINE.minaStatus());
-    minaGuard.lastResult = `playing=${m.playing} pos=${Math.round(m.position)}`;
-    return m;
-  } catch (e) {
-    minaGuard.lastResult = 'error: ' + e.message;
-    log('debug', `mina/status 复核失败：${e.message}`);
-    return null;
-  }
+  // 直连 Mina 后，ENGINE.status() 本身就是米家云的原始读数，
+  // songloft 时代的「/mina/status 备用通道」已无意义。保留节流状态供挂钟续进使用。
+  return null;
 }
 
 /** 每次 tick 读到全零时，问一次备用通道；确认在播就把读数补回，idleCount 不再累积 */
@@ -6171,28 +6463,29 @@ function startScheduler() {
 // ---------------------------------------------------------------- 播放引擎初始化
 
 async function initEngine() {
-  ENGINE = new SongloftEngine(CONFIG);
+  ENGINE = new MinaEngine(CONFIG);
+
   if (!ENGINE.configured) {
     state.engineOk = false;
-    state.engineErr = '未配置 songloft 账号密码（config.json → engine.username/password）';
+    state.engineErr = '未配置小米账号（config.json → engine.username / engine.password）';
     log('warn', state.engineErr);
     return false;
   }
+
   try {
     await ENGINE.ensureToken();
     const list = await ENGINE.devices();
     state.devices = list.map((d) => ({
-      id: deviceIdOf(d),
+      id: d.deviceID,
       name: d.name || d.alias || '',
       hardware: d.hardware || '',
-      managed: !!d.managed,
       presence: d.presence || '',
     }));
     const dev = await ENGINE.ensureDevice();
-    state.deviceInfo = { id: dev.deviceId || deviceIdOf(dev), name: dev.name, hardware: dev.hardware };
+    state.deviceInfo = { id: dev.deviceId, name: dev.name, hardware: dev.hardware };
     state.engineOk = true;
     state.engineErr = '';
-    log('info', `播放引擎就绪（${CONFIG.engine.type}）→ 音箱：${dev.name} [${dev.hardware || '?'}]`);
+    log('info', `播放引擎就绪（小米直连）→ 音箱：${dev.name} [${dev.hardware || '?'}]`);
     return true;
   } catch (e) {
     state.engineOk = false;
@@ -7148,22 +7441,24 @@ async function handle(req, res) {
   if (p === '/api/setup' && req.method === 'POST') {
     const b = await readBody(req);
     const next = {
-      base: String(b.base || '').trim().replace(/\/+$/, '') || CONFIG.engine.base,
       username: String(b.username || '').trim() || CONFIG.engine.username,
       password: b.password === undefined || b.password === null ? CONFIG.engine.password : String(b.password),
       deviceId: b.deviceId === undefined ? CONFIG.engine.deviceId : String(b.deviceId || '').trim(),
     };
+
     try {
-      // 先用新凭据探一次，通了才落盘 —— 避免把错的密码写进 NAS
-      const probe = new SongloftEngine({ engine: { ...CONFIG.engine, ...next } });
-      if (!probe.configured) return send(res, 400, { error: '引擎地址 / 账号 / 密码都不能为空' });
+      if (!next.username || !next.password)
+        return send(res, 400, { error: '小米账号和密码都不能为空' });
+
+      // 先用新凭据探一次，通了才落盘
+      const probe = new MinaEngine({ engine: { ...CONFIG.engine, ...next } });
       await probe.ensureToken();
       const list = await probe.devices();
-      if (!list.length) return send(res, 400, { error: '登录成功但没读到任何设备：请在 songloft 的「智能音箱」页面用米家扫码登录并勾选音箱' });
+      if (!list.length) return send(res, 400, { error: '登录成功，但这个小米账号下没有找到任何小爱音箱' });
 
       await saveRuntimeConfig({ engine: next });
       Object.assign(CONFIG.engine, next);
-      ENGINE = null;                       // 丢掉旧实例，强制用新配置重建
+      ENGINE = null;    // 丢掉旧实例，强制用新配置重建
       const ok = await initEngine();
       return send(res, ok ? 200 : 502, {
         ok,
@@ -7198,7 +7493,7 @@ async function handle(req, res) {
     return send(res, 200, {
       ok: true,
       version: VERSION,
-      engine: CONFIG.engine.type,
+      engine: 'mina',
       engineOk: state.engineOk,
       engineErr: state.engineErr,
       musicDir: CONFIG.musicDir,
@@ -7532,7 +7827,7 @@ async function main() {
     log('info', `  本机访问：http://127.0.0.1:${CONFIG.port}`);
     log('info', `  音箱拉流：${publicBase()}/audio/<文件名>`);
     log('info', `  曲库目录：${CONFIG.musicDir}`);
-    log('info', `  播放引擎：${CONFIG.engine.type} @ ${CONFIG.engine.base}`);
+    log('info', `  播放引擎：小米直连（Mina）账号 ${CONFIG.engine.username || '(未配置)'}`);
   });
 
   initEngine().then(() => {

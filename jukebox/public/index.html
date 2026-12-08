@@ -905,15 +905,14 @@
 <div class="sheet" id="setupCard" style="display:none">
   <div class="sbox">
     <h2>⚙️ 设置 <button class="x" id="btnSetupClose" type="button" title="关闭">✕</button></h2>
-    <div class="secttl">🔌 连接播放引擎</div>
+    <div class="secttl">🔌 连接小爱音箱</div>
     <div class="desc">
-      点歌台要连上 songloft 才能把歌推给小爱音箱。填一次即可，配置存到 NAS 上；<b>密码只写给服务端，不会回传到本页面</b>。
+      用你的小米账号直连音箱，无需任何第三方服务。账号密码只发给服务端，不回传到本页面。
     </div>
     <div class="searchbar">
-      <input id="suBase" placeholder="songloft 地址，如 http://192.168.1.100:58091">
-      <input id="suUser" class="h" placeholder="账号（默认 admin）">
-      <input id="suPass" class="h" type="password" placeholder="密码">
-      <input id="suDev" placeholder="指定音箱 device_id（可留空，自动挑在线 Sound Pro）">
+      <input id="suUser" placeholder="小米账号（手机号 / 邮箱）">
+      <input id="suPass" type="password" placeholder="小米账号密码">
+      <input id="suDev" placeholder="指定音箱 deviceID（可留空，自动挑在线 Sound Pro）">
       <button class="btn" id="suGo" style="flex:0 0 auto">保存并连接</button>
     </div>
     <div class="msg" id="suMsg"></div>
@@ -1735,7 +1734,7 @@ async function refresh(){
   if (!ok) {
     banner = `<div class="banner">⚠️ 播放引擎未就绪：${esc(d.engineErr || '未配置')}
       <button class="btn ghost sm" id="btnRetry" style="margin-left:auto;flex:0 0 auto">重试</button></div>`;
-  } else if (d.devices && d.devices.length && !d.devices.some(x => x.managed)) {
+  } else if (d.devices && d.devices.length && !d.devices.some(x => x.managed) && d.engine === 'songloft') {
     banner = `<div class="banner warn">⚠️ 音箱未启用设备管理，请在 songloft「智能音箱」页面勾选。</div>`;
   } else if (d.notice) {
     const isErr = d.notice.level === 'err';
@@ -2094,7 +2093,6 @@ function renderLibrary(d, q){
 let setupOpen = false;
 
 function fillSetup(d){
-  if (!$('suBase').value && d.engineBase) $('suBase').value = d.engineBase;
   if (!$('suUser').value && d.engineUser) $('suUser').value = d.engineUser;
   if (!$('suDev').value && d.engineDeviceId) $('suDev').value = d.engineDeviceId;
 }
@@ -2177,24 +2175,25 @@ $('srcRows').addEventListener('click', async (ev) => {
 
 $('suGo').onclick = async () => {
   const msg = $('suMsg');
-  const base = $('suBase').value.trim();
   const username = $('suUser').value.trim();
   const password = $('suPass').value;
-  if (!base || !username || !password) {
-    msg.innerHTML = '<span style="color:var(--err)">地址 / 账号 / 密码都要填</span>';
+  if (!username || !password) {
+    msg.innerHTML = '<span style="color:var(--err)">小米账号和密码都要填</span>';
     return;
   }
+
   const btn = $('suGo');
   btn.disabled = true;
   btn.innerHTML = '<span class="spin"></span>';
-  msg.textContent = '正在连接 songloft 并读取设备…';
+  msg.textContent = '正在登录小米账号并读取设备…';
   try {
-    const r = await post('/api/setup', { base, username, password, deviceId: $('suDev').value.trim() });
+    const payload = { username, password, deviceId: $('suDev').value.trim() };
+    const r = await post('/api/setup', payload);
     $('suPass').value = '';
     const dev = r.device;
     msg.innerHTML = `<span style="color:var(--ok)">✅ 已连接，读到 ${r.devices ? r.devices.length : 0} 台设备`
       + (dev ? `，播放目标：${esc(dev.name)}${dev.hardware ? ' [' + esc(dev.hardware) + ']' : ''}` : '') + '</span>';
-    toast('播放引擎已连接', 'ok');
+    toast('小爱音箱已连接', 'ok');
     setTimeout(() => { showSetup(false); refresh(); }, 1200);
   } catch (e) {
     msg.innerHTML = '<span style="color:var(--err)">❌ ' + esc(e.message) + '</span>';

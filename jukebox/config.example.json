@@ -4,14 +4,13 @@
   "_publicBase说明": "音箱能访问到的本服务地址。填 NAS 的内网地址，例如 http://192.168.1.100:58092；留空则自动探测。",
   "publicBase": "http://192.168.1.100:58092",
   "engine": {
-    "_type说明": "目前只支持 songloft（走它的「智能音箱 / MIoT」插件）。老配置里写 xiaomusic 会被自动归一成 songloft。",
-    "type": "songloft",
-    "base": "http://192.168.1.100:58091",
-    "prefix": "/api/v1/jsplugin/miot",
-    "username": "admin",
-    "password": "把这里换成 songloft 的登录密码",
+    "_说明": "小米账号直连，无需 songloft 或任何第三方服务。",
+    "username": "13800138000",
+    "_username说明": "小米账号（手机号 / 邮箱）",
+    "password": "",
+    "_password说明": "⚠️ 敏感信息！建议通过页面「⚙ 设置 → 连接小爱音箱」填写，会落在 <dataDir>/mina-session.json，不随镜像走。",
     "deviceId": "",
-    "accountId": ""
+    "_deviceId说明": "指定音箱的 Mina deviceID；留空则自动挑：优先 L17A（Sound Pro）且在线。可在页面「⚙ 设置」里保存后从 /api/state 的 devices[] 里读取。"
   },
   "_qq凭据说明": "⚠️ 别把 qm_keyst 写进这个模板！用页面「管理员 → QQ 会员音源」写入，会落在 <dataDir>/runtime-config.json，不随镜像走。这里只留空壳说明字段。",
   "qq": {

@@ -94,11 +94,9 @@ async function main() {
     musicDir: path.join(RUN_DIR, 'music'),
     dataDir: path.join(RUN_DIR, 'data'),
     engine: {
-      type: 'songloft',
-      base: `http://127.0.0.1:${MOCK_PORT}`,
-      prefix: '/api/v1/jsplugin/miot',
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
+      deviceId: '',
     },
     searchSources: ['qq'],
     sources: ['qq'],
@@ -114,14 +112,14 @@ async function main() {
   fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
 
   // ---------- 启动 mock ----------
-  console.log('[1/6] 启动 mock 播放引擎…');
-  mockProc = spawn(NODE, [path.join(__dirname, 'mock-songloft.js')], {
+  console.log('[1/6] 启动 mock 小米服务…');
+  mockProc = spawn(NODE, [path.join(__dirname, 'mock-xiaomi.js')], {
     env: { ...process.env, MOCK_PORT: String(MOCK_PORT), MOCK_DURATION: '20', MOCK_SPEED: '8' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   pipe(mockProc, logs.mock);
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/__log`)).ok, { label: 'mock 就绪', timeout: 10000 });
-  check('mock 播放引擎启动', true, `:${MOCK_PORT}`);
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${MOCK_PORT}/pass/serviceLogin?sid=micoapi&_json=true`)).ok, { label: 'mock 就绪', timeout: 10000 });
+  check('mock 小米服务启动', true, `:${MOCK_PORT}`);
 
   // ---------- 启动 mock 音源 ----------
   if (!USE_REAL_SOURCE) {
@@ -144,7 +142,12 @@ async function main() {
   // ---------- 启动点歌台 ----------
   console.log('\n[2/6] 启动点歌台服务…');
   appProc = spawn(NODE, [path.join(ROOT, 'server.js')], {
-    env: { ...process.env, JB_CONFIG: cfgPath },
+    env: {
+      ...process.env,
+      JB_CONFIG: cfgPath,
+      MINA_ACCOUNT_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+      MINA_API_BASE: `http://127.0.0.1:${MOCK_PORT}`,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   pipe(appProc, logs.app);
@@ -256,21 +259,19 @@ async function main() {
   let rejected = false;
   try {
     await post(`http://127.0.0.1:${APP_PORT}/api/setup`, {
-      base: `http://127.0.0.1:${MOCK_PORT}`,
-      username: 'admin',
-      password: 'wrong-pass',
+      username: 'bad@example.com',
+      password: '',
     });
   } catch (e) {
-    rejected = /登录失败|invalid/i.test(e.message);
+    rejected = /账号|密码|empty|invalid/i.test(e.message);
   }
   const runtimeCfg = path.join(RUN_DIR, 'data', 'runtime-config.json');
-  check('错误密码被拒绝', rejected, '详情见点歌台日志');
-  check('错误密码不落盘', !fs.existsSync(runtimeCfg), runtimeCfg);
+  check('缺密码被拒绝', rejected, '详情见点歌台日志');
+  check('缺密码不落盘', !fs.existsSync(runtimeCfg), runtimeCfg);
 
   try {
     const r = await post(`http://127.0.0.1:${APP_PORT}/api/setup`, {
-      base: `http://127.0.0.1:${MOCK_PORT}`,
-      username: 'admin',
+      username: 'test@xiaomi.com',
       password: 'mock-pass',
       deviceId: 'mock-l17a-1',
     });
