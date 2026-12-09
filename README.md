@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.2.1-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.2.2-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -311,7 +311,7 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.2.1（2026-12-09）**：多目录曲库、截图/演示模式、fnapp 同步。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.2.2（2026-12-09）**：多目录曲库、截图/演示模式、fnapp 同步、多歌手命名统一 QQ 音乐格式。
 
 ## 致谢
 

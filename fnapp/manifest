@@ -1,5 +1,5 @@
 appname=XiaoaiJukebox
-version=2.2.1
+version=2.2.2
 display_name=小爱点歌台
 desc=局域网小爱音箱专属点歌台，把控制权交给所有人。<br>1. 手机扫码即点歌，无需安装 App，搜歌、排队、投票一气呵成；<br>2. 播过的歌自动存入 NAS，断网照样秒播，越用曲库越丰富；<br>3. 电视大屏显示正在播放与待播列表，客厅氛围感拉满；<br>4. 多人同时点歌，投票切歌防霸曲，队列公平透明，大家说了算。
 source=thirdparty
