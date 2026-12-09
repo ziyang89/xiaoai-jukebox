@@ -315,9 +315,11 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 致谢
 
-- **[xiaomusic](https://github.com/hanxi/xiaomusic)** —— 源头，最早跑通「程序控制小爱音箱放歌」的项目；
-- **[Songloft](https://github.com/songloft-org/songloft)** —— 曾经的播放引擎，音箱控制经验几乎都来自它；
-- **[TrackFerry](https://github.com/madrays/trackferry)** —— 多音源与榜单功能的思路来源。
+这个项目站在前人的肩膀上。没有下面这些项目，它不会存在：
+
+- **[xiaomusic](https://github.com/hanxi/xiaomusic)** —— 最早把「用程序控制小爱音箱放歌」这件事跑通的开源项目，本项目的源头。我们的音箱控制、状态回读，以及「拿音箱上报的数据当事实会踩坑」这些经验，最初都是从它这里学到的。项目现已停止维护，停更公告里把我们列为推荐的社区接力项目之一——受宠若惊，也谢谢这份信任 🙏
+- **[Songloft](https://github.com/songloft-org/songloft)** —— **本项目的第一个播放引擎**。从 1.0 到 1.3，「出声」这件事整个交给它；它还提供曲库、歌单、插件体系等一大堆能力，我们只用了音箱控制这一小块。**2026-12-08 起点歌台改为直连小米官方接口，不再依赖任何第三方播放服务** —— 但这一年摸清这台音箱脾气的经验，几乎都来自它。
+- **[TrackFerry](https://github.com/madrays/trackferry)** —— 同类项目里的集大成者。本项目 1.3.0 的**多音源**与**榜单**两块功能，思路直接来自它；它那份把每个来源、每一步耗时都摊开给你看的「流转」设计，也是我们排障思路的参照。
 
 ## 相关项目
 
