@@ -89,6 +89,11 @@ const DEFAULT_CONFIG = {
   qrBase: '',
   /** 音频落地目录（网络音频下载到这里，也扫描这里已有的本地音乐） */
   musicDir: path.join(ROOT, 'music'),
+  /**
+   * 额外扫描目录（只读入，不往里下载）。可以是 NAS 上已有的音乐文件夹。
+   * config.json 里写数组；JB_EXTRA_MUSIC_DIRS 用冒号分隔多个路径。
+   */
+  extraMusicDirs: [],
   /** 运行数据目录 */
   dataDir: path.join(ROOT, 'data'),
 
@@ -359,6 +364,11 @@ function loadConfig() {
   if (process.env.JB_PUBLIC_BASE) cfg.publicBase = process.env.JB_PUBLIC_BASE;
   if (process.env.JB_QR_BASE) cfg.qrBase = process.env.JB_QR_BASE;
   if (process.env.JB_MUSIC_DIR) cfg.musicDir = process.env.JB_MUSIC_DIR;
+  if (process.env.JB_EXTRA_MUSIC_DIRS) {
+    // 冒号分隔多个路径，过滤空串
+    cfg.extraMusicDirs = process.env.JB_EXTRA_MUSIC_DIRS
+      .split(':').map((s) => s.trim()).filter(Boolean);
+  }
   if (process.env.JB_DATA_DIR) cfg.dataDir = process.env.JB_DATA_DIR;
   // 想强制"每次都重新下载"时设 JB_PREFER_CACHE=0（默认开启缓存优先）
   if (process.env.JB_PREFER_CACHE) cfg.preferCache = !/^(0|false|no|off)$/i.test(process.env.JB_PREFER_CACHE);
@@ -2711,53 +2721,54 @@ async function scanLocalLibrary() {
   fileIndex.clear();
   let n = 0;
   let fromIndex = 0;
-  try {
-    const entries = await fsp.readdir(CONFIG.musicDir, { withFileTypes: true });
-    for (const e of entries) {
-      if (!e.isFile()) continue;
-      const ext = path.extname(e.name).toLowerCase();
-      if (!AUDIO_EXTS.includes(ext)) continue;
-      const full = path.join(CONFIG.musicDir, e.name);
-      const st = await fsp.stat(full).catch(() => null);
-      if (!st || st.size <= 8192) continue; // 碎文件 / .part 残渣不进库
 
-      let rec = byBase.get(e.name);
-      if (rec) {
-        rec = { ...rec, file: full, size: st.size, ext: ext.slice(1) };
-        // 索引里的时长如果和文件大小明显对不上，就当它没量过，让 ② 重测。
-        // 为什么要这条：时长一旦写进索引就再也不会被纠正（② 只管 duration=0 的），
-        // 2026-10-29 就因为 flacDurationSec 的偏移 bug 把 5:41 算成 334784 秒，
-        // 错误值直接躺在索引里，非得手工改文件才能修 —— 自愈比手工干预可靠。
-        if (rec.duration && !plausibleDuration(rec.duration, st.size)) rec.duration = 0;
-        fromIndex++;
-      } else {
-        // 索引里没有 → 人工放进来的文件，按 "歌手 - 歌名.ext" 兜底
-        const stem = e.name.slice(0, -ext.length);
-        const parts = stem.split(' - ');
-        const artist = parts.length > 1 ? parts.slice(0, -1).join(' - ') : '';
-        const name = parts.length > 1 ? parts[parts.length - 1] : stem;
-        rec = {
-          key: songKey({ artist, name }),
-          file: full,
-          name,
-          artist,
-          album: '',
-          source: 'local',
-          ext: ext.slice(1),
-          size: st.size,
-          duration: 0,
-          addedAt: st.mtimeMs || Date.now(),
-          lastPlayedAt: 0,
-          plays: 0,
-          origin: 'scanned',
-        };
+  // 所有要扫的目录：主目录 + 额外目录
+  const allDirs = [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])];
+
+  for (const scanDir of allDirs) {
+    try {
+      const entries = await fsp.readdir(scanDir, { withFileTypes: true });
+      for (const e of entries) {
+        if (!e.isFile()) continue;
+        const ext = path.extname(e.name).toLowerCase();
+        if (!AUDIO_EXTS.includes(ext)) continue;
+        const full = path.join(scanDir, e.name);
+        const st = await fsp.stat(full).catch(() => null);
+        if (!st || st.size <= 8192) continue; // 碎文件 / .part 残渣不进库
+
+        let rec = byBase.get(e.name);
+        if (rec) {
+          rec = { ...rec, file: full, size: st.size, ext: ext.slice(1) };
+          if (rec.duration && !plausibleDuration(rec.duration, st.size)) rec.duration = 0;
+          fromIndex++;
+        } else {
+          const stem = e.name.slice(0, -ext.length);
+          const parts = stem.split(' - ');
+          const artist = parts.length > 1 ? parts.slice(0, -1).join(' - ') : '';
+          const name = parts.length > 1 ? parts[parts.length - 1] : stem;
+          rec = {
+            key: songKey({ artist, name }),
+            file: full,
+            name,
+            artist,
+            album: '',
+            source: 'local',
+            ext: ext.slice(1),
+            size: st.size,
+            duration: 0,
+            addedAt: st.mtimeMs || Date.now(),
+            lastPlayedAt: 0,
+            plays: 0,
+            origin: 'scanned',
+          };
+        }
+        LIB.set(rec.key, rec);
+        fileIndex.set(rec.key, full);
+        n++;
       }
-      LIB.set(rec.key, rec);
-      fileIndex.set(rec.key, full);
-      n++;
+    } catch (e) {
+      log('warn', `扫描本地曲库失败（${scanDir}）：${e.message}`);
     }
-  } catch (e) {
-    log('warn', `扫描本地曲库失败：${e.message}`);
   }
 
   // ② 给"还没量过时长"的补测（启动时最多补 40 首，别把启动拖太久）
@@ -2780,7 +2791,11 @@ function libraryStats() {
     bytes += r.size || 0;
     secs += r.duration || 0;
   }
-  return { count: LIB.size, bytes, durationSec: Math.round(secs), dir: CONFIG ? CONFIG.musicDir : '' };
+  return {
+    count: LIB.size, bytes, durationSec: Math.round(secs),
+    dir: CONFIG ? CONFIG.musicDir : '',
+    dirs: CONFIG ? [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])] : [],
+  };
 }
 
 /**
@@ -3889,8 +3904,12 @@ async function deleteLocal(key) {
   const rec = LIB.get(key);
   if (!rec) return { ok: false, error: '曲库里没有这首歌' };
   const full = path.normalize(rec.file);
-  const root = path.normalize(CONFIG.musicDir) + path.sep;
-  if (!full.startsWith(root)) return { ok: false, error: '该文件不在曲库目录内，拒绝删除' };
+  // 允许删除主目录或任意额外目录里的文件
+  const allRoots = [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])]
+    .map((d) => path.normalize(d) + path.sep);
+  if (!allRoots.some((root) => full.startsWith(root))) {
+    return { ok: false, error: '该文件不在曲库目录内，拒绝删除' };
+  }
   try {
     await fsp.unlink(full);
   } catch (e) {
@@ -7213,6 +7232,41 @@ async function handle(req, res) {
     return send(res, 200, { ok: true, count: n, stats: libraryStats() });
   }
 
+  // 读取当前曲库目录配置
+  if (p === '/api/library/dirs' && req.method === 'GET') {
+    return send(res, 200, {
+      musicDir: CONFIG.musicDir,
+      extraMusicDirs: CONFIG.extraMusicDirs || [],
+    });
+  }
+
+  // 更新额外曲库目录（写入 config.json，不影响 musicDir）
+  if (p === '/api/library/dirs' && req.method === 'POST') {
+    const b = await readBody(req);
+    const dirs = (Array.isArray(b.extraMusicDirs) ? b.extraMusicDirs : [])
+      .map((d) => String(d).trim()).filter(Boolean);
+    // 路径安全：必须是绝对路径，不允许路径穿越
+    for (const d of dirs) {
+      if (!path.isAbsolute(d)) return send(res, 400, { error: `路径必须是绝对路径：${d}` });
+    }
+    CONFIG.extraMusicDirs = dirs.map(resolveDir)
+      .filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
+    // 持久化写入 config.json
+    try {
+      let raw = {};
+      if (fs.existsSync(CFG_FILE)) raw = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'));
+      raw.extraMusicDirs = CONFIG.extraMusicDirs;
+      fs.writeFileSync(CFG_FILE, JSON.stringify(raw, null, 2), 'utf8');
+    } catch (e) {
+      log('warn', `写入 config.json 失败：${e.message}`);
+      return send(res, 500, { error: '配置保存失败：' + e.message });
+    }
+    state.cfg = CONFIG;
+    // 触发重扫
+    const n = await scanLocalLibrary();
+    return send(res, 200, { ok: true, count: n, stats: libraryStats() });
+  }
+
   if (p === '/api/library/covers/status' && req.method === 'GET') {
     return send(res, 200, coverFillStatus());
   }
@@ -8207,6 +8261,9 @@ async function main() {
   CONFIG = loadConfig();
   CONFIG.musicDir = resolveDir(CONFIG.musicDir);
   CONFIG.dataDir = resolveDir(CONFIG.dataDir);
+  // extraMusicDirs：解析路径，去重，去掉和 musicDir 相同的
+  CONFIG.extraMusicDirs = (Array.isArray(CONFIG.extraMusicDirs) ? CONFIG.extraMusicDirs : [])
+    .map(resolveDir).filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
   state.cfg = CONFIG;
 
   await fsp.mkdir(CONFIG.musicDir, { recursive: true });

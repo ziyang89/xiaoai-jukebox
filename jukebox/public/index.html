@@ -509,6 +509,17 @@
   .libnote b{color:var(--tx)}
   .libfoot{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
   .libfoot .path{font-size:11.5px;color:var(--tx3)}
+  /* 曲库目录列表 */
+  .libdirs{margin-top:10px;display:flex;flex-direction:column;gap:5px}
+  .libdir-item{display:flex;align-items:center;gap:6px;padding:5px 8px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:8px;font-size:12px}
+  .libdir-item .dir-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx2);font-family:monospace}
+  .libdir-item .dir-label{font-size:10.5px;padding:1px 5px;border-radius:4px;background:rgba(94,234,212,.12);color:var(--acc);flex-shrink:0}
+  .libdir-item .dir-del{flex-shrink:0;background:none;border:none;color:var(--tx3);cursor:pointer;padding:0 2px;font-size:14px;line-height:1}
+  .libdir-item .dir-del:hover{color:var(--err)}
+  .libdir-add{display:flex;gap:6px;margin-top:6px}
+  .libdir-add input{flex:1;min-width:0;font-size:12.5px;padding:5px 8px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:8px;color:var(--tx);outline:none}
+  .libdir-add input:focus{border-color:var(--acc)}
+  .libdir-add .btn{flex-shrink:0;font-size:12.5px;padding:5px 10px}
   .palette.on-chart .p-song{display:none}
   .palette:not(.on-chart) #chartBody{display:none !important}
   .cchips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
@@ -886,7 +897,13 @@
         <div class="libfoot">
           <button class="btn ghost sm" id="btnLibRescan">🔄 重扫曲库目录</button>
           <button class="btn ghost sm" id="btnLibCovers" title="把每首歌的专辑封面都下载到 NAS（之后断网也能显示）">🖼 补封面</button>
-          <span class="path" id="libPath"></span>
+        </div>
+        <!-- 曲库目录列表 + 添加入口 -->
+        <div class="libdirs" id="libDirs"></div>
+        <div class="libdir-add" id="libDirAdd" style="display:none">
+          <input id="libDirInput" placeholder="输入绝对路径，如 /vol1/music/我的收藏" autocomplete="off" spellcheck="false">
+          <button class="btn sm" id="btnLibDirSave">添加</button>
+          <button class="btn ghost sm" id="btnLibDirCancel">取消</button>
         </div>
         <div id="libCoverNote" style="font-size:11.5px;color:var(--tx3);margin-top:6px"></div>
       </div>
@@ -1776,7 +1793,8 @@ async function refresh(){
       + (lib.durationSec ? ` · 约 ${fmtDur(lib.durationSec)}` : '')
       + (d.preferCache === false ? ' <span style="color:var(--warn)">（缓存优先已关）</span>' : '')
     : '播放过的歌会自动存到 NAS，再点同一首歌就不用联网了。');
-  setText($('libPath'), lib.dir || '');
+  setText($('libPath') || document.createElement('span'), lib.dir || '');
+  renderLibDirs(lib.dirs || (lib.dir ? [lib.dir] : []));
   if (libOpen && lib.count !== libShown) loadLibrary($('lq').value.trim(), { silent: true });
 
   // 正在播放（卡片常驻：没歌时切到占位，不隐藏整张卡）
@@ -1955,6 +1973,75 @@ $('btnLibRescan').onclick = async () => {
   } catch (e) { toast('重扫失败：' + e.message, 'err'); }
   finally { b.disabled = false; b.textContent = '🔄 重扫曲库目录'; }
 };
+
+/* -------- 曲库目录管理 -------- */
+let _libDirs = [];   // 当前完整目录列表（从最新 dirs API 或 state 更新）
+
+function renderLibDirs(dirs) {
+  _libDirs = dirs || [];
+  const box = $('libDirs');
+  if (!box) return;
+  if (!_libDirs.length) { box.innerHTML = ''; return; }
+  box.innerHTML = _libDirs.map((d, i) => {
+    const isMain = i === 0;
+    return `<div class="libdir-item">
+      <span class="dir-path" title="${esc(d)}">${esc(d)}</span>
+      ${isMain ? '<span class="dir-label">下载目录</span>' : ''}
+      ${!isMain ? `<button class="dir-del" data-di="${i}" title="移除该目录">✕</button>` : ''}
+    </div>`;
+  }).join('') +
+  `<div style="margin-top:5px">
+    <button class="btn ghost sm" id="btnLibDirAdd" style="font-size:12px">＋ 添加音乐目录</button>
+  </div>`;
+  // 绑定删除
+  box.querySelectorAll('.dir-del').forEach(b => {
+    b.onclick = async () => {
+      const idx = +b.dataset.di;
+      const newExtra = _libDirs.slice(1).filter((_, i) => i !== idx - 1);
+      await saveDirs(newExtra);
+    };
+  });
+  // 绑定添加按钮（每次重新渲染后重新绑）
+  const addBtn = $('btnLibDirAdd');
+  if (addBtn) addBtn.onclick = () => {
+    $('libDirAdd').style.display = 'flex';
+    $('libDirInput').value = '';
+    $('libDirInput').focus();
+    addBtn.style.display = 'none';
+  };
+}
+
+async function saveDirs(extraDirs) {
+  try {
+    const r = await api('/api/library/dirs', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ extraMusicDirs: extraDirs }) });
+    toast(`已保存，曲库共 ${r.count} 首`, 'ok');
+    _libDirs = r.stats && r.stats.dirs ? r.stats.dirs : _libDirs;
+    renderLibDirs(_libDirs);
+    loadLibrary($('lq').value.trim());
+  } catch (e) { toast('保存失败：' + e.message, 'err'); }
+}
+
+$('btnLibDirSave').onclick = async () => {
+  const val = $('libDirInput').value.trim();
+  if (!val) return;
+  if (!val.startsWith('/') && !/^[A-Za-z]:/.test(val)) {
+    toast('请输入绝对路径（以 / 或 C:\\ 开头）', 'err'); return;
+  }
+  const newExtra = [...(_libDirs.slice(1) || []), val];
+  $('libDirAdd').style.display = 'none';
+  renderLibDirs(_libDirs);  // 恢复添加按钮
+  await saveDirs(newExtra);
+};
+$('btnLibDirCancel').onclick = () => {
+  $('libDirAdd').style.display = 'none';
+  renderLibDirs(_libDirs);
+};
+$('libDirInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') $('btnLibDirSave').click();
+  if (e.key === 'Escape') $('btnLibDirCancel').click();
+});
 
 /**
  * 补封面（批量缓存专辑图）
