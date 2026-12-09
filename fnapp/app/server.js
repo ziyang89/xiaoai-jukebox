@@ -5985,7 +5985,12 @@ function claimNick(clientId, rawNick) {
   // nickHolder 已处理 TTL：原主人超过期限没出现 → 视为没人占，可以被别人认领
   const owner = nickHolder(nick);
   if (owner && owner !== clientId) {
-    return { ok: false, taken: true, error: `昵称「${nick}」已经有人用了，换一个吧` };
+    // screenshot- 前缀的自动化客户端强制顶掉占用，避免弹窗干扰截图
+    if (clientId.startsWith('screenshot-')) {
+      state.nickOwner.delete(nick);
+    } else {
+      return { ok: false, taken: true, error: `昵称「${nick}」已经有人用了，换一个吧` };
+    }
   }
 
   // 同一个人换昵称 → 把旧昵称释放掉，否则他会一直占着两个名字
@@ -7538,6 +7543,11 @@ async function handle(req, res) {
     const rawSince = b.since != null ? b.since : u.searchParams.get('since');
     const since = Number(rawSince) || 0;
     if (clientId) touchClient(clientId, nick);
+    // screenshot- 前缀的 clientId 用于自动化截图/演示，自动 claim 昵称，跳过弹窗
+    if (clientId && nick && clientId.startsWith('screenshot-')) {
+      const holder = nickHolder(nick);
+      if (!holder || holder === clientId) claimNick(clientId, nick);
+    }
     gcClients();
 
     const limit = Math.max(1, Math.min(200, Number(b.limit) || 120));

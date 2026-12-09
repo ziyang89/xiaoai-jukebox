@@ -1115,6 +1115,11 @@ if (!CID) {
   localStorage.setItem(CID_KEY, CID);
 }
 let myNick = localStorage.getItem(NICK_KEY) || '';
+// ?guest=1 用于截图/演示，自动注入昵称跳过弹窗
+if (!myNick && new URLSearchParams(location.search).get('guest')) {
+  myNick = '访客' + Math.floor(Math.random() * 900 + 100);
+  localStorage.setItem(NICK_KEY, myNick);
+}
 /** 服务端确认过的昵称（和 myNick 一致才算"进了聊天室"） */
 let nickOk = false;
 
