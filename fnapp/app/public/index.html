@@ -1986,36 +1986,51 @@ function renderLibDirs(dirs) {
     const isMain = i === 0;
     return `<div class="libdir-item">
       <span class="dir-path" title="${esc(d)}">${esc(d)}</span>
-      ${isMain ? '<span class="dir-label">下载目录</span>' : ''}
-      ${!isMain ? `<button class="dir-del" data-di="${i}" title="移除该目录">✕</button>` : ''}
+      ${isMain
+        ? `<span class="dir-label">下载目录</span>
+           <button class="dir-del" data-edit="main" title="修改下载目录" style="font-size:12px">✏️</button>`
+        : `<button class="dir-del" data-di="${i}" title="移除该目录">✕</button>`}
     </div>`;
   }).join('') +
   `<div style="margin-top:5px">
     <button class="btn ghost sm" id="btnLibDirAdd" style="font-size:12px">＋ 添加音乐目录</button>
   </div>`;
   // 绑定删除
-  box.querySelectorAll('.dir-del').forEach(b => {
+  box.querySelectorAll('[data-di]').forEach(b => {
     b.onclick = async () => {
       const idx = +b.dataset.di;
       const newExtra = _libDirs.slice(1).filter((_, i) => i !== idx - 1);
-      await saveDirs(newExtra);
+      await saveDirs({ extraMusicDirs: newExtra });
     };
   });
-  // 绑定添加按钮（每次重新渲染后重新绑）
+  // 绑定编辑下载目录
+  const editBtn = box.querySelector('[data-edit="main"]');
+  if (editBtn) editBtn.onclick = () => {
+    $('libDirAdd').style.display = 'flex';
+    $('libDirInput').dataset.mode = 'main';
+    $('libDirInput').placeholder = '修改下载目录（绝对路径）';
+    $('libDirInput').value = _libDirs[0] || '';
+    $('libDirInput').focus();
+    $('libDirInput').select();
+    if (editBtn.closest('.libdir-item')) editBtn.style.display = 'none';
+  };
+  // 绑定添加按钮
   const addBtn = $('btnLibDirAdd');
   if (addBtn) addBtn.onclick = () => {
     $('libDirAdd').style.display = 'flex';
+    $('libDirInput').dataset.mode = 'extra';
+    $('libDirInput').placeholder = '输入绝对路径，如 /vol1/music/我的收藏';
     $('libDirInput').value = '';
     $('libDirInput').focus();
     addBtn.style.display = 'none';
   };
 }
 
-async function saveDirs(extraDirs) {
+async function saveDirs(payload) {
   try {
     const r = await api('/api/library/dirs', { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ extraMusicDirs: extraDirs }) });
+      body: JSON.stringify(payload) });
     toast(`已保存，曲库共 ${r.count} 首`, 'ok');
     _libDirs = r.stats && r.stats.dirs ? r.stats.dirs : _libDirs;
     renderLibDirs(_libDirs);
@@ -2029,10 +2044,14 @@ $('btnLibDirSave').onclick = async () => {
   if (!val.startsWith('/') && !/^[A-Za-z]:/.test(val)) {
     toast('请输入绝对路径（以 / 或 C:\\ 开头）', 'err'); return;
   }
-  const newExtra = [...(_libDirs.slice(1) || []), val];
+  const mode = $('libDirInput').dataset.mode || 'extra';
   $('libDirAdd').style.display = 'none';
-  renderLibDirs(_libDirs);  // 恢复添加按钮
-  await saveDirs(newExtra);
+  renderLibDirs(_libDirs);  // 恢复按钮
+  if (mode === 'main') {
+    await saveDirs({ musicDir: val, extraMusicDirs: _libDirs.slice(1) });
+  } else {
+    await saveDirs({ extraMusicDirs: [...(_libDirs.slice(1) || []), val] });
+  }
 };
 $('btnLibDirCancel').onclick = () => {
   $('libDirAdd').style.display = 'none';

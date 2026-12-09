@@ -7240,21 +7240,38 @@ async function handle(req, res) {
     });
   }
 
-  // 更新额外曲库目录（写入 config.json，不影响 musicDir）
+  // 更新曲库目录配置（musicDir = 下载目录，extraMusicDirs = 额外扫描目录）
   if (p === '/api/library/dirs' && req.method === 'POST') {
     const b = await readBody(req);
+
+    // musicDir：可选，不传则保持不变
+    let newMusicDir = CONFIG.musicDir;
+    if (b.musicDir !== undefined) {
+      const d = String(b.musicDir).trim();
+      if (!d) return send(res, 400, { error: '下载目录不能为空' });
+      if (!path.isAbsolute(d)) return send(res, 400, { error: `下载目录必须是绝对路径：${d}` });
+      newMusicDir = resolveDir(d);
+    }
+
     const dirs = (Array.isArray(b.extraMusicDirs) ? b.extraMusicDirs : [])
       .map((d) => String(d).trim()).filter(Boolean);
     // 路径安全：必须是绝对路径，不允许路径穿越
     for (const d of dirs) {
       if (!path.isAbsolute(d)) return send(res, 400, { error: `路径必须是绝对路径：${d}` });
     }
+
+    CONFIG.musicDir = newMusicDir;
     CONFIG.extraMusicDirs = dirs.map(resolveDir)
       .filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
+
+    // 确保下载目录存在
+    await fsp.mkdir(CONFIG.musicDir, { recursive: true }).catch(() => {});
+
     // 持久化写入 config.json
     try {
       let raw = {};
       if (fs.existsSync(CFG_FILE)) raw = JSON.parse(fs.readFileSync(CFG_FILE, 'utf8'));
+      raw.musicDir = CONFIG.musicDir;
       raw.extraMusicDirs = CONFIG.extraMusicDirs;
       fs.writeFileSync(CFG_FILE, JSON.stringify(raw, null, 2), 'utf8');
     } catch (e) {
