@@ -1,5 +1,5 @@
 appname=XiaoaiJukebox
-version=2.1.0
+version=2.2.0
 display_name=小爱点歌台
 desc=局域网小爱音箱点歌台。扫码搜歌、排队点播、AI 续播随机电台，支持 NAS 本地曲库秒播。
 source=thirdparty
