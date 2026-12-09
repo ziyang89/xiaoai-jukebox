@@ -1569,7 +1569,7 @@ async function doSearch(){
 function artistHtmlOf(s){
   const txt = esc(s.artist || '未知歌手');
   if (!s.singerMid) return txt;
-  const first = (s.artist || '').split(' / ')[0];
+  const first = (s.artist || '').split('、')[0];
   return `<a class="arLink" data-mid="${esc(s.singerMid)}" data-name="${esc(first)}" title="看 ${esc(first)} 的热歌">${txt}</a>`;
 }
 
@@ -3478,7 +3478,7 @@ window.addEventListener('focus', () => live());
     api('/api/search?q=' + encodeURIComponent(kw)).then(function (d) {
       var list = (d && d.results) || [];
       if (!list.length) { toast('没找到可播版本：' + it.name); return; }
-      var fa = (it.artist || '').split(' / ')[0].toLowerCase();
+      var fa = (it.artist || '').split('、')[0].toLowerCase();
       var pick = null, best = -1e9;
       list.forEach(function (s) {
         var sc = 0;

@@ -658,7 +658,7 @@ async function resolveQqOnly(song) {
 
   let target = song;
   if (song.source !== 'qq' || !song.mediaMid) {
-    const hits = await qqSearch(`${song.name} ${(song.artist || '').split(' / ')[0]}`.trim(), 5);
+    const hits = await qqSearch(`${song.name} ${(song.artist || '').split('、')[0]}`.trim(), 5);
     const best = pickBest(hits, song);
     if (!best) throw new Error(`QQ 里找不到《${song.name}》`);
     target = best;
@@ -696,7 +696,7 @@ async function resolveQqOnly(song) {
 function pickBest(candidates, want) {
   if (!candidates.length) return null;
   const wantName = (want.name || '').toLowerCase().replace(/\s+/g, '');
-  const wantArtist = (want.artist || '').split(' / ')[0].toLowerCase().replace(/\s+/g, '');
+  const wantArtist = (want.artist || '').split('、')[0].toLowerCase().replace(/\s+/g, '');
   let best = null;
   let bestScore = -1;
   for (const c of candidates) {
@@ -993,7 +993,7 @@ async function miguSearch(kw, n) {
         artist: (s.singerList || [])
           .map((x) => x.name)
           .filter(Boolean)
-          .join(' / '),
+          .join('、'),
         album: String((s.album || {}).name || s.albumName || ''),
         duration: Number(s.duration) || 0,
         picUrl: String(s.img3 || s.img1 || s.albumImg || ''),
@@ -1200,7 +1200,7 @@ async function neteaseSearch(kw, n) {
       artist: (s.artists || [])
         .map((x) => x.name)
         .filter(Boolean)
-        .join(' / '),
+        .join('、'),
       album: String((s.album || {}).name || ''),
       duration: Math.round(Number(s.duration) / 1000) || 0, // 这个接口时长是毫秒
       picUrl: String((s.album || {}).picUrl || ''),
@@ -1667,7 +1667,7 @@ async function fetchChartQQ(def, n) {
           ? {
               source: 'qq',
               name: String(s.name || s.title || '').trim(),
-              artist: (s.singer || []).map((x) => x.name).filter(Boolean).join(' / '),
+              artist: (s.singer || []).map((x) => x.name).filter(Boolean).join('、'),
               album: String((s.album || {}).name || ''),
               duration: Number(s.interval) || 0,
               singerMid: (s.singer && s.singer[0] && s.singer[0].mid) || '',
@@ -1701,7 +1701,7 @@ async function fetchChartNE(def, n) {
       .map((t) => ({
         source: 'netease',
         name: String(t.name || '').trim(),
-        artist: (t.artists || []).map((x) => x.name).filter(Boolean).join(' / '),
+        artist: (t.artists || []).map((x) => x.name).filter(Boolean).join('、'),
         album: String((t.album || {}).name || ''),
         duration: Math.round(Number(t.duration) / 1000) || 0,
         picUrl: String((t.album || {}).picUrl || ''),
@@ -1969,7 +1969,7 @@ function mapQqSong(x) {
     // 封面：QQ 的封面 CDN 吃 album.mid（`T002R300x300M000<mid>.jpg`）。
     picId: String(x.album?.mid || ''),
     name: String(x.name || '').trim(),
-    artist: (x.singer || []).map((s) => s.name).join(' / '),
+    artist: (x.singer || []).map((s) => s.name).join('、'),
     // 歌手 mid：前端点歌手名要拿它去查热歌（`music.web_singer_info_svr`）
     singerMid: String((x.singer || [])[0]?.mid || ''),
     album: String(x.album?.name || ''),
@@ -1999,7 +1999,7 @@ async function qqSearchUnsigned(keyword, count = CONFIG.searchCount) {
       mediaMid: String(x.media_mid || x.songmid || ''),
       picId: String(x.albummid || ''),
         name: String(x.songname || '').trim(),
-      artist: (x.singer || []).map((s) => s.name).join(' / '),
+      artist: (x.singer || []).map((s) => s.name).join('、'),
       singerMid: String((x.singer || [])[0]?.mid || ''),
       album: String(x.albumname || ''),
       duration: Number(x.interval) || 0,
@@ -2201,7 +2201,7 @@ async function findPlayableVersion(song) {
   const key = String(song.urlId || song.id || '');
   if (!key) return null;
   const wantName = normStr(song.name);
-  const wantArtist = normStr((song.artist || '').split(' / ')[0]);
+  const wantArtist = normStr((song.artist || '').split('、')[0]);
   if (!wantName || !wantArtist) return null;
 
   // 负缓存：上一轮刚确认"没有可播版本"就别再搜了。
@@ -2212,7 +2212,7 @@ async function findPlayableVersion(song) {
     return null;
   }
 
-  const hits = await qqSearch(`${song.name} ${(song.artist || '').split(' / ')[0]}`.trim(), 10);
+  const hits = await qqSearch(`${song.name} ${(song.artist || '').split('、')[0]}`.trim(), 10);
 
   const cands = hits.filter((c) => {
     const cn = normStr(c.name);
@@ -2914,9 +2914,11 @@ async function scanLocalLibrary() {
           fromIndex++;
         } else {
           const stem = e.name.slice(0, -ext.length);
-          const parts = stem.split(' - ');
-          const artist = parts.length > 1 ? parts.slice(0, -1).join(' - ') : '';
-          const name = parts.length > 1 ? parts[parts.length - 1] : stem;
+          // QQ 音乐格式：歌手1、歌手2 - 歌名.mp3
+          // 按最后一个 " - " 拆：前面是歌手（、连接），后面是歌名
+          const lastSep = stem.lastIndexOf(' - ');
+          const artist = lastSep > 0 ? stem.slice(0, lastSep) : '';
+          const name = lastSep > 0 ? stem.slice(lastSep + 3) : stem;
           rec = {
             key: songKey({ artist, name }),
             file: full,
