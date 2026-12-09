@@ -323,14 +323,58 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 相关项目
 
-如果不合用，下面两个值得看看：
+如果这个小工具不合用，下面两个值得看看——它们比我们做得大得多：
 
-| | 🎤 小爱点歌台 | ⛴️ [TrackFerry](https://github.com/madrays/trackferry) | 🎵 [Songloft](https://github.com/songloft-org/songloft) |
-|---|---|---|---|
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<a href="https://github.com/madrays/trackferry"><img src="https://raw.githubusercontent.com/madrays/trackferry/main/docs/images/hero.webp" alt="TrackFerry" width="100%"></a>
+<h3>⛴️ TrackFerry</h3>
+<sub>掌控喇叭的神 · 家里的喇叭谁来放</sub>
+<br><br>
+<a href="https://github.com/madrays/trackferry"><img src="https://img.shields.io/github/stars/madrays/trackferry?style=flat-square&logo=github&label=Stars&labelColor=142c38&color=f8c27e" alt="TrackFerry 星标"></a>
+<img src="https://img.shields.io/badge/Go-142c38?style=flat-square&logo=go" alt="Go">
+</td>
+<td width="50%" align="center" valign="top">
+<a href="https://github.com/songloft-org/songloft"><img src="https://raw.githubusercontent.com/songloft-org/songloft/main/docs/public/social-preview.png" alt="Songloft" width="100%"></a>
+<h3>🎵 Songloft</h3>
+<sub>插件化、无广告的免费音乐服务器</sub>
+<br><br>
+<a href="https://github.com/songloft-org/songloft"><img src="https://img.shields.io/github/stars/songloft-org/songloft?style=flat-square&logo=github&label=Stars&labelColor=142c38&color=8fd3d6" alt="Songloft 星标"></a>
+<a href="https://songloft.hanxi.cc/"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-songloft.hanxi.cc-b7e4c7?style=flat-square&labelColor=142c38" alt="Songloft 文档"></a>
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+- 🗣️ 对小爱说一声就能点，听得懂歌名、歌手、歌单、收藏
+- 📚 自己接飞牛、Navidrome、Jellyfin、Emby，也能扫音乐文件夹
+- 📺 有 Android TV 端，大屏点歌、看歌词
+- 🔊 多台音箱各放各的，还能在设备之间接力
+- 🏠 接 Home Assistant，每只音箱都是一个播放器
+
+</td>
+<td valign="top">
+
+- 📚 自己就是曲库，管本地音乐，也能放视频
+- 🧩 插件随便装，功能比我们多得多
+- 📱 安卓、iOS、Windows、macOS、鸿蒙都有原生客户端
+- 📺 还有 Kodi 插件，Xbox、Apple TV 上也能听
+- 🎒 手机上不用服务器也能直接放
+
+</td>
+</tr>
+</table>
+
+怎么选？
+
+| | 🎤 小爱点歌台 | ⛴️ TrackFerry | 🎵 Songloft |
+| --- | --- | --- | --- |
 | 主要管 | 一只音箱大家一起点 | 家里的喇叭谁来放 | 一整套音乐服务器 |
-| 歌从哪来 | 在线搜索，播过的存本地 | 接飞牛/Navidrome/Jellyfin/文件夹 | 自己管本地曲库，插件扩展 |
+| 歌从哪来 | 在线搜索，播过的存到本地 | 接现成的飞牛、Navidrome、Jellyfin、Emby、文件夹，没有再去网上找 | 自己管本地曲库，插件扩展 |
 | 在哪用 | 网页，扫码就进 | 网页 + Android TV | 全平台原生客户端 + Kodi |
-| 适合 | 办公室，或一家人抢一只音箱 | 想让小爱/电视/功放乖乖听话 | 想要功能多、客户端全 |
+| 依赖 | 独立运行，直连小米云（要一个小米账号） | 独立运行，自带音箱控制 | 独立运行 |
+| 适合 | 办公室，或一家人抢一只音箱 | 想让小爱、电视、功放乖乖听话 | 想要功能多、客户端全 |
 
 ## 许可
 
