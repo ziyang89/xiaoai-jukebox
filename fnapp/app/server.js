@@ -165,6 +165,19 @@ const DEFAULT_CONFIG = {
     /** 音质：320k（默认，音箱兼容最好）| 128k | flac（体积约 5 倍，音箱不一定吃得下） */
     quality: '320k',
   },
+  /**
+   * 网易云音乐账号（扫码登录，凭据自动保存）。
+   * 登录后可取 exhigh（320k），VIP 账号可取 lossless（FLAC）。
+   * 凭据只写 <dataDir>/runtime-config.json，不落 config.json。
+   */
+  netease: {
+    /** MUSIC_U cookie，扫码成功后自动写入 */
+    musicU: '',
+    /** __csrf cookie */
+    csrf: '',
+    /** 音质：standard(128k) | higher(192k) | exhigh(320k，默认) | lossless(FLAC) */
+    quality: 'exhigh',
+  },
   /** 单源取链重试次数 */
   retry: 3,
   /** 目标码率 */
@@ -460,6 +473,7 @@ async function saveRuntimeConfig(patch) {
   await fsp.writeFile(file, JSON.stringify(deepMerge(cur, patch), null, 2), 'utf8');
   // 记住写入时刻：`qm_keyst` 约 24h 失效，前端据此提示"该重新扫码了"
   if (patch && patch.qq && patch.qq.key) qqKeySavedAt = Date.now();
+  if (patch && patch.netease && patch.netease.musicU) neteaseLoginAt = Date.now();
   log('info', `运行期配置已保存：${file}`);
   return file;
 }
@@ -1032,6 +1046,140 @@ async function miguResolve(item) {
 }
 
 // ---- 网易云（免登录公开接口：搜索 music.163.com/api/search/get/web + 取链 outer/url 302）
+
+// ---- 网易云 weapi 加密（纯 Node 内置 crypto，参照 Binaryify/NeteaseCloudMusicApi 逆向）
+const NE_AES_KEY = '0CoJUm6Qyw8W8jud';
+const NE_AES_IV  = '0102030405060708';
+const NE_RSA_MOD =
+  '00e0b509f6259df8642dbc35662901477df22677ec152b5ff68ace615bb7b725152b3ab17a876aea8a5aa76d2e417629ec4ee341f56135fccf695280104e0312ecbda92557c93870114af6c9d05c4f7f0c3685b7a46bee255932575cce10b424d813cfe4875d3e82047b97ddef52741d546b8e289dc6935b3ece0462db0a22b8e7';
+const NE_RSA_EXP = '010001';
+
+function neAes(text, key, iv) {
+  const c = crypto.createCipheriv('aes-128-cbc', key, iv);
+  return Buffer.concat([c.update(text, 'utf8'), c.final()]).toString('base64');
+}
+function neWeapi(body) {
+  const sk = crypto.randomBytes(16).toString('hex').slice(0, 16);
+  const params = neAes(neAes(JSON.stringify(body), NE_AES_KEY, NE_AES_IV), sk, NE_AES_IV);
+  // RSA：sk 反转后用公钥加密（指数 10001）
+  const skRev  = Buffer.from(sk.split('').reverse().join(''), 'utf8');
+  const modBN  = BigInt('0x' + NE_RSA_MOD);
+  const expBN  = BigInt('0x' + NE_RSA_EXP);
+  const msgBN  = BigInt('0x' + skRev.toString('hex'));
+  let r = 1n, b = msgBN % modBN, e = expBN;
+  while (e > 0n) { if (e & 1n) r = r * b % modBN; b = b * b % modBN; e >>= 1n; }
+  const encSecKey = r.toString(16).padStart(256, '0');
+  return { params, encSecKey };
+}
+
+function neCfg() { return (CONFIG && CONFIG.netease) || DEFAULT_CONFIG.netease; }
+function neteaseConfigured() { const c = neCfg(); return !!(c && c.musicU); }
+function neteaseCookie() {
+  const c = neCfg();
+  return `MUSIC_U=${c.musicU}${c.csrf ? `; __csrf=${c.csrf}` : ''}`;
+}
+function neteaseQuality() {
+  const q = neCfg().quality || 'exhigh';
+  return ['standard', 'higher', 'exhigh', 'lossless'].includes(q) ? q : 'exhigh';
+}
+const NE_BR = { standard: 128, higher: 192, exhigh: 320, lossless: 999 };
+
+/** 请求网易云 weapi 接口（带 Cookie 时走登录态） */
+async function nePost(path, body, withCookie = true) {
+  const { params, encSecKey } = neWeapi(body);
+  const form = `params=${encodeURIComponent(params)}&encSecKey=${encodeURIComponent(encSecKey)}`;
+  const headers = {
+    'User-Agent': ONLINE_UA,
+    'Content-Type': 'application/x-www-form-urlencoded',
+    Referer: 'https://music.163.com',
+    Origin: 'https://music.163.com',
+  };
+  if (withCookie && neteaseConfigured()) headers.Cookie = neteaseCookie();
+  const r = await fetch('https://music.163.com' + path, {
+    method: 'POST', headers, body: form,
+    signal: AbortSignal.timeout(onlineCfg().resolveTimeoutMs),
+  });
+  if (!r.ok) throw new Error(`网易云接口 HTTP ${r.status}`);
+  return r.json();
+}
+
+// ---- 网易云二维码登录
+let neQrSessions = new Map(); // id -> { unikey, createdAt }
+
+async function neteaseQrStart() {
+  const d = await nePost('/weapi/login/qrcode/unikey', { type: 1 }, false);
+  if (!d || !d.unikey) throw new Error('获取网易云二维码 key 失败');
+  const id = crypto.randomBytes(8).toString('hex');
+  neQrSessions.set(id, { unikey: d.unikey, createdAt: Date.now() });
+  // 二维码内容：手机网易云 App 扫这个 URL
+  const qrUrl = `https://music.163.com/login?codekey=${d.unikey}`;
+  // 用项目内置的 qrcode 生成 SVG
+  const qr = require('./lib/qrcode.js')(0, 'M');
+  qr.addData(qrUrl, 'Byte'); qr.make();
+  const n = qr.getModuleCount(); const quiet = 4; const total = n + quiet * 2;
+  const parts = [];
+  for (let row = 0; row < n; row++) {
+    let col = 0;
+    while (col < n) {
+      if (!qr.isDark(row, col)) { col++; continue; }
+      let run = 1;
+      while (col + run < n && qr.isDark(row, col + run)) run++;
+      parts.push(`M${col + quiet},${row + quiet}h${run}v1h-${run}z`);
+      col += run;
+    }
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="200" height="200">`
+    + `<rect width="${total}" height="${total}" fill="#fff"/>`
+    + `<path fill="#000" d="${parts.join('')}"/></svg>`;
+  return { id, qrSvg: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, expiresInSec: 180 };
+}
+
+async function neteaseQrPoll(id) {
+  const sess = neQrSessions.get(id);
+  if (!sess) return { state: 'expired' };
+  if (Date.now() - sess.createdAt > 180000) { neQrSessions.delete(id); return { state: 'expired' }; }
+
+  const d = await nePost(
+    `/weapi/login/qrcode/client/login?key=${encodeURIComponent(sess.unikey)}&type=1`, {}, false
+  ).catch(() => null);
+  if (!d) return { state: 'waiting' };
+
+  if (d.code === 803) {
+    // 登录成功：从 Set-Cookie 拿凭据
+    // nePost 用 fetch，需要重新发一次带 response 的请求来拿 cookie
+    const { params, encSecKey } = neWeapi({ key: sess.unikey, type: 1 });
+    const form = `params=${encodeURIComponent(params)}&encSecKey=${encodeURIComponent(encSecKey)}`;
+    const r = await fetch(`https://music.163.com/weapi/login/qrcode/client/login?key=${encodeURIComponent(sess.unikey)}&type=1`, {
+      method: 'POST',
+      headers: { 'User-Agent': ONLINE_UA, 'Content-Type': 'application/x-www-form-urlencoded',
+        Referer: 'https://music.163.com' },
+      body: form,
+      signal: AbortSignal.timeout(8000),
+    });
+    const setCookies = r.headers.getSetCookie ? r.headers.getSetCookie() : [];
+    let musicU = '', csrf = '';
+    for (const c of setCookies) {
+      const mu = c.match(/MUSIC_U=([^;]+)/); if (mu) musicU = mu[1];
+      const cs = c.match(/__csrf=([^;]+)/);  if (cs) csrf  = cs[1];
+    }
+    if (!musicU) {
+      // Node 18 以下 getSetCookie 可能不存在，尝试 get
+      const raw = r.headers.get('set-cookie') || '';
+      const mu2 = raw.match(/MUSIC_U=([^;,]+)/); if (mu2) musicU = mu2[1];
+      const cs2 = raw.match(/__csrf=([^;,]+)/);  if (cs2) csrf  = cs2[1];
+    }
+    neQrSessions.delete(id);
+    if (!musicU) return { state: 'ok', warn: '已确认但未能提取 MUSIC_U，请稍后再试' };
+
+    await saveRuntimeConfig({ netease: { musicU, csrf } });
+    CONFIG.netease = { ...CONFIG.netease, musicU, csrf };
+    log('info', '网易云登录成功，凭据已保存');
+    return { state: 'ok', configured: true };
+  }
+  if (d.code === 802) return { state: 'scanned' };
+  if (d.code === 800) { neQrSessions.delete(id); return { state: 'expired' }; }
+  return { state: 'waiting' };
+}
 async function neteaseSearch(kw, n) {
   const url =
     'https://music.163.com/api/search/get/web?s=' +
@@ -1064,8 +1212,31 @@ async function neteaseSearch(kw, n) {
 async function neteaseResolve(item) {
   const id = String(item.urlId || item.id || '');
   if (!id) throw new Error('网易云缺少歌曲 id');
-  // outer/url 对免费歌 302 到 mp3 CDN；VIP/无版权 404 或 200 HTML 提示页。
-  // 必须 redirect:'manual' —— 自动跟随会一路把 10MB mp3 读进内存。
+
+  // 有登录态 → 走 weapi 高音质接口
+  if (neteaseConfigured()) {
+    const level = neteaseQuality();
+    try {
+      const d = await nePost('/weapi/song/enhance/player/url/v1', {
+        ids: `[${id}]`, level, encodeType: 'mp3',
+        csrf_token: neCfg().csrf || '',
+      });
+      const info = d && Array.isArray(d.data) ? d.data[0] : null;
+      const url = info && info.url;
+      if (url) {
+        const br = info.br ? Math.round(info.br / 1000) : NE_BR[level] || 128;
+        return { url, br, quality: level, claimedSec: Number(item.duration) || 0 };
+      }
+      // url 为 null：VIP 歌但账号无权益，或已下架
+      if (info && info.code === 404) throw onlineFail('网易云无版权/下架', true);
+      log('debug', `网易云登录态取链失败（id=${id} code=${info && info.code}），回退免费通道`);
+    } catch (e) {
+      if (e.permanent) throw e;
+      log('debug', `网易云 weapi 取链出错：${e.message}，回退免费通道`);
+    }
+  }
+
+  // 无登录态 / weapi 失败 → outer/url 302 免费通道（128k）
   const url = 'https://music.163.com/song/media/outer/url?id=' + encodeURIComponent(id) + '.mp3';
   const ac = new AbortController();
   const ms = Math.max(800, onlineCfg().resolveTimeoutMs);
@@ -5287,6 +5458,8 @@ function queueSnapshot() {
     overtimeGraceSec: Math.max(0, Number(state.cfg.overtimeGraceSec) || 12),
     /** QQ 自建音源状态（是否已配、音质、最近一次失败原因；绝不含凭据） */
     qq: qqStatus(),
+    /** 网易云账号状态 */
+    netease: { configured: neteaseConfigured(), quality: neteaseQuality() },
 
     // 首次配置引导（只暴露"是否已配"，绝不回传密码）
     needSetup: !(state.cfg.engine.username && state.cfg.engine.password),
@@ -7718,6 +7891,68 @@ async function handle(req, res) {
     }
   }
 
+  // ---- 网易云账号管理（扫码登录 / 清除 / 状态）
+  if (p === '/api/admin/netease' && req.method === 'GET') {
+    const c = neCfg();
+    return send(res, 200, {
+      configured: neteaseConfigured(),
+      quality: neteaseQuality(),
+      loginAgeHours: neteaseLoginAt ? Math.round((Date.now() - neteaseLoginAt) / 360000) / 10 : null,
+    });
+  }
+
+  if (p === '/api/admin/netease' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+    if (b.clear) {
+      const file = runtimeCfgFile(CONFIG);
+      let cur = {};
+      try { if (fs.existsSync(file)) cur = JSON.parse(await fsp.readFile(file, 'utf8')); } catch {}
+      delete cur.netease;
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      await fsp.writeFile(file, JSON.stringify(cur, null, 2), 'utf8');
+      CONFIG.netease = { ...DEFAULT_CONFIG.netease };
+      neteaseLoginAt = 0;
+      log('warn', '网易云凭据已清除');
+      return send(res, 200, { ok: true, cleared: true });
+    }
+    if (b.quality) {
+      const q = String(b.quality);
+      if (!['standard', 'higher', 'exhigh', 'lossless'].includes(q))
+        return send(res, 400, { error: 'quality 只能是 standard/higher/exhigh/lossless' });
+      await saveRuntimeConfig({ netease: { quality: q } });
+      CONFIG.netease = { ...CONFIG.netease, quality: q };
+      return send(res, 200, { ok: true, quality: q });
+    }
+    return send(res, 400, { error: '没有要改的内容' });
+  }
+
+  if (p === '/api/admin/netease/qr' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+    try {
+      const r = await neteaseQrStart();
+      log('info', '已生成网易云登录二维码');
+      return send(res, 200, { ok: true, ...r });
+    } catch (e) {
+      log('warn', `网易云二维码生成失败：${e.message}`);
+      return send(res, 502, { error: `二维码生成失败：${e.message}` });
+    }
+  }
+
+  if (p === '/api/admin/netease/qr/poll' && req.method === 'GET') {
+    if (!requireAdmin(req, res, null)) return;
+    const id = String(u.searchParams.get('id') || '');
+    if (!id) return send(res, 400, { error: '缺少 id' });
+    try {
+      const r = await neteaseQrPoll(id);
+      return send(res, 200, r);
+    } catch (e) {
+      log('warn', `网易云扫码轮询失败：${e.message}`);
+      return send(res, 502, { state: 'error', error: e.message });
+    }
+  }
+
   // 管理员：看当前昵称被谁占着
   if (p === '/api/admin/nicks' && req.method === 'POST') {
     const b = await readBody(req);
@@ -8273,6 +8508,7 @@ let CONFIG;
  * 必须在 loadConfig()（main 里调用）之前就有定义，否则 TDZ 会炸。
  */
 let qqKeySavedAt = 0;
+let neteaseLoginAt = 0;
 
 async function main() {
   CONFIG = loadConfig();

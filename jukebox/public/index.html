@@ -1021,6 +1021,29 @@
       </div>
       <div class="msg" id="amQQMsg"></div>
     </div>
+    <button class="linkbtn" id="amNEBtn" style="display:none">🎵 网易云账号</button>
+    <div id="amNE" style="display:none">
+      <div class="qqstate" id="amNEState">—</div>
+      <select id="amNEQ">
+        <option value="exhigh">320k（推荐，音箱兼容最好）</option>
+        <option value="standard">128k（省空间）</option>
+        <option value="higher">192k</option>
+        <option value="lossless">FLAC 无损（需要黑胶会员）</option>
+      </select>
+      <div class="qrsect">
+        <button class="ghost" id="amNEQrBtn" style="width:100%;height:40px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);font-size:13px;font-weight:600">📱 扫码登录网易云（会员歌播不了就点这里）</button>
+        <div class="qrbox" id="amNEQrBox" style="display:none">
+          <img id="amNEQrImg" alt="网易云登录二维码" style="width:160px;height:160px;border-radius:8px">
+          <div class="qrstat" id="amNEQrStat">正在生成二维码…</div>
+          <button class="linkbtn" id="amNEQrRetry">重新生成</button>
+        </div>
+      </div>
+      <div class="row three">
+        <button class="ghost" id="amNEClear">清除</button>
+        <button class="ghost" id="amNEQSave">保存音质</button>
+      </div>
+      <div class="msg" id="amNEMsg"></div>
+    </div>
     <button class="linkbtn" id="amRadioBtn" style="display:none">🎲 随机电台</button>
     <div id="amRadio" style="display:none">
       <div class="qqstate" id="amRadioState">—</div>
@@ -1734,6 +1757,7 @@ async function refresh(){
     if (typeof d.volume === 'number' && !volDirty) paintVol(d.volume);
     // 管理员弹层里的音源面板开着就跟着刷新状态
     if ($('amQQ').style.display !== 'none') paintQQ();
+    if ($('amNE').style.display !== 'none') paintNE();
     if ($('amRadio').style.display !== 'none') paintRadio();
   } catch {
     if ($('dot').className !== 'dot off') $('dot').className = 'dot off';
@@ -2366,6 +2390,11 @@ async function openAdminModal(){
   $('amQQ').style.display = 'none';
   $('amQQMsg').textContent = '';
   qrHide();
+  // 网易云账号
+  $('amNEBtn').style.display = configured ? '' : 'none';
+  $('amNE').style.display = 'none';
+  $('amNEMsg').textContent = '';
+  neQrHide();
   // 随机电台也是"要不要让它在没人点歌时自己响"的场控开关
   $('amRadioBtn').style.display = configured ? '' : 'none';
   $('amRadio').style.display = 'none';
@@ -2509,6 +2538,114 @@ $('amQQQrBtn').onclick = () => {
   qrStart();
 };
 $('amQQQrRetry').onclick = () => qrStart();
+
+// ---------- 网易云账号（管理员区）----------
+let neQrTimer = null;
+let neQrCount = 0;
+
+function neQrHide() {
+  if (neQrTimer) { clearTimeout(neQrTimer); neQrTimer = null; }
+  if ($('amNEQrBox')) $('amNEQrBox').style.display = 'none';
+}
+function neQrStat(msg, err) {
+  const el = $('amNEQrStat');
+  if (el) el.textContent = msg;
+  if (err && $('amNEMsg')) $('amNEMsg').textContent = msg;
+}
+
+function paintNE() {
+  const ne = (LAST && LAST.netease) || {};
+  const cfg = ne.configured;
+  const st = $('amNEState');
+  if (!st) return;
+  if (cfg) {
+    const q = ne.quality || 'exhigh';
+    const qmap = { standard:'128k', higher:'192k', exhigh:'320k', lossless:'FLAC' };
+    st.textContent = `✅ 已登录 · ${qmap[q] || q}`;
+    if ($('amNEQ')) $('amNEQ').value = q;
+  } else {
+    st.textContent = '未登录 —— 只能播免费歌（128k）';
+  }
+}
+
+$('amNEBtn').onclick = () => {
+  const pin = $('amPin').value.trim();
+  if (pin.length < 4) { $('amMsg').textContent = '先填上面的口令，再点这里'; return; }
+  $('amMsg').textContent = '';
+  const box = $('amNE');
+  box.style.display = box.style.display === 'none' ? '' : 'none';
+  if (box.style.display !== 'none') paintNE();
+};
+
+$('amNEQSave').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amNEMsg');
+  const q = $('amNEQ').value;
+  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
+  try {
+    await post('/api/admin/netease', { pin, quality: q });
+    msg.textContent = '✅ 音质已保存';
+    if (LAST && LAST.netease) LAST.netease.quality = q;
+    paintNE();
+  } catch (e) { msg.textContent = '❌ ' + e.message; }
+};
+
+$('amNEClear').onclick = async () => {
+  const pin = $('amPin').value.trim();
+  const msg = $('amNEMsg');
+  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
+  if (!confirm('清除网易云登录凭据？之后只能播免费歌（128k）。')) return;
+  try {
+    await post('/api/admin/netease', { pin, clear: true });
+    msg.textContent = '✅ 已清除';
+    if (LAST && LAST.netease) LAST.netease.configured = false;
+    paintNE();
+  } catch (e) { msg.textContent = '❌ ' + e.message; }
+};
+
+async function neQrStart() {
+  const pin = $('amPin').value.trim();
+  const msg = $('amNEMsg');
+  if (msg) msg.textContent = '';
+  if (pin.length < 4) { if (msg) msg.textContent = '先填上面的口令，再点这里'; return; }
+  neQrHide();
+  $('amNEQrBox').style.display = '';
+  neQrStat('正在生成二维码…');
+  $('amNEQrImg').removeAttribute('src');
+  try {
+    const r = await post('/api/admin/netease/qr', { pin });
+    $('amNEQrImg').src = r.qrSvg;
+    neQrStat('用手机网易云 App 扫码，并在手机上确认登录');
+    neQrCount = 0;
+    neQrPoll(r.id, pin);
+  } catch (e) { neQrStat('❌ ' + e.message, true); }
+}
+
+function neQrPoll(id, pin) {
+  const step = async () => {
+    neQrCount++;
+    if (neQrCount > 90) { neQrStat('二维码已超时，点「重新生成」再来一次', true); return; }
+    try {
+      const d = await api('/api/admin/netease/qr/poll?id=' + encodeURIComponent(id), {
+        headers: { 'x-admin-pin': pin },
+      });
+      if (d.state === 'ok') {
+        neQrStat(d.configured ? '✅ 登录成功，凭据已保存' : '⚠️ 登录成功但未能提取凭据，请重试');
+        if (LAST && LAST.netease) { LAST.netease.configured = d.configured; paintNE(); }
+        setTimeout(neQrHide, 3000);
+        return;
+      }
+      if (d.state === 'expired') { neQrStat('二维码已过期，点「重新生成」', true); return; }
+      if (d.state === 'error')   { neQrStat('❌ ' + (d.error || '登录失败'), true); return; }
+      neQrStat(d.state === 'scanned' ? '已扫码，请在手机上点「确认登录」' : '等待扫码…');
+      neQrTimer = setTimeout(step, 2000);
+    } catch (e) { neQrStat('❌ ' + e.message, true); }
+  };
+  neQrTimer = setTimeout(step, 1200);
+}
+
+$('amNEQrBtn').onclick = () => neQrStart();
+$('amNEQrRetry').onclick = () => neQrStart();
 
 // ---------- 随机电台（管理员区）----------
 // 队列播空时自动从 NAS 曲库随机挑一首接着放。
