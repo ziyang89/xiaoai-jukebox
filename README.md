@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.3.6-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.3.7-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -315,11 +315,11 @@ node tests/converge-track.js    # 跨曲状态不污染、残留进度不吃钩
 node tests/ui-check.js          # 前端结构断言
 ```
 
-全量 45 个脚本与真机验收脚本见 [`jukebox/README.md`](jukebox/README.md) 第六节。
+全量 47 个脚本与真机验收脚本见 [`jukebox/README.md`](jukebox/README.md) 第六节。
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.2.9（2026-12-10）**：移除在线榜单、新增飞牛目录授权引导、加强文件和诊断接口鉴权，保留独立浏览器入口、访客点歌和随机电台。Docker 构建文件与飞牛应用源码同步更新，签名 FPK 见 GitHub Releases。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.3.7（2026-12-10）**：曲库改为递归扫描子目录并支持多音乐目录；曲目识别改成「标签优先 + 文件名双向判别」，`歌手 - 歌名` 与 `歌名 - 歌手` 两种写法都能认对，旧曲库自动修正；授权音乐目录后刷新页面即生效，不用重启；播放按音箱能力分流 —— `flac` 原样直通保住无损，ALAC/WAV 转 FLAC，音箱放不出时自动降级重推。Docker 构建文件与飞牛应用源码同步更新，签名 FPK 见 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases)。
 
 ## 致谢
 

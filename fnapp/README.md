@@ -8,7 +8,7 @@
 
 ### 方式一：直接用预构建的 .fpk
 
-1. 从 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载已签名的 `XiaoaiJukebox-2.2.9.fpk`（或从源码构建，见下方）
+1. 从 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载已签名的 `XiaoaiJukebox-2.3.7.fpk`（或从源码构建，见下方）
 2. 打开飞牛 Web 界面 → **应用中心** → 右上角「本地安装」→ 选择 `.fpk` 文件
 3. 安装向导中确认依赖（`Node.js v22` 已安装则直接下一步）
 4. 选存储卷（vol1）→ 完成安装
