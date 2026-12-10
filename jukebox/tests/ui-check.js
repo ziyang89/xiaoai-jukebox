@@ -7,17 +7,19 @@ const { execFileSync } = require('child_process');
 const file = path.join(__dirname, '..', 'public', 'index.html');
 const html = fs.readFileSync(file, 'utf8');
 
-const m = html.match(/<script>([\s\S]*?)<\/script>/);
-if (!m) {
+const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+if (!scripts.length) {
   console.log('❌ 没找到 <script> 段');
   process.exit(1);
 }
 
 const tmp = path.join(__dirname, '_tmp-ui.js');
-fs.writeFileSync(tmp, m[1], 'utf8');
 try {
-  execFileSync(process.execPath, ['--check', tmp], { stdio: 'pipe' });
-  console.log('✅ 前端内联 JS 语法 OK（' + m[1].length + ' 字符）');
+  for (const script of scripts) {
+    fs.writeFileSync(tmp, script[1], 'utf8');
+    execFileSync(process.execPath, ['--check', tmp], { stdio: 'pipe' });
+  }
+  console.log('✅ 全部 ' + scripts.length + ' 段前端内联 JS 语法 OK');
 } catch (e) {
   console.log('❌ 前端 JS 语法错误：\n' + (e.stderr ? e.stderr.toString() : e.message));
   process.exit(1);
@@ -60,20 +62,12 @@ push('点歌手走独立接口 /api/singer/songs', /\/api\/singer\/songs/.test(j
 push('热歌列表复用同一套行渲染（rowHtml/renderSongList）',
   /function rowHtml\(/.test(js) && /function renderSongList\(/.test(js));
 
-// 扫码登录 + 凭据时效提示（2026-10-29：qm_keyst 约 24h 失效）
-push('QQ 面板有「扫码登录」按钮与二维码容器',
-  /id="amQQQrBtn"/.test(html) && /id="amQQQrImg"/.test(html) && /id="amQQQrBox"/.test(html));
-push('二维码容器默认隐藏（点按钮才出现）',
-  /id="amQQQrBox"[^>]*style="display:none"/.test(html));
-push('二维码有白底（深色页里不留白扫不动）',
-  /\.qrbox img\{[^}]*background:#fff/.test(html));
-push('扫码走 /api/admin/qq/qr + 轮询接口',
-  /\/api\/admin\/qq\/qr/.test(js) && /\/api\/admin\/qq\/qr\/poll/.test(js));
-push('轮询带 x-admin-pin 头（GET 没有 body）', /'x-admin-pin': pin/.test(js));
-push('轮询有次数上限（不会无限打）', /qrCount > 90/.test(js));
-push('面板收起/关闭时停轮询', /function qrHide\(/.test(js) && /qrHide\(\)/.test(js));
-push('凭据年龄会显示在状态里（超过 20h 提示重新扫码）',
-  /keyAgeHours/.test(js) && /keyStale/.test(js));
+// QQ 失效扫码入口移除，网易云保留扫码登录。
+push('QQ 扫码入口已移除', !/id="amQQQrBtn"|id="amQQQrBox"/.test(html));
+push('网易云保留扫码登录和重新生成入口',
+  ['amNEQrBtn', 'amNEQrBox', 'amNEQrImg', 'amNEQrRetry'].every(id => html.includes(`id="${id}"`))
+  && /\$\('amNEQrBtn'\)\.onclick/.test(js) && /\$\('amNEQrRetry'\)\.onclick/.test(js));
+push('QQ 凭据年龄会显示在状态里', /keyAgeHours/.test(js) && /keyStale/.test(js));
 push('曲库排序条存在且四种排序都在',
   /id="libSort"/.test(html)
   && ['recent', 'plays', 'added', 'name'].every((s) => new RegExp(`data-sort="${s}"`).test(html)));
@@ -157,9 +151,9 @@ push('header 带 position:relative（窄屏 body 变 block 后 flex item 的 z-i
 push('音量图标随档位变（0 静音 / <50 小 / ≥50 大）',
   /'🔇' : \(shown < 50 \? '🔈' : '🔊'\)/.test(js));
 push('管理员入口挪进右上角设置卡（#setupCard 内 #btnAdmin）',
-  /id="setupCard"[\s\S]*?id="btnAdmin"[\s\S]*?<\/div>\s*<\/div>/.test(html));
+  /id="setupCard"[\s\S]*?id="adminCardLogin"[\s\S]*?id="adminCardLogout"/.test(html));
 push('管理员解锁态在设置卡里可见（按钮文案 + #amStat）',
-  /const on = !!adminPin;[\s\S]{0,320}?\$\('amStat'\)/.test(js));
+  /id="adminStatusBadge"/.test(html) && /id="adminCardLogout"/.test(html) && /已登录/.test(html));
 push('投票切歌只剩「正在播放」卡片一个按钮（底栏那个删干净）',
   !/\$\('btnSkip'\)/.test(js) && /\$\('skipCnt'\)/.test(js) === false
   && (js.match(/\$\('btnVoteSkip'\)\.onclick/g) || []).length === 1);

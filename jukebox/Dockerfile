@@ -3,6 +3,7 @@
 FROM node:22-alpine
 
 LABEL org.opencontainers.image.title="xiaoai-jukebox"
+LABEL org.opencontainers.image.version="2.2.9"
 LABEL org.opencontainers.image.description="局域网小爱音箱点歌台：搜索 / 队列 / 自动续播"
 
 # tzdata 让日志时间正确

@@ -29,7 +29,7 @@ const qrcode = require('./lib/qrcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.2.0';
+const VERSION = '2.2.9';
 
 /** 音源：只有自建 QQ 源（2026-10-29 起 GD Studio 聚合源已彻底移除） */
 
@@ -1574,158 +1574,6 @@ async function resolveFromSource(src, song) {
   return { ...r, source: src, matched: item, probed: true, probedSec: p.sec };
 }
 
-// ---------------------------------------------------------------- 榜单（QQ + 网易云公开榜）
-/**
- * trackferry 式「不知道听什么」入口：四张 QQ 巅峰榜 + 四张网易云官方榜。
- * 点榜单里的歌 = 前端拿「歌名 + 歌手」走一遍 /api/search 挑最像的版本入队，
- * 等于复用五源瀑布 + 取链探测 + 判死黑名单 —— 榜单本身只是个关键词来源，不承担取链。
- * 酷狗/酷我的榜单接口有防护（Access Deny / illegal），不硬碰 —— 2026-12-07 实测。
- * 缓存：内存 Map + <dataDir>/charts-cache.json，TTL 6h（榜单每日更新，够用）。
- */
-const CHART_DEFS = [
-  { key: 'qq-hot', src: 'qq', label: '热歌榜', qqTopId: 26 },
-  { key: 'qq-pop', src: 'qq', label: '流行指数', qqTopId: 4 },
-  { key: 'qq-rush', src: 'qq', label: '飙升榜', qqTopId: 62 },
-  { key: 'qq-new', src: 'qq', label: '新歌榜', qqTopId: 27 },
-  { key: 'ne-hot', src: 'netease', label: '热歌榜', neId: 3778678 },
-  { key: 'ne-rush', src: 'netease', label: '飙升榜', neId: 19723756 },
-  { key: 'ne-new', src: 'netease', label: '新歌榜', neId: 3779629 },
-  { key: 'ne-orig', src: 'netease', label: '原创榜', neId: 2884035 },
-];
-const chartCache = new Map(); // key -> { fetchedAt, label, items }
-const CHART_TTL_MS = 6 * 60 * 60 * 1000;
-let chartCacheLoaded = false;
-
-function chartFile() {
-  // CONFIG 在测试环境（require 后没起服务）可能是 undefined —— 依次退到 env / 默认值
-  const dir = (CONFIG && CONFIG.dataDir) || process.env.JB_DATA_DIR || DEFAULT_CONFIG.dataDir;
-  return path.join(resolveDir(dir), 'charts-cache.json');
-}
-
-function ensureChartCache() {
-  if (chartCacheLoaded) return;
-  chartCacheLoaded = true;
-  try {
-    const d = JSON.parse(fs.readFileSync(chartFile(), 'utf8'));
-    if (d && typeof d === 'object') {
-      for (const [k, v] of Object.entries(d)) {
-        if (v && Array.isArray(v.items)) {
-          chartCache.set(k, { fetchedAt: Number(v.fetchedAt) || 0, label: v.label, items: v.items });
-        }
-      }
-    }
-  } catch (_) {
-    /* 没有缓存文件很正常 */
-  }
-}
-
-function saveChartCache() {
-  try {
-    const o = {};
-    for (const [k, v] of chartCache) o[k] = { fetchedAt: v.fetchedAt, label: v.label, items: v.items };
-    fs.writeFileSync(chartFile(), JSON.stringify(o));
-  } catch (e) {
-    log('warn', `榜单缓存写盘失败：${e.message}`);
-  }
-}
-
-async function fetchChartQQ(def, n) {
-  const body = JSON.stringify({
-    comm: { ct: 24, cv: 0 },
-    topList: {
-      module: 'musicToplist.ToplistInfoServer',
-      method: 'GetDetail',
-      param: { topId: def.qqTopId, offset: 0, num: n, period: '' },
-    },
-  });
-  const text = await withTimeout(
-    fetch('https://u.y.qq.com/cgi-bin/musicu.fcg?format=json', {
-      method: 'POST',
-      headers: {
-        'User-Agent': ONLINE_UA,
-        Referer: 'https://y.qq.com',
-        'Content-Type': 'application/json',
-      },
-      body,
-    }).then((r) => r.text()),
-    onlineCfg().resolveTimeoutMs,
-    'QQ榜单'
-  );
-  const d = JSON.parse(text);
-  const data = (((d || {}).topList || {}).data || {}).data || {};
-  // 优先 songInfoList（带 interval 时长）；QQ 风控时这个字段会变空，
-  // 但 data.song（rank/title/singerName/albumMid/cover）通常还在 —— 用它兜底，缺时长就不显示。
-  const rich = Array.isArray(data.songInfoList) ? data.songInfoList : [];
-  const list = rich.length
-    ? rich
-    : (Array.isArray(data.song) ? data.song : []);
-  return {
-    label: data.title || def.label,
-    items: list
-      .map((s) =>
-        rich.length
-          ? {
-              source: 'qq',
-              name: String(s.name || s.title || '').trim(),
-              artist: (s.singer || []).map((x) => x.name).filter(Boolean).join('、'),
-              album: String((s.album || {}).name || ''),
-              duration: Number(s.interval) || 0,
-              singerMid: (s.singer && s.singer[0] && s.singer[0].mid) || '',
-              picId: (s.album && s.album.mid) || '',
-            }
-          : {
-              source: 'qq',
-              name: String(s.title || '').trim(),
-              artist: String(s.singerName || ''),
-              album: '',
-              duration: 0,
-              singerMid: String(s.singerMid || ''),
-              picId: String(s.albumMid || ''),
-            }
-      )
-      .filter((x) => x.name),
-  };
-}
-
-async function fetchChartNE(def, n) {
-  const url = 'https://music.163.com/api/playlist/detail?id=' + def.neId + '&n=' + n;
-  const d = JSON.parse(
-    await onlineGet(url, { headers: { Referer: 'https://music.163.com' }, timeoutMs: onlineCfg().resolveTimeoutMs })
-  );
-  const p = (d || {}).result || {};
-  const tracks = Array.isArray(p.tracks) ? p.tracks : [];
-  return {
-    label: p.name || def.label,
-    items: tracks
-      .slice(0, n)
-      .map((t) => ({
-        source: 'netease',
-        name: String(t.name || '').trim(),
-        artist: (t.artists || []).map((x) => x.name).filter(Boolean).join('、'),
-        album: String((t.album || {}).name || ''),
-        duration: Math.round(Number(t.duration) / 1000) || 0,
-        picUrl: String((t.album || {}).picUrl || ''),
-      }))
-      .filter((x) => x.name),
-  };
-}
-
-async function getChart(key) {
-  const def = CHART_DEFS.find((x) => x.key === String(key || ''));
-  if (!def) throw new Error('不认识的榜单 ' + key);
-  ensureChartCache();
-  const hit = chartCache.get(key);
-  if (hit && hit.items.length && Date.now() - hit.fetchedAt < CHART_TTL_MS) {
-    return { key, src: def.src, label: hit.label || def.label, fetchedAt: hit.fetchedAt, items: hit.items, cached: true };
-  }
-  const r = def.src === 'qq' ? await fetchChartQQ(def, 100) : await fetchChartNE(def, 100);
-  const items = r.items.map((it) => ({ ...it, local: !!findLocal(it) }));
-  const entry = { fetchedAt: Date.now(), label: r.label, items };
-  chartCache.set(key, entry);
-  saveChartCache();
-  return { key, src: def.src, label: r.label || def.label, fetchedAt: entry.fetchedAt, items, cached: false };
-}
-
 // ---------------------------------------------------------------- QQ 音乐（自建源）
 /**
  * 为什么要有这一段
@@ -2898,12 +2746,14 @@ async function scanLocalLibrary() {
 
   for (const scanDir of allDirs) {
     try {
+      FILE_POLICY.check(scanDir, { directory: true });
       const entries = await fsp.readdir(scanDir, { withFileTypes: true });
       for (const e of entries) {
         if (!e.isFile()) continue;
         const ext = path.extname(e.name).toLowerCase();
         if (!AUDIO_EXTS.includes(ext)) continue;
         const full = path.join(scanDir, e.name);
+        FILE_POLICY.check(full);
         const st = await fsp.stat(full).catch(() => null);
         if (!st || st.size <= 8192) continue; // 碎文件 / .part 残渣不进库
 
@@ -3187,7 +3037,8 @@ async function fetchQqCover(id, { timeoutMs = 12000 } = {}) {
     });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const buf = Buffer.from(await r.arrayBuffer());
-    if (!buf.length) throw new Error('empty');
+    const type = r.headers.get('content-type') || '';
+    if (!buf.length || (type && !type.toLowerCase().startsWith('image/'))) throw new Error('not an image');
     await fsp.mkdir(coverDir(), { recursive: true }).catch(() => {});
     await fsp.writeFile(coverFileOf(id), buf).catch(() => {});
     coverMissAt.delete(id);
@@ -3392,6 +3243,52 @@ async function fetchCoverPicId(rec) {
   return '';
 }
 
+/** 网易云免登录搜索提供专辑图片 URL；回退时写入本地封面缓存，失败返回 null。 */
+async function fetchNeteaseCover(rec, { timeoutMs = 9000 } = {}) {
+  const keyword = [rec.artist, rec.name].filter(Boolean).join(' ').trim();
+  if (!keyword) return null;
+  try {
+    const matches = await neteaseSearch(keyword, 8);
+    const norm = (v) => String(v || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+    const wantName = norm(rec.name);
+    const wantArtist = norm(rec.artist);
+    const hit = matches
+      .filter((x) => x.picUrl && wantName && (norm(x.name) === wantName || norm(x.name).includes(wantName) || wantName.includes(norm(x.name))))
+      .sort((a, b) => Number(norm(b.artist) === wantArtist) - Number(norm(a.artist) === wantArtist))[0];
+    if (!hit) return null;
+    const r = await fetch(hit.picUrl, {
+      headers: { 'User-Agent': CONFIG.userAgent, Referer: 'https://music.163.com/' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!r.ok) return null;
+    const data = Buffer.from(await r.arrayBuffer());
+    const type = r.headers.get('content-type') || '';
+    if (!data.length || (type && !type.toLowerCase().startsWith('image/'))) return null;
+    const ext = /png/i.test(type) ? 'png' : /webp/i.test(type) ? 'webp' : 'jpg';
+    const dir = path.join(CONFIG.dataDir, 'covers');
+    await fsp.mkdir(dir, { recursive: true }).catch(() => {});
+    await fsp.writeFile(path.join(dir, `${rec.key}.${ext}`), data).catch(() => {});
+    rec.picUrl = hit.picUrl;
+    rec.picSource = 'netease';
+    return { data, mime: type || 'image/jpeg' };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchAutoTrackCover(name, artist) {
+  const rec = { name: String(name || '').trim(), artist: String(artist || '').trim(), key: songKey({ name, artist }) };
+  if (!rec.name) return null;
+  try {
+    const pid = await fetchCoverPicId(rec);
+    if (pid) {
+      const image = await fetchQqCover(pid);
+      if (image) return { data: image, mime: 'image/jpeg' };
+    }
+  } catch { /* QQ miss/failure -> try NetEase */ }
+  return fetchNeteaseCover(rec);
+}
+
 /**
  * 本地文件没有内嵌封面时（典型：QQ 下的 MP3 是纯音频），用「歌手 + 歌名」回查一次
  * QQ 搜索拿 album.mid，存进索引后长期复用。
@@ -3420,6 +3317,7 @@ async function ensureLocalCoverPicId(rec) {
 async function serveLocalCover(res, key, allowBackfill = false) {
   const rec = LIB.get(key);
   if (!rec || !rec.file) return send(res, 404, { error: 'no cover' });
+  try { FILE_POLICY.check(rec.file); } catch { return send(res, 403, { error: '文件不在授权目录内' }); }
   const dir = path.join(CONFIG.dataDir, 'covers');
   // ① 之前抽出来的封面文件（最快）
   for (const e of ['jpg', 'png', 'webp', 'gif']) {
@@ -3448,8 +3346,19 @@ async function serveLocalCover(res, key, allowBackfill = false) {
   // ③ 没有内嵌图 → 用 album.mid 取 QQ 专辑图（QQ 下的 mp3 属于这种）
   //    已有 picId（回填过的）直接命中磁盘缓存；没有才按需回查一次。
   //    ⚠️ 按需回查必须门控：曲库列表一次加载上百行，逐行回查会把搜索接口打到限流。
-  const picId = rec.picId || (allowBackfill ? await ensureLocalCoverPicId(rec) : '');
-  if (picId) return proxyQqCover(res, picId);
+  let picId = rec.picId || '';
+  if (allowBackfill && !picId) picId = await ensureLocalCoverPicId(rec);
+  if (picId) {
+    const qq = await fetchQqCover(picId);
+    if (qq) return send(res, 200, qq, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public,max-age=2592000' });
+  }
+  if (allowBackfill) {
+    const fallback = await fetchNeteaseCover(rec);
+    if (fallback) {
+      saveLibraryIndex();
+      return send(res, 200, fallback.data, { 'Content-Type': fallback.mime, 'Cache-Control': 'public,max-age=2592000' });
+    }
+  }
   return send(res, 404, { error: 'no cover' });
 }
 
@@ -3701,7 +3610,7 @@ function libraryList({ q = '', limit = 200, offset = 0, sort = 'recent' } = {}) 
       lastPlayedAt: r.lastPlayedAt || 0,
       plays: r.plays || 0,
       origin: r.origin,
-      streamUrl: `${publicBase()}/audio/${r.key}.${r.ext}`,
+      streamUrl: process.env.JB_SECURE_FILES === '1' ? '' : audioUrl(`${r.key}.${r.ext}`),
     })),
   };
 }
@@ -4077,6 +3986,7 @@ async function deleteLocal(key) {
   const rec = LIB.get(key);
   if (!rec) return { ok: false, error: '曲库里没有这首歌' };
   const full = path.normalize(rec.file);
+  try { FILE_POLICY.check(full); } catch { return { ok: false, error: '文件不在授权目录内或为符号链接' }; }
   // 允许删除主目录或任意额外目录里的文件
   const allRoots = [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])]
     .map((d) => path.normalize(d) + path.sep);
@@ -4131,6 +4041,7 @@ async function downloadToCacheInner(song, onProgress, opts = {}) {
   if (CONFIG.preferCache !== false) {
     const hit = findLocal(song);
     if (hit) {
+      FILE_POLICY.check(hit.file);
       const st = await fsp.stat(hit.file).catch(() => null);
       if (st && st.size > 8192) {
         const dur = hit.duration || (await measureDurationSec(hit.file, st.size));
@@ -4184,10 +4095,13 @@ async function downloadToCacheInner(song, onProgress, opts = {}) {
   }
 
   await fsp.mkdir(CONFIG.musicDir, { recursive: true });
+  FILE_POLICY.check(CONFIG.musicDir, { directory: true });
   const dest = path.join(CONFIG.musicDir, safeFileName(song, fmt));
   const tmp = `${dest}.part`;
   if (onProgress) onProgress(0.6, buf.length);
-  await fsp.writeFile(tmp, buf);
+  // Exclusive creation prevents following a pre-existing .part symlink.
+  await fsp.writeFile(tmp, buf, { flag: 'wx' });
+  FILE_POLICY.check(CONFIG.musicDir, { directory: true });
   await fsp.rename(tmp, dest);
   if (onProgress) onProgress(1, buf.length);
 
@@ -6605,7 +6519,7 @@ async function maybeRecoverStalled(cur, verdict, total) {
   if (state.current !== cur || !state.playing) return false;
   try {
     if (CONFIG.forceVolume) await ENGINE.setVolume(CONFIG.volume).catch(() => {});
-    await ENGINE.playUrl(`${publicBase()}/audio/${cur.streamKey}`);
+    await ENGINE.playUrl(audioUrl(cur.streamKey));
   } catch (e) {
     // ⑤ 失败要回滚：以前先自增再调用，两次失败就把 2 次额度耗光（11-09《天龙八部之宿敌》实录）
     cur.stuckRetries = Math.max(0, cur.stuckRetries - 1);
@@ -6654,7 +6568,7 @@ async function startPlaying(item) {
     const streamName = `${r.key}.${ext}`;
     // 记住推流名：播放停滞时要靠它原样重推（不能重新算 key，否则可能换文件）
     item.streamKey = streamName;
-    const url = `${publicBase()}/audio/${streamName}`;
+    const url = audioUrl(streamName);
     log('info', `推流 → ${url}${r.fromCache ? '（本地缓存命中）' : ''}`);
 
     if (state.cfg.forceVolume) {
@@ -6964,6 +6878,11 @@ function readBody(req, limit = 1024 * 1024) {
 
 async function serveStatic(res, filePath) {
   try {
+    const publicRoot = await fsp.realpath(path.join(ROOT, 'public'));
+    const actual = await fsp.realpath(filePath);
+    const relative = path.relative(publicRoot, actual);
+    if (relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) return false;
+    filePath = actual;
     const st = await fsp.stat(filePath);
     if (!st.isFile()) throw new Error('not file');
     const ext = path.extname(filePath).toLowerCase();
@@ -7059,9 +6978,14 @@ function hasLiveAudioStream(file, since = 0, largeOnly = false) {
 }
 
 /** 音频服务（支持 Range，音箱 seek 需要） */
-async function serveAudio(req, res, fileName) {
-  const decoded = decodeURIComponent(fileName);
+async function serveAudio(req, res, fileName, signedParams = null) {
+  let decoded;
+  try { decoded = decodeURIComponent(fileName); } catch { return send(res, 400, { error: '无效路径编码' }); }
   const base = path.basename(decoded);
+  if (decoded !== base || /[\\/%\x00]/.test(decoded)) return send(res, 400, { error: '无效文件名' });
+  if (process.env.JB_SECURE_FILES === '1' && !AUDIO_SIGNER.verify(base, signedParams || new URL(req.url, 'http://localhost').searchParams)) {
+    if (!requireAdmin(req, res, null)) return;
+  }
   const t0 = Date.now();
   const rec = {
     at: t0,
@@ -7136,6 +7060,8 @@ async function serveAudio(req, res, fileName) {
 
   let st;
   try {
+    full = FILE_POLICY.check(full);
+    if (!AUDIO_EXTS.includes(path.extname(full).toLowerCase())) return send(res, 403, { error: '仅允许音频文件' });
     st = await fsp.stat(full);
   } catch {
     return send(res, 404, { error: '音频不存在' });
@@ -7223,12 +7149,17 @@ function qrSvg(text, ec = 'M', quiet = 4) {
 
 async function handle(req, res) {
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (process.env.JB_SECURE_FILES === '1' && u.pathname.startsWith('/api/diag')) {
+    if (!requireAdmin(req, res, null)) return;
+  }
   const p = u.pathname;
 
   if (req.method === 'OPTIONS') return send(res, 204, '');
 
   // ---- 音频
   if (p.startsWith('/audio/')) {
+    const signed = /^\/audio\/(\d+)-([a-f0-9]{64})\/([^/]+)$/.exec(p);
+    if (signed) return serveAudio(req, res, signed[3], new URLSearchParams({ expires: signed[1], signature: signed[2] }));
     return serveAudio(req, res, p.slice('/audio/'.length));
   }
 
@@ -7240,8 +7171,33 @@ async function handle(req, res) {
     const localKey = u.searchParams.get('local') || '';
     if (localKey) return serveLocalCover(res, localKey, u.searchParams.get('backfill') === '1');
     const id = u.searchParams.get('id') || '';
-    if (!id) return send(res, 400, { error: 'missing id' });
-    return proxyQqCover(res, id);
+    if (id) {
+      const qq = await fetchQqCover(id);
+      if (qq) return send(res, 200, qq, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public,max-age=2592000' });
+      const name = u.searchParams.get('name') || '';
+      const artist = u.searchParams.get('artist') || '';
+      if (name) {
+        const fallback = await fetchNeteaseCover({ name, artist, key: songKey({ name, artist }) });
+        if (fallback) return send(res, 200, fallback.data, { 'Content-Type': fallback.mime, 'Cache-Control': 'public,max-age=2592000' });
+      }
+      return send(res, 404, { error: 'no cover' });
+    }
+    const name = u.searchParams.get('name') || '';
+    const artist = u.searchParams.get('artist') || '';
+    if (name) {
+      const key = songKey({ name, artist });
+      const dir = coverDir();
+      for (const ext of ['jpg', 'png', 'webp', 'gif']) {
+        try {
+          const cached = await fsp.readFile(path.join(dir, `${key}.${ext}`));
+          if (cached.length) return send(res, 200, cached, { 'Content-Type': MIME['.' + ext] || 'image/jpeg', 'Cache-Control': 'public,max-age=2592000' });
+        } catch { /* try next extension */ }
+      }
+      const cover = await fetchAutoTrackCover(name, artist);
+      if (cover) return send(res, 200, cover.data, { 'Content-Type': cover.mime, 'Cache-Control': 'public,max-age=2592000' });
+      return send(res, 404, { error: 'no cover' });
+    }
+    return send(res, 400, { error: 'missing id or name' });
   }
 
   // ---- 歌手头像（歌手榜用，同源代理 + 磁盘缓存）
@@ -7280,18 +7236,6 @@ async function handle(req, res) {
 
   if (p === '/api/state' && req.method === 'GET') {
     return send(res, 200, queueSnapshot());
-  }
-
-  if (p === '/api/charts' && req.method === 'GET') {
-    const key = (u.searchParams.get('key') || '').trim();
-    if (!key) {
-      return send(res, 200, { charts: CHART_DEFS.map(({ key: k, src, label }) => ({ key: k, src, label })) });
-    }
-    try {
-      return send(res, 200, await getChart(key));
-    } catch (e) {
-      return send(res, 502, { error: `榜单拉取失败：${e.message}` });
-    }
   }
 
   if (p === '/api/search' && (req.method === 'GET' || req.method === 'POST')) {
@@ -7408,12 +7352,15 @@ async function handle(req, res) {
   }
 
   if (p === '/api/library/rescan' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
     const n = await scanLocalLibrary();
     return send(res, 200, { ok: true, count: n, stats: libraryStats() });
   }
 
   // 读取当前曲库目录配置
   if (p === '/api/library/dirs' && req.method === 'GET') {
+    if (!requireAdmin(req, res, null)) return;
     return send(res, 200, {
       musicDir: CONFIG.musicDir,
       extraMusicDirs: CONFIG.extraMusicDirs || [],
@@ -7423,6 +7370,7 @@ async function handle(req, res) {
   // 更新曲库目录配置（musicDir = 下载目录，extraMusicDirs = 额外扫描目录）
   if (p === '/api/library/dirs' && req.method === 'POST') {
     const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
 
     // musicDir：可选，不传则保持不变
     let newMusicDir = CONFIG.musicDir;
@@ -7440,6 +7388,10 @@ async function handle(req, res) {
       if (!path.isAbsolute(d)) return send(res, 400, { error: `路径必须是绝对路径：${d}` });
     }
 
+    try {
+      newMusicDir = FILE_POLICY.check(newMusicDir, { directory: true });
+      for (let i = 0; i < dirs.length; i++) dirs[i] = FILE_POLICY.check(dirs[i], { directory: true });
+    } catch (e) { return send(res, 403, { error: '目录未获授权：' + e.message }); }
     CONFIG.musicDir = newMusicDir;
     CONFIG.extraMusicDirs = dirs.map(resolveDir)
       .filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
@@ -7471,6 +7423,7 @@ async function handle(req, res) {
   // 批量补封面：一次把整库的 album.mid 和图片都缓存下来（体量大，必须后台跑）
   if (p === '/api/library/covers/backfill' && req.method === 'POST') {
     const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
     return send(
       res,
       200,
@@ -7479,12 +7432,15 @@ async function handle(req, res) {
   }
 
   if (p === '/api/library/covers/stop' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
     coverFill.stopFlag = true;
     return send(res, 200, { ...coverFillStatus(), stopping: coverFill.running });
   }
 
   if (p === '/api/library/delete' && req.method === 'POST') {
     const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
     const key = String(b.key || '').trim();
     if (!key) return send(res, 400, { error: '缺少 key' });
     const r = await deleteLocal(key);
@@ -8159,16 +8115,19 @@ async function handle(req, res) {
     const b = await readBody(req);
     const deviceId = String(b.deviceId || '').trim();
     if (!deviceId) return send(res, 400, { error: '请选择一台音箱' });
-    if (!SETUP_ENG || !SETUP_ENG.session) {
+    const setupEngine = SETUP_ENG && SETUP_ENG.session ? SETUP_ENG : null;
+    const activeEngine = !setupEngine && state.engineOk && ENGINE && ENGINE.session ? ENGINE : null;
+    if (!setupEngine && !activeEngine) {
       return send(res, 400, { error: '请先完成小米账号登录（POST /api/mi/login）' });
     }
     try {
-      // 校验设备在列表里
-      const list = await SETUP_ENG.devices();
+      // 校验设备在当前登录会话可见的列表里；已配置时允许直接切换当前小爱音箱。
+      const sourceEngine = setupEngine || activeEngine;
+      const list = await sourceEngine.devices();
       const dev = list.find((d) => d.deviceID === deviceId);
       if (!dev) return send(res, 400, { error: '所选音箱不在设备列表里，请刷新重选' });
 
-      const { username, password } = SETUP_ENG.cfg.engine;
+      const { username, password } = sourceEngine.cfg.engine;
       await saveRuntimeConfig({ engine: { username, password, deviceId } });
       Object.assign(CONFIG.engine, { username, password, deviceId });
       ENGINE = null;
@@ -8453,7 +8412,7 @@ async function handle(req, res) {
     let key = null;
     for (const [k, v] of fileIndex) if (v === full) key = k;
     const base = key ? `${key}${path.extname(full)}` : path.basename(full);
-    const url = `${publicBase()}/audio/${encodeURIComponent(base)}`;
+    const url = audioUrl(base);
 
     const prevVolume = CONFIG.volume;
     const samples = [];
@@ -8505,7 +8464,8 @@ async function handle(req, res) {
     }
     const pubDir = path.join(ROOT, 'public');
     const full = path.normalize(path.join(pubDir, rel));
-    if (full.startsWith(pubDir) && (await serveStatic(res, full))) return;
+    const relative = path.relative(pubDir, full);
+    if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative) && (await serveStatic(res, full))) return;
   }
 
   send(res, 404, { error: 'not found' });
@@ -8514,6 +8474,14 @@ async function handle(req, res) {
 // ---------------------------------------------------------------- 启动
 
 let CONFIG;
+const { createFilePolicy, createAudioSigner } = require('./lib/file-policy');
+let FILE_POLICY;
+const AUDIO_SIGNER = createAudioSigner();
+function audioUrl(name) {
+  if (process.env.JB_SECURE_FILES !== '1') return `${publicBase()}/audio/${encodeURIComponent(name)}`;
+  const params = new URLSearchParams(AUDIO_SIGNER.query(name));
+  return `${publicBase()}/audio/${params.get('expires')}-${params.get('signature')}/${encodeURIComponent(name)}`;
+}
 
 /**
  * 凭据文件最后写入时间（ms）。`qm_keyst` 约 24h 失效，靠它提前提示"该重新扫码了"。
@@ -8533,6 +8501,15 @@ async function main() {
 
   await fsp.mkdir(CONFIG.musicDir, { recursive: true });
   await fsp.mkdir(CONFIG.dataDir, { recursive: true });
+  const policyRoots = process.env.JB_ALLOWED_MUSIC_DIRS
+    ? process.env.JB_ALLOWED_MUSIC_DIRS.split(path.delimiter).filter(Boolean)
+    : [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])];
+  FILE_POLICY = createFilePolicy(policyRoots, { fnos: process.env.JB_SECURE_FILES === '1' });
+  CONFIG.musicDir = FILE_POLICY.check(CONFIG.musicDir, { directory: true });
+  CONFIG.extraMusicDirs = CONFIG.extraMusicDirs.filter(dir => {
+    try { FILE_POLICY.check(dir, { directory: true }); return true; }
+    catch { log('warn', '忽略未授权曲库目录'); return false; }
+  });
 
   await scanLocalLibrary();
   await restore();
@@ -8665,9 +8642,6 @@ module.exports = {
   miguSearch,
   neteaseSearch,
   neteaseResolve,
-  getChart,
-  CHART_DEFS,
-  chartCache,
   kugouResolve,
   kuwoResolve,
   miguResolve,

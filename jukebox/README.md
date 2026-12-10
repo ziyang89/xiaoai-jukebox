@@ -849,8 +849,6 @@ node tests/online-sources.js
 # 音源失败防护：400「source not supported」只打 1 次、熔断后不再请求、永久错误不进重试队列（13 项）
 node tests/source-guard.js
 
-# 榜单：定义 / 字段映射 / 风控兜底 / 缓存 TTL / 路由与前端接线（17 项；加 --live 才打真网）
-node tests/charts.js
 
 # NAS 曲库缓存 / 本地优先：下载落库、搜索置顶、冷却期绕过、删除、重启不清空
 node tests/library.js

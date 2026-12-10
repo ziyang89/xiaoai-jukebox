@@ -8,12 +8,12 @@
 
 ### 方式一：直接用预构建的 .fpk
 
-1. 下载 `XiaoaiJukebox.fpk`（或从源码构建，见下方）
+1. 从 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载已签名的 `XiaoaiJukebox-2.2.9.fpk`（或从源码构建，见下方）
 2. 打开飞牛 Web 界面 → **应用中心** → 右上角「本地安装」→ 选择 `.fpk` 文件
 3. 安装向导中确认依赖（`Node.js v22` 已安装则直接下一步）
 4. 选存储卷（vol1）→ 完成安装
 
-装完桌面出现「小爱点歌台」图标，点击打开 `http://NAS_IP:58092`。
+装完桌面出现「小爱点歌台」图标，点击后在独立浏览器页面打开 `http://NAS_IP:58092`。
 
 ### 方式二：从源码构建
 
@@ -21,9 +21,9 @@
 # 1. 下载 fnpack（Windows 示例）
 curl -L -o fnpack.exe https://static2.fnnas.com/fnpack/fnpack-1.3.4-windows-amd64
 
-# 2. 在 fnapp/ 目录打包（本地测试用 --nosign）
+# 2. 在 fnapp/ 目录打包（需先导入开发者证书，本地测试可加 --nosign）
 cd fnapp
-fnpack build --nosign
+fnpack build
 
 # 3. 生成 XiaoaiJukebox.fpk，在应用中心安装
 ```
@@ -33,6 +33,12 @@ fnpack build --nosign
 ---
 
 ## 首次配置
+
+2.2.8 恢复独立端口、访客点歌和随机电台，仅保留文件接口安全整改。修改曲库目录、扫描、删除等管理操作要求应用管理员口令。
+
+曲库目录只能选系统已授权的目录或其子目录，以及应用自带音乐目录。请在应用中心授权目录后重启应用，网页输入目录不能扩大系统授权范围。
+
+飞牛包启用 `JB_SECURE_FILES=1`，音频下载要求管理员认证或限时路径签名，保留小爱音箱兼容性。不使用统一网关、前端 SDK 或用户 ACL API。
 
 安装完成后，还需要两步：
 

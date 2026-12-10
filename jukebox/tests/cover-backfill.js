@@ -56,7 +56,7 @@ const j = async (url, opt) => {
   return d;
 };
 const post = (url, body) =>
-  j(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  j(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: 'test-admin-pin', ...(body || {}) }) });
 const lib = () => j(`${APP}/api/library?limit=500`);
 const fillStatus = () => j(`${APP}/api/library/covers/status`);
 
@@ -77,6 +77,7 @@ async function cleanup() {
 
 async function main() {
   process.env.JB_QQ_KEY = 'TESTKEY_cover';
+  process.env.JB_ADMIN_PIN = 'test-admin-pin';
   process.env.JB_QQ_UIN = '1000100001';
   process.env.JB_QQ_QUALITY = '320k';
   process.env.JB_QQ_API = `http://127.0.0.1:${MOCK_QQ_PORT}`;

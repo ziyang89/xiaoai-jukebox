@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.2.2-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.2.9-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -35,7 +35,6 @@
 | 模块 | 说明 | 谁最需要 |
 |---|---|---|
 | 搜歌点歌 | 搜歌名/歌手 → 点 `＋` 入队，自动排队；多家在线音源并发搜，曲库有的直接秒播 | 两边都要 |
-| 🏆 榜单点歌 | 各平台官方榜（热歌 / 飙升 / 新歌…）前 100 首，曲库有的标出来；点一首 = 拿「歌名+歌手」走一遍搜索挑版本入队 | 🏢 办公室 |
 | 本地曲库 | 播过的歌自动下载到 NAS，下次**秒播**，断网也能放；管理员可配置多个音乐扫描目录 | 🏠 家里 |
 | 正在播放 | 封面、歌名、来源、点歌人、进度条、时长，多端实时同步 | 两边都要 |
 | 投票切歌 | **票数 > 在线人数一半**才切，个别意见切不动整场 | 🏢 办公室 |
@@ -311,7 +310,7 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.2.2（2026-12-09）**：多目录曲库、截图/演示模式、fnapp 同步、多歌手命名统一 QQ 音乐格式。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.2.9（2026-12-10）**：移除在线榜单、新增飞牛目录授权引导、加强文件和诊断接口鉴权，保留独立浏览器入口、访客点歌和随机电台。Docker 构建文件与飞牛应用源码同步更新，签名 FPK 见 GitHub Releases。
 
 ## 致谢
 

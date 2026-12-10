@@ -21,6 +21,10 @@ APP_JS="${TRIM_APPDEST}/server.js"
 export JB_DATA_DIR="${TRIM_PKGVAR}"
 export JB_CONFIG="${TRIM_PKGETC}/config.json"
 export JB_PORT="${TRIM_SERVICE_PORT:-58092}"
+export JB_SECURE_FILES=1
+# Only fnOS-granted folders and the private music directory are eligible roots.
+mkdir -p "${TRIM_PKGVAR}/music"
+export JB_ALLOWED_MUSIC_DIRS="${TRIM_PKGVAR}/music${TRIM_DATA_ACCESSIBLE_PATHS:+:${TRIM_DATA_ACCESSIBLE_PATHS}}"
 
 # 音乐目录：取用户授权路径的第一段；没有授权则用内置空目录
 if [ -n "$TRIM_DATA_ACCESSIBLE_PATHS" ]; then

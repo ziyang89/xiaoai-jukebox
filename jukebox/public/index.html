@@ -520,48 +520,53 @@
   .libdir-add input{flex:1;min-width:0;font-size:12.5px;padding:5px 8px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:8px;color:var(--tx);outline:none}
   .libdir-add input:focus{border-color:var(--acc)}
   .libdir-add .btn{flex-shrink:0;font-size:12.5px;padding:5px 10px}
-  .palette.on-chart .p-song{display:none}
-  .palette:not(.on-chart) #chartBody{display:none !important}
-  .cchips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
-  .cchips button{
-    border:1px solid var(--line);background:transparent;color:var(--tx2);border-radius:10px;padding:6px 12px;
-    font-size:12.5px;font-weight:700;cursor:pointer;transition:background .15s,color .15s,border-color .15s;
-  }
-  .cchips button:hover{background:rgba(255,255,255,.07);color:var(--tx)}
-  .cchips button.on{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:var(--acc)}
-  .cchips .srcn{opacity:.65;font-weight:400;margin-right:3px}
 
-  /* ================= 设置面板（⚙ 打开，浮层） ================= */
-  .sheet{
-    position:fixed;inset:0;z-index:75;display:flex;align-items:center;justify-content:center;padding:24px 18px;
-    background:rgba(3,4,9,.8);
-  }
-  .sheet .sbox{
-    width:min(620px,100%);max-height:88vh;overflow-y:auto;border-radius:26px;background:#0b0e19;
-    border:1px solid var(--line2);box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:20px 22px 22px;
-    animation:pIn .18s ease-out;
-  }
-  .sheet h2{margin:0 0 14px;font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px}
-  .sheet .x{
-    margin-left:auto;width:32px;height:32px;border-radius:11px;border:1px solid var(--line);background:transparent;
-    color:var(--tx2);font-size:15px;display:grid;place-items:center;
-  }
+  /* ================= 管理员设置面板 ================= */
+  .sheet{position:fixed;inset:0;z-index:75;display:flex;align-items:center;justify-content:center;padding:24px 18px;background:rgba(3,4,9,.8);backdrop-filter:blur(5px)}
+  .sheet:not(.open){display:none!important}
+  .sheet.open{display:flex}
+  .sheet .sbox{width:min(1040px,100%);max-height:min(900px,94vh);overflow-y:auto;border-radius:26px;background:#0b0e19;border:1px solid var(--line2);box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:0;animation:pIn .18s ease-out}
+  .sheet select{color:var(--tx);color-scheme:dark}
+  .sheet select option{background:#0d1120;color:var(--tx)}
+  .sheet-head{height:72px;display:flex;align-items:center;padding:0 24px;border-bottom:1px solid var(--line)}
+  .sheet h2{margin:0;font-size:19px;font-weight:800;display:flex;align-items:center;gap:9px}
+  .sheet-head .brand{font-size:12px;color:var(--tx3);font-weight:400}
+  .sheet .x{margin-left:auto;width:34px;height:34px;border-radius:11px;border:1px solid var(--line);background:transparent;color:var(--tx2);font-size:15px;display:grid;place-items:center}
   .sheet .x:hover{background:rgba(255,255,255,.08);color:var(--tx)}
-  .secttl{font-size:12.5px;font-weight:700;color:var(--tx2);margin:14px 0 9px;letter-spacing:.3px}
-  .secthr{height:1px;background:var(--line);margin:16px 0}
-  .sheet .desc{font-size:12.5px;color:var(--tx2);margin:-4px 0 11px;line-height:1.65}
-  .sheet input{
-    width:100%;height:44px;padding:0 14px;border-radius:13px;border:1px solid var(--line);
-    background:rgba(255,255,255,.05);font-size:14px;transition:border-color .15s,box-shadow .15s;
-  }
-  .sheet input:focus{outline:none;border-color:rgba(94,234,212,.55);box-shadow:0 0 0 4px rgba(94,234,212,.12)}
-  .sheet .searchbar{flex-wrap:wrap}
-  .sheet .searchbar input{flex:1 1 100%}
-  .sheet .searchbar input.h{flex:1 1 42%}
-  .sheet .msg{font-size:12.5px;margin-top:9px;min-height:16px;color:var(--tx2)}
-  .sheet .admline{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
-  .sheet .admline span{font-size:11.5px;color:var(--tx3)}
+  .settings-grid{padding:20px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-content:start}
+  .settings-card{min-width:0;border:1px solid var(--line);border-radius:18px;background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.018));padding:18px}
+  .settings-card.wide{grid-column:1/-1}.settings-card.admin-card{grid-column:2;align-self:stretch;min-height:100%;display:flex;flex-direction:column}.settings-card.admin-card .admin-login-card{flex:1}.settings-card.admin-card .admin-login-form{display:flex;gap:8px;margin-top:12px}.settings-card.admin-card .admin-login-form input{flex:1;min-width:0;height:38px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04)}.settings-card.admin-card .admin-login-form .btn{flex:0 0 auto}.settings-card.admin-card #adminCardLogout{margin-top:12px}.settings-card.admin-card .admin-login-card{padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.02)}.settings-card.admin-card .admin-login-card .device-card{margin:0;padding:0;border:0;background:none}
+  .settings-title{display:flex;align-items:center;gap:10px;margin:0 0 14px;font-size:14px;font-weight:750;color:var(--tx)}
+  .settings-icon{width:32px;height:32px;border-radius:10px;background:rgba(94,234,212,.09);border:1px solid rgba(94,234,212,.15);display:grid;place-items:center}
+  .settings-badge{margin-left:auto;border-radius:99px;padding:4px 8px;background:rgba(52,211,153,.1);color:var(--ok);font-size:11px}
+  .device-card{display:flex;align-items:center;gap:12px;padding:13px;border:1px solid var(--line);border-radius:14px;background:rgba(0,0,0,.14)}
+  .device-card .info{flex:1;min-width:0}.device-card .name{font-size:13px;font-weight:650}.device-card .meta{font-size:11px;color:var(--tx2);margin-top:3px}.device-card .dot{width:8px;height:8px;border-radius:50%;background:var(--err);flex:0 0 8px}
+  .settings-actions{display:flex;gap:9px;margin-top:11px}.settings-actions .btn{width:auto}
+  .settings-row{display:flex;align-items:center;gap:10px;min-height:40px}.settings-row .label{font-size:12px;color:var(--tx2)}.settings-row .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .settings-row input[type=time]{width:86px;height:34px;padding:0 8px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:12px}
+  .settings-switch{width:36px;height:21px;border-radius:99px;background:rgba(94,234,212,.25);position:relative;cursor:pointer}.settings-switch input{position:absolute;opacity:0;width:100%;height:100%;cursor:pointer}.settings-switch:after{content:"";position:absolute;width:15px;height:15px;right:3px;top:3px;border-radius:50%;background:var(--tx3);pointer-events:none}.settings-switch:has(input:checked){background:rgba(94,234,212,.35)}.settings-switch:has(input:checked):after{right:3px;background:var(--acc)}
+  .settings-card .offrow{gap:8px}.settings-card .offrow .sw{height:34px;padding:0 9px;border-radius:10px;font-size:11px}.settings-card .offrow .sw input{width:14px;height:14px}.settings-card #srcRows{display:flex;flex-wrap:wrap;align-items:center;gap:8px!important}.settings-card #srcRows .btn{height:34px}.settings-card #srcSave{height:34px;min-height:34px;padding:0 13px;margin:0 0 0 2px;align-self:center;white-space:nowrap}
+  .libdirs{margin:0!important;display:grid;gap:9px}.libdir-item{display:grid;grid-template-columns:130px minmax(0,1fr) auto;align-items:center;gap:10px;padding:0!important;border:0!important;background:none!important}.dir-path{grid-column:2;grid-row:1;height:38px;display:flex;align-items:center;min-width:0;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.2);font-size:11px}.dir-label{grid-column:1;grid-row:1;font-size:11px;color:var(--tx2)}.dir-del{grid-column:3;grid-row:1;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--tx2)}
+  .settings-card #libDirs>div:last-child{grid-column:2;margin:0!important}.settings-card #libDirAdd{display:flex;gap:8px;margin-top:10px}.settings-card #libDirAdd input{flex:1;min-width:0;height:38px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:12px}
+  .source-admin-panel{margin-top:8px;padding:14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.025)}
+  .source-admin-tools .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.source-admin-tools .row button{flex:1;min-width:90px;height:36px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.05);color:var(--tx2);font-size:12px}.source-admin-tools .row .pri{background:var(--pri);color:#fff}.source-admin-tools .qqstate{padding:10px 12px;border:1px solid var(--line);border-radius:10px;color:var(--tx2);font-size:12px;line-height:1.6}.source-admin-tools .qrsect{margin-top:10px}.source-admin-tools .qrbox{margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:12px;text-align:center}.source-admin-tools .qrstat{padding:8px;color:var(--tx2);font-size:12px}
 
+
+  .source-admin-tools{display:grid;grid-template-columns:1fr;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+  .source-admin-trigger{width:100%;min-height:38px;text-align:left;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.035);color:var(--tx2);font-size:12px;cursor:pointer}
+  .source-admin-trigger:hover{border-color:rgba(94,234,212,.35);color:var(--acc);background:rgba(94,234,212,.06)}
+  .source-admin-panel{margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.025)}
+  .source-admin-panel input,.source-admin-panel select{width:100%;height:38px;margin-top:8px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.045);font-size:12px;color:var(--tx)}
+  .source-admin-panel select{padding-right:30px;-webkit-appearance:none;appearance:none;background:rgba(255,255,255,.045) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%23a3adc8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 10px center}
+  .source-admin-panel select option{background:#0d1120;color:var(--tx)}
+  .source-admin-panel .qqstate{padding:9px 10px;border:1px solid var(--line);border-radius:9px;color:var(--tx2);font-size:12px;line-height:1.55}
+  .source-admin-panel .row{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+  .source-admin-panel .row button{flex:1;min-width:84px;height:34px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.05);color:var(--tx2);font-size:12px}
+  .source-admin-panel .row .pri{background:var(--pri);color:#fff}
+  .source-admin-panel .qrsect{margin-top:9px}.source-admin-panel .qrbox{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;text-align:center}.source-admin-panel .qrstat{padding:8px;color:var(--tx2);font-size:12px}
+  .source-admin-panel .msg{margin-top:8px;font-size:12px;color:var(--tx2)}
+  .settings-foot{padding:0 20px 18px;color:var(--tx3);font-size:11px}
+  @media(max-width:760px){.sheet{padding:0}.sheet .sbox{height:100%;max-height:100%;border-radius:0;border-left:0;border-right:0}.sheet-head{height:64px;padding:0 17px}.settings-grid{grid-template-columns:1fr;padding:12px;gap:10px}.settings-card.wide{grid-column:auto}.settings-card.admin-card{grid-column:auto;grid-row:auto}.settings-card{padding:15px}.settings-foot{padding:0 14px 16px}.libdir-item{grid-template-columns:1fr auto;gap:5px}.dir-label{grid-column:1/-1}.dir-path{grid-column:1;grid-row:2}.dir-del{grid-column:2;grid-row:2}.settings-card #libDirs>div:last-child{grid-column:1/-1}.setup-login-box{padding:22px}}
   /* ================= 弹层（昵称门 / 管理员 / 定时关闭） ================= */
   .gate{
     position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;padding:24px;
@@ -862,7 +867,6 @@
     <div class="ptabs">
       <button class="ptab on" id="tabSong" type="button">🔍 搜歌点歌</button>
       <button class="ptab" id="btnLibToggle" type="button">💾 NAS 曲库 <span class="n" id="libN">0</span></button>
-      <button class="ptab" id="tabChart" type="button">🏆 榜单</button>
       <span class="n" id="libBadge" style="display:none;font-size:11px;padding:3px 8px;border-radius:8px;background:rgba(94,234,212,.13);color:var(--acc)">NAS 0 首</span>
       <div class="pclose"><kbd>Esc</kbd> 关闭</div>
     </div>
@@ -898,81 +902,15 @@
           <button class="btn ghost sm" id="btnLibRescan">🔄 重扫曲库目录</button>
           <button class="btn ghost sm" id="btnLibCovers" title="把每首歌的专辑封面都下载到 NAS（之后断网也能显示）">🖼 补封面</button>
         </div>
-        <!-- 曲库目录列表 + 添加入口 -->
-        <div class="libdirs" id="libDirs"></div>
-        <div class="libdir-add" id="libDirAdd" style="display:none">
-          <input id="libDirInput" placeholder="输入绝对路径，如 /vol1/music/我的收藏" autocomplete="off" spellcheck="false">
-          <button class="btn sm" id="btnLibDirSave">添加</button>
-          <button class="btn ghost sm" id="btnLibDirCancel">取消</button>
-        </div>
+      </div>
         <div id="libCoverNote" style="font-size:11.5px;color:var(--tx3);margin-top:6px"></div>
       </div>
 
-      <!-- 榜单（QQ + 网易云官方榜；点歌 = 拿歌名+歌手走五源搜索挑版本入队） -->
-      <div id="chartBody">
-        <div class="cchips" id="chartChips"></div>
-        <div class="hint" style="font-size:12px;color:var(--tx3);margin:0 2px 8px;line-height:1.7">点榜单里的歌 = 拿「歌名 + 歌手」走一遍五源搜索，挑最像的版本入队（NAS 里有的直接秒播）。</div>
-        <div class="list" id="chartList"></div>
-      </div>
     </div>
   </div>
 </div>
 
-<!-- ============ 设置（⚙ 打开）：连接播放引擎 + 管理员 ============ -->
-<div class="sheet" id="setupCard" style="display:none">
-  <div class="sbox">
-    <h2>⚙️ 设置 <button class="x" id="btnSetupClose" type="button" title="关闭">✕</button></h2>
-    <div class="secttl">🔌 小爱音箱</div>
-    <div class="desc">
-      已配置的音箱显示在下方。换账号、换音箱或重新登录时，走初始化向导完成。
-    </div>
-    <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r2,10px);background:rgba(255,255,255,.03);margin:10px 0 14px">
-      <div style="font-size:22px">🔊</div>
-      <div style="flex:1;min-width:0">
-        <div id="spkName" style="font-weight:600;font-size:14px">未连接</div>
-        <div id="spkMeta" style="font-size:12px;color:var(--tx2,--tx3);margin-top:2px">小米账号 · 直连模式</div>
-      </div>
-      <div id="spkDot" style="width:8px;height:8px;border-radius:50%;background:var(--err);flex:0 0 8px"></div>
-    </div>
-    <button class="btn" id="btnSetupWizard" style="width:100%">🔄 重新配置 / 换账号</button>
-    <div class="msg" id="suMsg"></div>
-
-    <div class="secthr"></div>
-    <div class="secttl">🔒 管理员</div>
-    <div class="desc">
-      解锁后可以：直接切歌（不用投票）、清空待播列表、管理昵称占用、换 QQ 音源凭据。<br>
-      「停止播放」所有人都能按，不需要口令；口令只存这台设备的浏览器里。
-    </div>
-    <div class="admline">
-      <button class="btn ghost sm adm" id="btnAdmin" title="管理员">🔒 解锁管理员</button>
-      <span id="amStat">未解锁</span>
-    </div>
-
-    <div class="secthr"></div>
-    <div class="secttl">⏰ 下班倒计时</div>
-    <div class="desc">
-      右栏那张「离下班」卡片只在这面大屏上有意义：设好上下班时间，倒计时和进度条就按它走（午休照常计入，不冻不跳）。<br>
-      用不上就取消勾选，整张卡会消失、右栏把位置让给聊天室。<b>改这里要先解锁管理员</b>。
-    </div>
-    <div class="offrow">
-      <label class="sw"><input type="checkbox" id="offOn"> 显示这张卡</label>
-      <input type="time" id="offStart" value="09:00" aria-label="上班时间" step="60">
-      <span class="arrow">→</span>
-      <input type="time" id="offEnd" value="18:00" aria-label="下班时间" step="60">
-      <button class="btn sm" id="offSave" type="button">保存</button>
-    </div>
-    <div class="msg" id="offMsg"></div>
-    <div class="secthr"></div>
-    <div class="secttl">🎧 在线音源</div>
-    <div class="desc">
-      点歌时按这个顺序问：前面的搜到就用前面的，后面的只当备胎（同一首多家都给的先挂「备选」，前面放不了自动换源）。<br>
-      某家抽风就单独关掉它，不用动整条链。<b>改这里要先解锁管理员</b>。
-    </div>
-    <div class="offrow" id="srcRows" style="flex-wrap:wrap;gap:10px 14px"></div>
-    <div class="msg" id="srcMsg"></div>
-  </div>
-</div>
-
+<!-- ============ 管理员设置 ============ -->
 <!-- 昵称门：新进来必须先起个唯一昵称 -->
 <div class="gate" id="nickGate">
   <div class="gbox">
@@ -985,18 +923,32 @@
   </div>
 </div>
 
-<!-- 管理员弹层 -->
-<div class="modal" id="adminModal">
-  <div class="box">
-    <h3 id="amTitle">管理员</h3>
-    <p id="amDesc">只有管理员能停掉全场播放。</p>
-    <input id="amPin" type="password" inputmode="numeric" placeholder="管理员口令" autocomplete="off">
-    <input id="amPin2" type="password" inputmode="numeric" placeholder="再输一次确认" autocomplete="off" style="display:none">
-    <div class="msg" id="amMsg"></div>
-    <button class="linkbtn" id="amNickBtn" style="display:none">👥 管理昵称占用</button>
-    <div class="nicklist" id="amNickList" style="display:none"></div>
-    <button class="linkbtn" id="amQQBtn" style="display:none">🎵 QQ 会员音源</button>
-    <div id="amQQ" style="display:none">
+<div class="sheet" id="setupCard">
+  <div class="sbox">
+    <header class="sheet-head"><h2>设置 <span class="brand">小爱点歌台</span></h2><button class="x" id="btnSetupClose" type="button" title="关闭">✕</button></header>
+    <main class="settings-grid">
+      <section class="settings-card">
+        <h3 class="settings-title"><span class="settings-icon">🔊</span>小爱音箱<span class="settings-badge" id="spkBadge" style="display:none">已连接</span></h3>
+        <div class="device-card"><span style="font-size:21px">◉</span><div class="info"><div class="name" id="spkName">未连接</div><div class="meta" id="spkMeta">需要配置</div></div><span class="dot" id="spkDot"></span></div>
+        <div class="settings-actions"><button class="btn sm" id="btnSetupWizard" type="button">重新配置</button></div><div class="msg" id="suMsg"></div>
+      </section>
+      <section class="settings-card">
+        <h3 class="settings-title"><span class="settings-icon">⏰</span>下班倒计时<label class="settings-switch"><input type="checkbox" id="offOn" aria-label="启用下班倒计时"></label></h3>
+        <div class="settings-row"><span class="label">时间</span><div class="right"><input type="time" id="offStart" value="09:00" aria-label="上班时间" step="60"><span class="arrow">→</span><input type="time" id="offEnd" value="18:00" aria-label="下班时间" step="60"><button class="btn sm" id="offSave" type="button">保存</button></div></div>
+        <div class="msg" id="offMsg"></div>
+      </section>
+      <section class="settings-card wide">
+        <h3 class="settings-title"><span class="settings-icon">♫</span>曲库目录</h3>
+        <p class="hint">飞牛用户请先前往「应用中心 → 小爱点歌台 → 设置 → 授权目录」添加音乐文件夹，重启应用后，再在这里添加对应的目录路径。</p>
+        <div class="libdirs" id="libDirs"></div>
+        <div class="libdir-add" id="libDirAdd" style="display:none"><input id="libDirInput" placeholder="输入绝对路径" autocomplete="off" spellcheck="false"><button class="btn sm" id="btnLibDirSave" type="button">保存</button><button class="btn ghost sm" id="btnLibDirCancel" type="button">取消</button></div>
+      </section>
+      <section class="settings-card">
+        <h3 class="settings-title"><span class="settings-icon">🎧</span>在线音源</h3>
+        <div class="offrow" id="srcRows" style="flex-wrap:wrap;gap:8px"></div><div class="msg" id="srcMsg"></div>
+        <div class="source-admin-tools">
+    <button class="source-admin-trigger" id="amQQBtn" type="button">🎵 QQ 会员音源设置</button>
+    <div class="source-admin-panel" id="amQQ" style="display:none">
       <div class="qqstate" id="amQQState">—</div>
       <input id="amQQKey" type="password" placeholder="qm_keyst（y.qq.com 登录后从 cookie 复制）" autocomplete="off">
       <input id="amQQUin" inputmode="numeric" placeholder="QQ 号" autocomplete="off">
@@ -1005,15 +957,6 @@
         <option value="128k">128k（省空间）</option>
         <option value="flac">FLAC 无损（约 5 倍体积）</option>
       </select>
-      <!-- 扫码：qm_keyst 约 24 小时失效，扫码是唯一的无痛续期方式 -->
-      <div class="qrsect">
-        <button class="ghost" id="amQQQrBtn" style="width:100%;height:40px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.06);font-size:13px;font-weight:600">📱 扫码登录（会员歌播不了就点这里）</button>
-        <div class="qrbox" id="amQQQrBox" style="display:none">
-          <img id="amQQQrImg" alt="QQ 登录二维码">
-          <div class="qrstat" id="amQQQrStat">正在生成二维码…</div>
-          <button class="linkbtn" id="amQQQrRetry">重新生成</button>
-        </div>
-      </div>
       <div class="row three">
         <button class="ghost" id="amQQClear">清除</button>
         <button class="ghost" id="amQQTest">自测</button>
@@ -1021,8 +964,8 @@
       </div>
       <div class="msg" id="amQQMsg"></div>
     </div>
-    <button class="linkbtn" id="amNEBtn" style="display:none">🎵 网易云账号</button>
-    <div id="amNE" style="display:none">
+    <button class="source-admin-trigger" id="amNEBtn" type="button">🎵 网易云会员音源设置</button>
+    <div class="source-admin-panel" id="amNE" style="display:none">
       <div class="qqstate" id="amNEState">—</div>
       <select id="amNEQ">
         <option value="exhigh">320k（推荐，音箱兼容最好）</option>
@@ -1044,20 +987,20 @@
       </div>
       <div class="msg" id="amNEMsg"></div>
     </div>
-    <button class="linkbtn" id="amRadioBtn" style="display:none">🎲 随机电台</button>
-    <div id="amRadio" style="display:none">
-      <div class="qqstate" id="amRadioState">—</div>
-      <div class="row three">
-        <button class="ghost" id="amRadioToggle">关闭</button>
-        <button class="ghost" id="amRadioSkip">换一首</button>
-        <button class="ghost" id="amRadioClear">清黑名单</button>
-      </div>
-      <div class="msg" id="amRadioMsg"></div>
-    </div>
-    <div class="row">
-      <button class="ghost" id="amCancel">取消</button>
-      <button class="pri" id="amOk">确定</button>
-    </div>
+        </div>
+      </section>
+      <section class="settings-card admin-card">
+        <h3 class="settings-title"><span class="settings-icon">🔐</span>管理员<span class="settings-badge" id="adminStatusBadge">未登录</span></h3>
+        <div class="admin-login-card" id="adminLoginCard">
+          <div class="device-card"><span style="font-size:20px">🔒</span><div class="info"><div class="name" id="adminLoginTitle">登录后解锁设置</div><div class="meta" id="adminLoginHint">登录后可修改在线音源、倒计时及曲库目录</div></div></div>
+          <div class="admin-login-form" id="adminLoginForm"><input id="adminCardPin" type="password" inputmode="numeric" placeholder="管理员口令" autocomplete="current-password"><button class="btn sm" id="adminCardLogin" type="button">登录</button></div>
+          <button class="btn ghost sm" id="adminCardLogout" type="button" style="display:none">退出管理员</button>
+          <div class="msg" id="adminCardMsg" role="status"></div>
+        </div>
+      </section>
+
+    </main>
+    <div class="settings-foot">请先在管理员卡片登录后修改设置；登录状态会保留到主动退出。</div>
   </div>
 </div>
 
@@ -1584,7 +1527,9 @@ function artistHtmlOf(s){
  */
 function coverSrcOf(s, backfill){
   if (!s) return '';
-  if (s.picId) return `/api/cover?id=${encodeURIComponent(s.picId)}`;
+  if (s.picId) return `/api/cover?id=${encodeURIComponent(s.picId)}${backfill ? `&name=${encodeURIComponent(s.name || '')}&artist=${encodeURIComponent(s.artist || '')}` : ''}`;
+  if (backfill && !s.localKey && !s.key && s.name) return `/api/cover?name=${encodeURIComponent(s.name)}&artist=${encodeURIComponent(s.artist || '')}`;
+  if (backfill && s.picUrl) return s.picUrl;
   const k = s.localKey || s.key || '';
   if (!k) return '';
   return `/api/cover?local=${encodeURIComponent(k)}` + (backfill ? '&backfill=1' : '');
@@ -1763,7 +1708,6 @@ async function refresh(){
     // 管理员弹层里的音源面板开着就跟着刷新状态
     if ($('amQQ').style.display !== 'none') paintQQ();
     if ($('amNE').style.display !== 'none') paintNE();
-    if ($('amRadio').style.display !== 'none') paintRadio();
   } catch {
     if ($('dot').className !== 'dot off') $('dot').className = 'dot off';
     setText($('engTxt'), '服务未响应');
@@ -1822,7 +1766,6 @@ async function refresh(){
       + (lib.durationSec ? ` · 约 ${fmtDur(lib.durationSec)}` : '')
       + (d.preferCache === false ? ' <span style="color:var(--warn)">（缓存优先已关）</span>' : '')
     : '播放过的歌会自动存到 NAS，再点同一首歌就不用联网了。');
-  setText($('libPath') || document.createElement('span'), lib.dir || '');
   renderLibDirs(lib.dirs || (lib.dir ? [lib.dir] : []));
   if (libOpen && lib.count !== libShown) loadLibrary($('lq').value.trim(), { silent: true });
 
@@ -1992,11 +1935,12 @@ $('btnLibSearch').onclick = () => loadLibrary($('lq').value.trim());
 $('lq').addEventListener('keydown', (e) => { if (e.key === 'Enter') loadLibrary($('lq').value.trim()); });
 
 $('btnLibRescan').onclick = async () => {
+  if (!adminReady) { openSetupLogin(); return; }
   const b = $('btnLibRescan');
   b.disabled = true;
   b.innerHTML = '<span class="spin"></span>';
   try {
-    const r = await api('/api/library/rescan', { method: 'POST' });
+    const r = await post('/api/library/rescan', { pin: adminPin });
     toast(`重扫完成，曲库共 ${r.count} 首`, 'ok');
     loadLibrary($('lq').value.trim());
   } catch (e) { toast('重扫失败：' + e.message, 'err'); }
@@ -2010,56 +1954,51 @@ function renderLibDirs(dirs) {
   _libDirs = dirs || [];
   const box = $('libDirs');
   if (!box) return;
-  if (!_libDirs.length) { box.innerHTML = ''; return; }
-  box.innerHTML = _libDirs.map((d, i) => {
-    const isMain = i === 0;
+  box.innerHTML = _libDirs.map((dir, index) => {
+    const isMain = index === 0;
     return `<div class="libdir-item">
-      <span class="dir-path" title="${esc(d)}">${esc(d)}</span>
+      <span class="dir-label">${isMain ? '下载目录' : '额外扫描目录'}</span>
+      <span class="dir-path" title="${esc(dir)}">${esc(dir)}</span>
       ${isMain
-        ? `<span class="dir-label">下载目录</span>
-           <button class="dir-del" data-edit="main" title="修改下载目录" style="font-size:12px">✏️</button>`
-        : `<button class="dir-del" data-di="${i}" title="移除该目录">✕</button>`}
+        ? '<button class="dir-del" data-edit="main" title="修改下载目录">✎</button>'
+        : `<button class="dir-del" data-di="${index}" title="移除目录">×</button>`}
     </div>`;
-  }).join('') +
-  `<div style="margin-top:5px">
-    <button class="btn ghost sm" id="btnLibDirAdd" style="font-size:12px">＋ 添加音乐目录</button>
-  </div>`;
-  // 绑定删除
-  box.querySelectorAll('[data-di]').forEach(b => {
-    b.onclick = async () => {
-      const idx = +b.dataset.di;
-      const newExtra = _libDirs.slice(1).filter((_, i) => i !== idx - 1);
-      await saveDirs({ extraMusicDirs: newExtra });
+  }).join('') + '<div><button class="btn ghost sm" id="btnLibDirAdd" type="button">＋ 添加音乐目录</button></div>';
+  box.querySelectorAll('button').forEach(button => button.disabled = !adminReady);
+
+  box.querySelectorAll('[data-di]').forEach((button) => {
+    button.onclick = async () => {
+      const index = Number(button.dataset.di);
+      const extraDirs = _libDirs.slice(1).filter((_, i) => i !== index - 1);
+      await saveDirs({ extraMusicDirs: extraDirs });
     };
   });
-  // 绑定编辑下载目录
-  const editBtn = box.querySelector('[data-edit="main"]');
-  if (editBtn) editBtn.onclick = () => {
+
+  const editButton = box.querySelector('[data-edit="main"]');
+  if (editButton) editButton.onclick = () => {
     $('libDirAdd').style.display = 'flex';
     $('libDirInput').dataset.mode = 'main';
-    $('libDirInput').placeholder = '修改下载目录（绝对路径）';
+    $('libDirInput').placeholder = '下载目录绝对路径';
     $('libDirInput').value = _libDirs[0] || '';
     $('libDirInput').focus();
     $('libDirInput').select();
-    if (editBtn.closest('.libdir-item')) editBtn.style.display = 'none';
   };
-  // 绑定添加按钮
-  const addBtn = $('btnLibDirAdd');
-  if (addBtn) addBtn.onclick = () => {
+
+  const addButton = $('btnLibDirAdd');
+  if (addButton) addButton.onclick = () => {
     $('libDirAdd').style.display = 'flex';
     $('libDirInput').dataset.mode = 'extra';
-    $('libDirInput').placeholder = '输入绝对路径，如 /vol1/music/我的收藏';
+    $('libDirInput').placeholder = '额外扫描目录绝对路径';
     $('libDirInput').value = '';
     $('libDirInput').focus();
-    addBtn.style.display = 'none';
   };
 }
-
 async function saveDirs(payload) {
+  if (!adminReady) { openSetupLogin(); return; }
   try {
     const r = await api('/api/library/dirs', { method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload) });
+      body: JSON.stringify({ ...payload, pin: adminPin }) });
     toast(`已保存，曲库共 ${r.count} 首`, 'ok');
     _libDirs = r.stats && r.stats.dirs ? r.stats.dirs : _libDirs;
     renderLibDirs(_libDirs);
@@ -2099,12 +2038,15 @@ $('libDirInput').addEventListener('keydown', e => {
  * 连续失败自动停。前端只负责开、停、显示进度。
  */
 let coverPollTimer = null;
+let lastCoverStatus = null;
 function stopCoverPoll(){ if (coverPollTimer){ clearInterval(coverPollTimer); coverPollTimer = null; } }
 
 function paintCoverStatus(s){
+  lastCoverStatus = s;
   const btn = $('btnLibCovers');
   const note = $('libCoverNote');
   if (!btn || !note) return;
+  btn.disabled = !adminReady;
   if (s.running){
     btn.textContent = '⏸ 停止补封面';
     note.textContent = `正在补封面 ${s.done}/${s.total}（${s.percent}%）· 已缓存 ${s.cachedImages} 张`
@@ -2135,15 +2077,16 @@ async function refreshCoverStatus(){
 let coverWasRunning = false;
 
 $('btnLibCovers').onclick = async () => {
+  if (!adminReady) { openSetupLogin(); return; }
   const btn = $('btnLibCovers');
   btn.disabled = true;
   try {
     const st = await api('/api/library/covers/status');
     if (st.running){
-      await post('/api/library/covers/stop', {});
+      await post('/api/library/covers/stop', { pin: adminPin });
       toast('已停止补封面，剩下的下次再补', 'ok');
     } else {
-      const r = await post('/api/library/covers/backfill', {});
+      const r = await post('/api/library/covers/backfill', { pin: adminPin });
       if (!r.total){ toast('封面已经全了，没有要补的', 'ok'); }
       else {
         toast(`开始补 ${r.total} 首的封面，可以关掉页面，后台会继续`, 'ok');
@@ -2202,7 +2145,7 @@ function renderLibrary(d, q){
       ${head}
       ${metaBlock(s.name, esc(s.artist || '未知歌手'), tags.join(''))}
       <button class="add" data-p="${i}" title="立即播放（不联网）">＋</button>
-      <button class="mini danger" data-d="${i}" title="从 NAS 删除这个文件">✕</button>
+      <button class="mini danger" data-d="${i}" title="从 NAS 删除这个文件" ${adminReady ? '' : 'disabled'}>✕</button>
     </div>`;
   }).join('');
 
@@ -2214,11 +2157,12 @@ function renderLibrary(d, q){
   });
   box.querySelectorAll('[data-d]').forEach(b => {
     b.onclick = async () => {
+      if (!adminReady) { openSetupLogin(); return; }
       const s = libItems[+b.dataset.d];
       if (!confirm(`从 NAS 删除《${s.name}》？\n文件：${s.file}\n\n删掉后下次点这首歌要重新联网下载。`)) return;
       b.disabled = true;
       try {
-        const r = await post('/api/library/delete', { key: s.key });
+        const r = await post('/api/library/delete', { key: s.key, pin: adminPin });
         toast(`已删除《${s.name}》，释放 ${fmtSize(r.freed || s.size)}`, 'ok');
         loadLibrary($('lq').value.trim());
         refresh();
@@ -2241,23 +2185,62 @@ function fillSetup(d){
     metaEl.textContent = (d.device.hardware ? d.device.hardware + ' · ' : '') + (d.engineUser || '已登录');
     dotEl.style.background = 'var(--ok)';
     dotEl.style.boxShadow  = '0 0 8px var(--ok)';
+    $('spkBadge').style.display = '';
+    $('spkBadge').textContent = '已连接';
+    $('spkBadge').style.color = 'var(--ok)';
   } else {
     nameEl.textContent = '未连接';
     metaEl.textContent = d.engineErr ? d.engineErr.slice(0, 60) : '需要配置小米账号';
     dotEl.style.background = 'var(--err)';
     dotEl.style.boxShadow  = 'none';
+    $('spkBadge').style.display = '';
+    $('spkBadge').textContent = '未连接';
+    $('spkBadge').style.color = 'var(--err)';
   }
 }
 function showSetup(on){
   setupOpen = on;
-  $('setupCard').style.display = on ? '' : 'none';
+  $('setupCard').classList.toggle('open', !!on);
 }
 $('btnSetup').onclick = () => {
-  showSetup(!setupOpen);
-  if (setupOpen && LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
-  if (setupOpen) $('setupCard').scrollIntoView({behavior:'smooth', block:'nearest'});
+  if (setupOpen) { showSetup(false); return; }
+  showSetup(true);
+  if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
+  paintAdmin();
+  if (adminReady) loadSetupDirs();
 };
-
+$('btnSetupClose').onclick = closeSetup;
+$('adminCardLogin').onclick = async () => {
+  const pin = $('adminCardPin').value.trim();
+  const msg = $('adminCardMsg');
+  if (!pin) { msg.textContent = '请输入管理员口令'; return; }
+  const btn = $('adminCardLogin'); btn.disabled = true; msg.textContent = '正在验证…';
+  try {
+    await post('/api/admin/verify', { pin });
+    adminPin = pin; adminReady = true; localStorage.setItem(ADMIN_KEY, pin); $('adminCardPin').value = '';
+    msg.textContent = '登录成功，设置修改权限已解锁'; paintAdmin();
+    if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
+    await loadSetupDirs();
+  } catch (err) { msg.textContent = err.message || '管理员验证失败'; }
+  finally { btn.disabled = false; }
+};
+$('adminCardPin').addEventListener('keydown', e => { if (e.key === 'Enter') $('adminCardLogin').click(); });
+$('adminCardLogout').onclick = () => {
+  neQrHide();
+  adminPin = ''; adminReady = false; localStorage.removeItem(ADMIN_KEY);
+  $('adminCardMsg').textContent = '已退出管理员';
+  paintAdmin();
+  $('offMsg').textContent = ''; $('srcMsg').textContent = '';
+  document.querySelectorAll('#amQQ,#amNE').forEach(el => el.style.display = 'none');
+};
+function openSetupLogin(){ showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = '请先在管理员卡片登录'; }
+function closeSetup(){ neQrHide(); showSetup(false); }
+async function loadSetupDirs(){
+  try {
+    const dirs = await api('/api/library/dirs', { headers: { 'x-admin-pin': adminPin } });
+    renderLibDirs([dirs.musicDir, ...(dirs.extraMusicDirs || [])].filter(Boolean));
+  } catch (e) { toast('读取曲库目录失败：' + e.message, 'err'); }
+}
 // ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------
 function fillCommute(){
   const c = (LAST && LAST.commute) || { enabled: true, start: '09:00', end: '18:00' };
@@ -2268,7 +2251,7 @@ function fillCommute(){
 }
 $('offSave').onclick = async () => {
   const msg = $('offMsg');
-  if (!adminPin) { msg.innerHTML = '<span style="color:var(--err)">先解锁管理员（上面 🔒）</span>'; openAdminModal().catch(() => {}); return; }
+  if (!adminReady) { openSetupLogin(); return; }
   const start = $('offStart').value, end = $('offEnd').value;
   if (!start || !end) { msg.innerHTML = '<span style="color:var(--err)">上班和下班时间都要填</span>'; return; }
   if (end <= start) { msg.innerHTML = '<span style="color:var(--err)">下班时间要晚于上班时间</span>'; return; }
@@ -2294,20 +2277,21 @@ function fillSources(){
   const labels = o.labels || { qq:'QQ音乐', kugou:'酷狗', kuwo:'酷我', migu:'咪咕', netease:'网易云' };
   const order = (Array.isArray(o.order) && o.order.length) ? o.order : ['qq','kugou','kuwo','migu','netease'];
   const dead = o.dead || [];
-  const pos = (i) => i === 0 ? '（最先问）' : (i === order.length - 1 ? '（最后兜底）' : '');
   $('srcRows').innerHTML = order.map((s, i) => {
     const on = o.enabled ? o.enabled[s] !== false : true;
     const bad = dead.includes(s) ? ' <span style="color:var(--err)" title="该源暂时被熔断，稍后自动恢复">⛔</span>' : '';
     return '<label class="sw"><input type="checkbox" data-src="' + s + '"' + (on ? ' checked' : '') + '> '
-      + esc(labels[s] || s) + pos(i) + bad + '</label>';
-  }).join('') + '<button class="btn sm" id="srcSave" type="button">保存</button>';
+      + esc(labels[s] || s) + bad + '</label>';
+  }).join('') + '<button class="btn sm src-save-inline" id="srcSave" type="button">保存</button>';
+  const save = $('srcSave'); if (save) save.disabled = !adminPin;
+  $('srcRows').querySelectorAll('input[data-src]').forEach(cb => cb.disabled = !adminPin);
   $('srcMsg').textContent = '';
 }
 $('srcRows').addEventListener('click', async (ev) => {
   const btn = ev.target.closest('#srcSave');
   if (!btn) return;
   const msg = $('srcMsg');
-  if (!adminPin) { msg.innerHTML = '<span style="color:var(--err)">先解锁管理员（上面 🔒）</span>'; openAdminModal().catch(() => {}); return; }
+  if (!adminReady) { openSetupLogin(); return; }
   const enabled = {};
   $('srcRows').querySelectorAll('input[data-src]').forEach((cb) => { enabled[cb.dataset.src] = cb.checked; });
   if (!Object.values(enabled).some(Boolean)) { msg.innerHTML = '<span style="color:var(--err)">至少要留一个音源</span>'; return; }
@@ -2326,13 +2310,15 @@ $('srcRows').addEventListener('click', async (ev) => {
 });
 
 $('btnSetupWizard').onclick = () => {
-  window.open('/setup.html', '_blank');
+  if (!adminReady) { showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = '请先登录管理员'; return; }
+  window.open('/setup.html?reconfigure=1', '_blank');
 };
 
 // ---------- 队列控制 ----------
 // 「清空」仅限管理员（2026-11-04 收回）：按钮平时不显示，解锁后才出现，服务端还要再验一次口令。
 $('btnClear').onclick = async () => {
-  if (!adminPin) { openAdminModal().catch(() => {}); return; }
+  if (!adminReady) { openSetupLogin(); return; }
+
   if (!confirm('确定清空待播列表？（管理员操作）')) return;
   try {
     await post('/api/clear', { pin: adminPin });
@@ -2341,107 +2327,48 @@ $('btnClear').onclick = async () => {
   } catch (e) {
     // 口令被改过 / 服务端换了口令 → 丢掉本地那份，让他重新解锁
     if (/口令|管理员/.test(e.message)) {
-      adminPin = '';
+      adminPin = ''; adminReady = false;
       localStorage.removeItem(ADMIN_KEY);
       paintAdmin();
-      openAdminModal().catch(() => {});
+      $('adminCardMsg').textContent = '管理员口令已失效，请重新登录';
     }
     toast(e.message, 'err');
   }
 };
 
-// ---------- 管理员（口令只负责"直接切歌 / 昵称管理 / 音源设置"） ----------
+// ---------- 管理员验证（音源设置） ----------
 // 「停止全场」已经开放给所有人（#btnStop 在「正在播放」卡片里，不需要口令），所以这里不再控制它。
 const ADMIN_KEY = 'jb_admin_pin';
 let adminPin = localStorage.getItem(ADMIN_KEY) || '';
-let amMode = 'unlock';
+let adminReady = false;
+if (adminPin) post('/api/admin/verify', { pin: adminPin }).then(() => { adminReady = true; paintAdmin(); }).catch(() => { adminPin = ''; localStorage.removeItem(ADMIN_KEY); adminReady = false; paintAdmin(); });
 
 function paintAdmin(){
-  const on = !!adminPin;
-  const b = $('btnAdmin');
-  if (b) {
-    b.classList.toggle('on', on);
-    b.textContent = on ? '🔓 已解锁 · 点一下锁定' : '🔒 解锁管理员';
-    b.title = on ? '管理员已解锁（切歌可直切、可清空待播）—— 点一下锁定' : '输入管理员口令，解锁管理权限';
-  }
-  const st = $('amStat');
-  if (st) st.textContent = on ? '已解锁：可直接切歌、清空待播、管昵称 / 换音源' : '未解锁';
+  const on = !!adminPin && adminReady;
   // 「清空待播」只有解锁后才显示（服务端同样要求口令）
+  const badge = $('adminStatusBadge'); if (badge) { badge.textContent = on ? '已登录' : '未登录'; badge.style.color = on ? 'var(--ok)' : ''; }
+  const title = $('adminLoginTitle'); if (title) title.textContent = on ? '管理员已登录' : '登录后解锁设置';
+  const hint = $('adminLoginHint'); if (hint) hint.textContent = on ? '修改权限已解锁，可在此主动退出' : '登录后可修改在线音源、倒计时及曲库目录';
+  const form = $('adminLoginForm'); if (form) form.style.display = on ? 'none' : 'flex';
+  const logout = $('adminCardLogout'); if (logout) logout.style.display = on ? '' : 'inline-flex';
+  document.querySelectorAll('#offOn,#offStart,#offEnd,#offSave,#srcRows input,#srcRows #srcSave,#libDirAdd input,#libDirAdd button,#libDirs button[data-edit],#libDirs button[data-di],[data-d],#btnLibRescan,#btnLibCovers').forEach(el => { el.disabled = !on; });
+  document.querySelectorAll('#amQQBtn,#amNEBtn,#amQQ input,#amQQ select,#amQQ button,#amNE input,#amNE select,#amNE button,#btnSetupWizard').forEach(el => { el.disabled = !on; el.title = on ? '' : '请先登录管理员'; });
+  document.querySelectorAll('#libDirs button').forEach(el => el.disabled = !on);
   const bc = $('btnClear');
   if (bc) bc.style.display = on ? '' : 'none';
+  const rescan = $('btnLibRescan'); if (rescan) rescan.disabled = !on;
+  const covers = $('btnLibCovers'); if (covers) covers.disabled = !on;
+  if (typeof lastCoverStatus !== 'undefined' && lastCoverStatus) paintCoverStatus(lastCoverStatus);
   // 管理员解锁后：切歌按钮说明也变一下
   if (lastVote) paintVote(lastVote);
 }
-
-async function openAdminModal(){
-  let configured = !!(LAST && LAST.adminConfigured);
-  if (!LAST) {
-    try { configured = !!(await api('/api/admin/status')).configured; } catch {}
-  }
-  amMode = configured ? 'unlock' : 'setup';
-  $('amTitle').textContent = amMode === 'setup' ? '设置管理员口令' : '管理员验证';
-  $('amDesc').textContent = amMode === 'setup'
-    ? '口令只用来做「直接切歌（不投票）、清空待播列表、管理昵称占用、换音源凭据」—— 「停止播放」所有人都能按，不需要口令。'
-    : '这里解的是管理权限：直接切歌、清空待播列表、管理昵称占用、换音源凭据。（「停止全场」所有人都能按，不用口令。）';
-  $('amPin2').style.display = amMode === 'setup' ? '' : 'none';
-  $('amOk').textContent = amMode === 'setup' ? '设置并解锁' : '解锁';
-  $('amPin').value = ''; $('amPin2').value = ''; $('amMsg').textContent = '';
-  // 昵称管理只在"已经设过口令"时才有意义（要先验口令）
-  $('amNickBtn').style.display = configured ? '' : 'none';
-  $('amNickList').style.display = 'none';
-  $('amNickList').innerHTML = '';
-  // QQ 音源同理：换 key 是要口令的操作
-  $('amQQBtn').style.display = configured ? '' : 'none';
-  $('amQQ').style.display = 'none';
-  $('amQQMsg').textContent = '';
-  qrHide();
-  // 网易云账号
-  $('amNEBtn').style.display = configured ? '' : 'none';
-  $('amNE').style.display = 'none';
-  $('amNEMsg').textContent = '';
-  neQrHide();
-  // 随机电台也是"要不要让它在没人点歌时自己响"的场控开关
-  $('amRadioBtn').style.display = configured ? '' : 'none';
-  $('amRadio').style.display = 'none';
-  $('amRadioMsg').textContent = '';
-  $('adminModal').classList.add('show');
-  setTimeout(() => { try { $('amPin').focus(); } catch {} }, 60);
-}
-function closeAdminModal(){ $('adminModal').classList.remove('show'); qrHide(); }
-
-$('btnAdmin').onclick = () => {
-  if (adminPin) {
-    adminPin = '';
-    localStorage.removeItem(ADMIN_KEY);
-    paintAdmin();
-    toast('已锁定管理员');
-    return;
-  }
-  openAdminModal().catch(() => {});
-};
-$('amCancel').onclick = closeAdminModal;
-$('adminModal').onclick = (e) => { if (e.target === $('adminModal')) closeAdminModal(); };
-
-// 昵称占用管理：TTL 到期会自动释放，但那是好几天后；
-// 家里人换手机/清了浏览器数据想马上拿回旧名字，就在这里手动放掉。
-$('amNickBtn').onclick = async () => {
-  const pin = $('amPin').value.trim();
-  const msg = $('amMsg');
-  if (pin.length < 4) { msg.textContent = '先填上面的口令，再点这里'; return; }
-  msg.textContent = '';
-  try {
-    renderNickList(await post('/api/admin/nicks', { pin }));
-  } catch (e) {
-    msg.textContent = '❌ ' + e.message;
-  }
-};
 
 // ---------- QQ 会员音源（管理员区）----------
 // 为什么放在这里：公共音源（GD）5 分钟只给 50 次请求，一家人点歌很容易撞线；
 // 用自己的 QQ 会员 cookie 直连官方接口就没有这个量的问题。key 会过期，所以留个能自己换的入口。
 function qqStateText(q){
   if (!q) return '音源状态读取中…';
-  if (!q.configured) return '还没配 QQ 音乐账号 —— 点下面的「📱 扫码登录」扫一下就行。';
+  if (!q.configured) return '尚未配置 QQ 音乐会员凭据；请手动填写 Cookie 中的 qm_keyst 和 QQ 号。';
   const when = q.lastOkAt ? new Date(q.lastOkAt).toLocaleString('zh-CN', { hour12: false }) : '还没有成功记录';
   const broken = q.broken ? ' ｜ ⚠️ 已熔断（key 可能过期，或会员掉了）' : '';
   const err = q.lastErr ? ` ｜ 最近错误：${q.lastErr}` : '';
@@ -2449,7 +2376,7 @@ function qqStateText(q){
   // 所以这里直接把"凭据多大了"写出来，超 20 小时就提示重新扫码。
   const age = q.keyAgeHours != null
     ? ` ｜ 凭据已 ${q.keyAgeHours < 1 ? '不到 1' : Math.round(q.keyAgeHours)} 小时` +
-      (q.keyStale ? '（⚠️ 可能已过期，点下面扫码续期）' : '')
+      (q.keyStale ? '（⚠️ 可能已过期，请更新 qm_keyst）' : '')
     : '';
   return `已配置 ${q.uin} · ${q.quality} ｜ 最近成功 ${when}${age}${broken}${err}`;
 }
@@ -2459,105 +2386,7 @@ function paintQQ(){
   if (d.qq && d.qq.quality) $('amQQQ').value = d.qq.quality;
 }
 
-// ---------- QQ 扫码登录（qm_keyst 续期）----------
-// 「我有会员，为什么会员歌还是下不了」的答案通常是：key 过期了。
-// 免费歌不需要鉴权所以照常能播，会员歌一律 104003 —— 扫码换一把新的就恢复。
-let qrTimer = null;
-let qrCount = 0;
-
-function qrHide(){
-  if (qrTimer) { clearTimeout(qrTimer); qrTimer = null; }
-  qrCount = 0;
-  const box = $('amQQQrBox');
-  if (box) box.style.display = 'none';
-}
-
-function qrStat(text, isErr){
-  const el = $('amQQQrStat');
-  if (!el) return;
-  el.textContent = text;
-  el.classList.toggle('err', !!isErr);
-}
-
-async function qrStart(){
-  const pin = $('amPin').value.trim();
-  const msg = $('amQQMsg');
-  if (msg) msg.textContent = '';
-  if (pin.length < 4) { if (msg) msg.textContent = '先填上面的口令，再点这里'; return; }
-  qrHide();
-  $('amQQQrBox').style.display = '';
-  qrStat('正在生成二维码…');
-  $('amQQQrImg').removeAttribute('src');
-  try {
-    const r = await post('/api/admin/qq/qr', { pin });
-    $('amQQQrImg').src = r.image;
-    qrStat('用手机 QQ 扫码，并在手机上确认登录');
-    qrCount = 0;
-    qrPoll(r.id, pin);
-  } catch (e) {
-    qrStat('❌ ' + e.message, true);
-  }
-}
-
-function qrPoll(id, pin){
-  const step = async () => {
-    qrCount += 1;
-    if (qrCount > 90) { qrStat('二维码已超时，点「重新生成」再来一次', true); return; }
-    try {
-      const d = await api('/api/admin/qq/qr/poll?id=' + encodeURIComponent(id), {
-        headers: { 'x-admin-pin': pin },
-      });
-      if (d.state === 'ok') {
-        // ⚠️ 自测过 ≠ key 能用（自测用的是免费歌，不校验身份）。
-        // 真正算数的是 accountLoggedIn：QQ 音乐认不认这把 key。
-        if (d.accountLoggedIn === false) {
-          qrStat('⚠️ 扫码成功，但 QQ 音乐不认这把 key', true);
-          $('amQQMsg').textContent =
-            '⚠️ 拿到 p_skey 了，但 QQ 音乐接口仍判定未登录 —— 这把 key 不能直接用。' +
-            '请改用「手填 qm_keyst」：浏览器登录 y.qq.com 后，从 Cookie 里复制 qm_keyst 粘到上面的输入框。';
-        } else {
-          qrStat('✅ 登录成功，凭据已更新' + (d.uin ? `（${d.uin}）` : ''));
-          if (d.test && d.test.ok === false) {
-            $('amQQMsg').textContent = '⚠️ 新凭据能读了，但自测没通过：' + (d.test.detail || d.test.step || '');
-          } else {
-            $('amQQMsg').textContent = '✅ 已换上新凭据，会员歌现在能播了';
-          }
-        }
-        if (d.qq && LAST) { LAST.qq = d.qq; paintQQ(); }
-        setTimeout(qrHide, 3000);
-        return;
-      }
-      if (d.state === 'expired') { qrStat('二维码已过期，点「重新生成」', true); return; }
-      if (d.state === 'error') { qrStat('❌ ' + (d.error || '登录失败'), true); return; }
-      qrStat(d.state === 'scanned' ? '已扫码，请在手机上点「确认登录」' : '等待扫码…');
-      qrTimer = setTimeout(step, 2000);
-    } catch (e) {
-      qrStat('❌ ' + e.message, true);
-    }
-  };
-  qrTimer = setTimeout(step, 1200);
-}
-
-$('amQQQrBtn').onclick = () => {
-  if ($('amQQQrBox').style.display !== 'none') { qrHide(); return; }
-  qrStart();
-};
-$('amQQQrRetry').onclick = () => qrStart();
-
 // ---------- 网易云账号（管理员区）----------
-let neQrTimer = null;
-let neQrCount = 0;
-
-function neQrHide() {
-  if (neQrTimer) { clearTimeout(neQrTimer); neQrTimer = null; }
-  if ($('amNEQrBox')) $('amNEQrBox').style.display = 'none';
-}
-function neQrStat(msg, err) {
-  const el = $('amNEQrStat');
-  if (el) el.textContent = msg;
-  if (err && $('amNEMsg')) $('amNEMsg').textContent = msg;
-}
-
 function paintNE() {
   const ne = (LAST && LAST.netease) || {};
   const cfg = ne.configured;
@@ -2574,19 +2403,18 @@ function paintNE() {
 }
 
 $('amNEBtn').onclick = () => {
-  const pin = $('amPin').value.trim();
-  if (pin.length < 4) { $('amMsg').textContent = '先填上面的口令，再点这里'; return; }
-  $('amMsg').textContent = '';
+  const pin = adminPin;
+
   const box = $('amNE');
   box.style.display = box.style.display === 'none' ? '' : 'none';
   if (box.style.display !== 'none') paintNE();
+  else neQrHide();
 };
 
 $('amNEQSave').onclick = async () => {
-  const pin = $('amPin').value.trim();
+  const pin = adminPin;
   const msg = $('amNEMsg');
   const q = $('amNEQ').value;
-  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
   try {
     await post('/api/admin/netease', { pin, quality: q });
     msg.textContent = '✅ 音质已保存';
@@ -2596,9 +2424,8 @@ $('amNEQSave').onclick = async () => {
 };
 
 $('amNEClear').onclick = async () => {
-  const pin = $('amPin').value.trim();
+  const pin = adminPin;
   const msg = $('amNEMsg');
-  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
   if (!confirm('清除网易云登录凭据？之后只能播免费歌（128k）。')) return;
   try {
     await post('/api/admin/netease', { pin, clear: true });
@@ -2608,11 +2435,26 @@ $('amNEClear').onclick = async () => {
   } catch (e) { msg.textContent = '❌ ' + e.message; }
 };
 
+
+
+// ---------- 网易云扫码登录 ----------
+let neQrTimer = null;
+let neQrCount = 0;
+
+function neQrHide() {
+  if (neQrTimer) { clearTimeout(neQrTimer); neQrTimer = null; }
+  if ($('amNEQrBox')) $('amNEQrBox').style.display = 'none';
+}
+function neQrStat(msg, err) {
+  const el = $('amNEQrStat');
+  if (el) el.textContent = msg;
+  if (err && $('amNEMsg')) $('amNEMsg').textContent = msg;
+}
+
 async function neQrStart() {
-  const pin = $('amPin').value.trim();
+  const pin = adminPin;
   const msg = $('amNEMsg');
   if (msg) msg.textContent = '';
-  if (pin.length < 4) { if (msg) msg.textContent = '先填上面的口令，再点这里'; return; }
   neQrHide();
   $('amNEQrBox').style.display = '';
   neQrStat('正在生成二维码…');
@@ -2652,84 +2494,19 @@ function neQrPoll(id, pin) {
 $('amNEQrBtn').onclick = () => neQrStart();
 $('amNEQrRetry').onclick = () => neQrStart();
 
-// ---------- 随机电台（管理员区）----------
-// 队列播空时自动从 NAS 曲库随机挑一首接着放。
-// 只放**已经下载到 NAS 的歌**（不碰音源、不烧配额），所以不限量、也不怕限流。
-function radioStateText(r){
-  if (!r) return '状态读取中…';
-  const lib = `曲库 ${r.libCount} 首`;
-  if (!r.on) return `已关闭 —— 队列播完就安静。${lib}`;
-  if (r.paused) return `已开启 · 暂停中（管理员按过「停止」，点一首歌就会恢复）｜ ${lib}`;
-  if (!r.libCount) return '已开启，但曲库还是空的 —— 先点几首攒一攒';
-  if (!r.available) return `已开启 · 退避中，约 ${r.holdSec} 秒后再试｜ ${lib}`;
-  return `已开启 · 队列空了自动放，${lib}${r.badCount ? `（跳过 ${r.badCount} 首坏文件）` : ''}`;
-}
-function paintRadio(){
-  const d = LAST || {};
-  $('amRadioState').textContent = radioStateText(d.radio);
-  $('amRadioToggle').textContent = d.radio && d.radio.on ? '关闭' : '开启';
-}
-
-$('amRadioBtn').onclick = () => {
-  const pin = $('amPin').value.trim();
-  if (pin.length < 4) { $('amMsg').textContent = '先填上面的口令，再点这里'; return; }
-  $('amMsg').textContent = '';
-  const box = $('amRadio');
-  box.style.display = box.style.display === 'none' ? '' : 'none';
-  if (box.style.display !== 'none') paintRadio();
-};
-
-$('amRadioToggle').onclick = async () => {
-  const pin = $('amPin').value.trim();
-  const msg = $('amRadioMsg');
-  const on = !(LAST && LAST.radio && LAST.radio.on);
-  msg.textContent = '';
-  try {
-    const r = await post('/api/admin/radio', { pin, on });
-    LAST.radio = r.radio;
-    paintRadio();
-    msg.textContent = on ? '✅ 已开启：队列播空会自动随机播放 NAS 曲库' : '✅ 已关闭：队列播完就停';
-  } catch (e) { msg.textContent = '❌ ' + e.message; }
-};
-
-$('amRadioSkip').onclick = async () => {
-  const pin = $('amPin').value.trim();
-  const msg = $('amRadioMsg');
-  msg.textContent = '';
-  try {
-    const r = await post('/api/admin/radio', { pin, skip: true });
-    LAST.radio = r.radio;
-    paintRadio();
-    toast('已换一首');
-  } catch (e) { msg.textContent = '❌ ' + e.message; }
-};
-
-$('amRadioClear').onclick = async () => {
-  const pin = $('amPin').value.trim();
-  const msg = $('amRadioMsg');
-  try {
-    const r = await post('/api/admin/radio', { pin, clearBad: true });
-    LAST.radio = r.radio;
-    paintRadio();
-    msg.textContent = '✅ 坏文件黑名单已清空，下次会重新尝试';
-  } catch (e) { msg.textContent = '❌ ' + e.message; }
-};
-
 $('amQQBtn').onclick = () => {
-  const pin = $('amPin').value.trim();
-  if (pin.length < 4) { $('amMsg').textContent = '先填上面的口令，再点这里'; return; }
-  $('amMsg').textContent = '';
+  const pin = adminPin;
+
   const box = $('amQQ');
   box.style.display = box.style.display === 'none' ? '' : 'none';
   if (box.style.display !== 'none') paintQQ();
 };
 
 $('amQQSave').onclick = async () => {
-  const pin = $('amPin').value.trim();
+  const pin = adminPin;
   const msg = $('amQQMsg');
   const key = $('amQQKey').value.trim();
   const uin = $('amQQUin').value.trim();
-  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
   if (!key && !uin) { msg.textContent = 'QQ 号和 qm_keyst 至少填一个（只改音质就不用填）'; return; }
   msg.style.color = '';
   msg.textContent = '保存并测试中…（会真的搜一首、取一次直链）';
@@ -2754,9 +2531,8 @@ $('amQQSave').onclick = async () => {
 };
 
 $('amQQTest').onclick = async () => {
-  const pin = $('amPin').value.trim();
+  const pin = adminPin;
   const msg = $('amQQMsg');
-  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
   msg.style.color = '';
   msg.textContent = '自测中…';
   try {
@@ -2772,9 +2548,8 @@ $('amQQTest').onclick = async () => {
 };
 
 $('amQQClear').onclick = async () => {
-  const pin = $('amPin').value.trim();
+  const pin = adminPin;
   const msg = $('amQQMsg');
-  if (pin.length < 4) { msg.textContent = '先填上面的口令'; return; }
   if (!confirm('清除 QQ 会员凭据？\n清掉之后回到只走公共音源（会有 5 分钟 50 次的限流）。')) return;
   try {
     await post('/api/admin/qq', { pin, clear: true });
@@ -2786,81 +2561,6 @@ $('amQQClear').onclick = async () => {
   }
 };
 
-function renderNickList(r){
-  const box = $('amNickList');
-  box.style.display = '';
-  const ttlSec = (r && r.ttlSec) || 0;
-  const list = (r && r.nicks) || [];
-  if (!list.length) {
-    box.innerHTML = '<div class="nempty">现在没有任何昵称被占用。'
-      + (ttlSec ? `占用超过 ${ttlText(ttlSec)}没人用会自动释放。` : '') + '</div>';
-    return;
-  }
-  box.innerHTML = list.map((n) => {
-    const rel = n.releasesInSec > 0 ? ` · ${ttlText(n.releasesInSec)}后自动释放` : '';
-    const who = n.online ? '🟢 在线'
-      : (n.idleDays > 0 ? `闲置 ${n.idleDays} 天` : '刚离开') + rel;
-    return `<div class="nrow">
-      <div class="nn">${esc(n.nick)}</div>
-      <div class="nd">${who}</div>
-      <button class="nrel" data-nick="${esc(n.nick)}">释放</button>
-    </div>`;
-  }).join('');
-  box.querySelectorAll('.nrel').forEach((btn) => {
-    btn.onclick = async () => {
-      const nick = btn.dataset.nick;
-      const pin = $('amPin').value.trim();
-      if (!confirm(`释放昵称「${nick}」？\n释放后任何人都能立刻重新认领这个名字。`)) return;
-      btn.disabled = true;
-      try {
-        const rr = await post('/api/admin/nick/release', { pin, nick });
-        toast(`已释放「${rr.nick}」`, 'ok');
-        renderNickList(await post('/api/admin/nicks', { pin }));
-        refresh();
-      } catch (e) {
-        toast('释放失败：' + e.message, 'err');
-        btn.disabled = false;
-      }
-    };
-  });
-}
-$('amPin2').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('amOk').click(); });
-$('amPin').addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter') return;
-  if (amMode === 'setup') $('amPin2').focus(); else $('amOk').click();
-});
-
-$('amOk').onclick = async () => {
-  const pin = $('amPin').value.trim();
-  const msg = $('amMsg');
-  const btn = $('amOk');
-  if (pin.length < 4) { msg.textContent = '口令至少 4 位'; return; }
-  if (amMode === 'setup' && pin !== $('amPin2').value.trim()) { msg.textContent = '两次输入不一致'; return; }
-  btn.disabled = true;
-  msg.textContent = '';
-  try {
-    await post(amMode === 'setup' ? '/api/admin/setup' : '/api/admin/verify', { pin });
-    adminPin = pin;
-    localStorage.setItem(ADMIN_KEY, pin);
-    paintAdmin();
-    closeAdminModal();
-    toast(amMode === 'setup' ? '管理员口令已设置，已解锁' : '管理员已解锁', 'ok');
-    if (amMode === 'setup') refresh();
-  } catch (e) {
-    if (amMode === 'setup' && /原管理员口令/.test(e.message)) {
-      amMode = 'unlock';
-      $('amTitle').textContent = '管理员验证';
-      $('amDesc').textContent = '这里解的是管理权限：直接切歌、清空待播列表、管理昵称占用、换音源凭据。（「停止全场」所有人都能按，不用口令。）';
-      $('amPin2').style.display = 'none';
-      $('amOk').textContent = '解锁';
-      msg.textContent = '这台已经设过口令了，请直接输入';
-      return;
-    }
-    msg.textContent = e.message;
-  } finally {
-    btn.disabled = false;
-  }
-};
 
 // 停止：所有人都能用（不需要管理员口令）—— 会掐断当前歌曲并清空播放列表
 $('btnStop').onclick = async () => {
@@ -2877,8 +2577,6 @@ $('btnStop').onclick = async () => {
     btn.disabled = false;
   }
 };
-
-paintAdmin();
 
 // ---------- 音量（右上角下拉面板，底栏那条 2026-11-04 已移除） ----------
 const vol = $('vol');
@@ -3312,6 +3010,7 @@ $('singerList').onkeydown = (e) => {
 paintSingers();
 
 // ---------- 初始化 ----------
+paintAdmin();
 paintMe();
 refresh();
 live();
@@ -3375,16 +3074,11 @@ window.addEventListener('focus', () => live());
   }
   function setTab(which) {
     var wantLib = which === 'lib';
-    var wantChart = which === 'chart';
     setLib(wantLib);
     if (!pal) return;
     pal.classList.toggle('on-lib', wantLib);
-    pal.classList.toggle('on-chart', wantChart);
-    tabSong.classList.toggle('on', !wantLib && !wantChart);
+    tabSong.classList.toggle('on', !wantLib);
     libBtn.classList.toggle('on', wantLib);
-    var cb = document.getElementById('tabChart');
-    if (cb) cb.classList.toggle('on', wantChart);
-    if (wantChart) { try { loadChartPanel(); } catch (e) {} }
   }
   function openPalette(which) {
     if (!pal) return;
@@ -3402,101 +3096,6 @@ window.addEventListener('focus', () => live());
 
   tabSong.onclick = function () { setTab('song'); setTimeout(function () { try { q.focus(); } catch (e) {} }, 30); };
   libBtn.onclick = function () { setTab(pal.classList.contains('on-lib') ? 'song' : 'lib'); };
-  var tabChart = document.getElementById('tabChart');
-  if (tabChart) tabChart.onclick = function () { setTab(pal.classList.contains('on-chart') ? 'song' : 'chart'); };
-
-  /* ---------- 榜单页：QQ + 网易云官方榜 ---------- */
-  var chartDefs = null, chartKey = '', chartLoading = false, chartItems = [];
-  var CHART_SRC_N = { qq: 'QQ', netease: '网易' };
-  function loadChartPanel() {
-    var chips = document.getElementById('chartChips');
-    var list = document.getElementById('chartList');
-    if (!chips || !list) return;
-    if (chartDefs) { renderChartChips(); if (chartKey) return; }
-    if (chartLoading) return;
-    chartLoading = true;
-    if (!chartDefs) list.innerHTML = '<div class="empty"><span class="ico">🏆</span>正在拿榜单…</div>';
-    api('/api/charts').then(function (d) {
-      chartLoading = false;
-      chartDefs = (d && d.charts) || [];
-      renderChartChips();
-      if (!chartKey && chartDefs.length) selectChart(chartDefs[0].key);
-    }).catch(function (e) {
-      chartLoading = false;
-      list.innerHTML = '<div class="empty"><span class="ico">😵</span>榜单加载失败：' + esc(e.message) + '</div>';
-    });
-  }
-  function renderChartChips() {
-    var chips = document.getElementById('chartChips');
-    if (!chips || !chartDefs) return;
-    chips.innerHTML = chartDefs.map(function (c) {
-      var on = c.key === chartKey ? ' class="on"' : '';
-      return '<button type="button" data-key="' + esc(c.key) + '"' + on + '><span class="srcn">' + (CHART_SRC_N[c.src] || esc(c.src)) + '</span>' + esc(c.label) + '</button>';
-    }).join('');
-    Array.prototype.forEach.call(chips.querySelectorAll('button'), function (btn) {
-      btn.onclick = function () { selectChart(btn.dataset.key); };
-    });
-  }
-  function selectChart(key) {
-    chartKey = key;
-    renderChartChips();
-    var list = document.getElementById('chartList');
-    if (!list) return;
-    list.innerHTML = '<div class="empty"><span class="ico">⏳</span>正在拉榜单…</div>';
-    api('/api/charts?key=' + encodeURIComponent(key)).then(function (d) {
-      chartItems = (d && d.items) || [];
-      if (!chartItems.length) {
-        list.innerHTML = '<div class="empty"><span class="ico">🏆</span>这份榜单暂时拿不到，换一张试试</div>';
-        return;
-      }
-      list.innerHTML = chartItems.map(chartRowHtml).join('');
-      Array.prototype.forEach.call(list.querySelectorAll('.add'), function (btn) {
-        btn.onclick = function () { chartPick(chartItems[+btn.dataset.ci], btn); };
-      });
-    }).catch(function (e) {
-      list.innerHTML = '<div class="empty"><span class="ico">😵</span>' + esc(e.message) + '</div>';
-    });
-  }
-  function chartRowHtml(it, i) {
-    var cov = it.picId ? ('/api/cover?id=' + encodeURIComponent(it.picId)) : (it.picUrl || '');
-    var tags = [];
-    if (it.local) tags.push('<span class="tag ok">已在 NAS · 秒播</span>');
-    tags.push('<span class="tag">' + esc(it.artist || '未知歌手') + '</span>');
-    if (it.duration) tags.push('<span class="tag">' + fmtTime(it.duration) + '</span>');
-    if (it.album) tags.push('<span class="tag">' + esc(it.album) + '</span>');
-    var covHtml = cov
-      ? '<img class="cov" loading="lazy" src="' + esc(cov) + '" onerror="this.outerHTML=\'<div class=&quot;cov&quot;>🎵</div\'">'
-      : '<div class="cov">🎵</div>';
-    return '<div class="row">' + covHtml +
-      metaBlock((i + 1) + '. ' + it.name, esc(it.artist || ''), tags.join('')) +
-      '<button class="add" data-ci="' + i + '" title="点这首歌">＋</button></div>';
-  }
-  function chartPick(it, btn) {
-    if (!it) return;
-    var kw = (it.name + ' ' + (it.artist || '')).trim();
-    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
-    api('/api/search?q=' + encodeURIComponent(kw)).then(function (d) {
-      var list = (d && d.results) || [];
-      if (!list.length) { toast('没找到可播版本：' + it.name); return; }
-      var fa = (it.artist || '').split('、')[0].toLowerCase();
-      var pick = null, best = -1e9;
-      list.forEach(function (s) {
-        var sc = 0;
-        var n = (s.name || '').toLowerCase().replace(/\s+/g, '');
-        var want = it.name.toLowerCase().replace(/\s+/g, '');
-        if (n === want) sc += 4; else if (n.indexOf(want) >= 0) sc += 2;
-        var a = (s.artist || '').toLowerCase();
-        if (fa && a.indexOf(fa) >= 0) sc += 3;
-        if (s.local || s.cached) sc += 3;
-        if (s.restricted) sc -= 2;
-        if (sc > best) { best = sc; pick = s; }
-      });
-      enqueue(pick, btn);
-    }).catch(function (e) {
-      toast('点榜失败：' + e.message);
-      if (btn) { btn.disabled = false; btn.textContent = '＋'; }
-    });
-  }
 
   var b1 = document.getElementById('btnOpenPalette');
   var b2 = document.getElementById('btnQueueAdd');
@@ -3511,8 +3110,8 @@ window.addEventListener('focus', () => live());
   // 设置面板：点 ✕ 或点面板外收起
   var sx = document.getElementById('btnSetupClose');
   var sheet = document.getElementById('setupCard');
-  if (sx) sx.onclick = function () { try { showSetup(false); } catch (e) {} };
-  if (sheet) sheet.addEventListener('click', function (e) { if (e.target === sheet) { try { showSetup(false); } catch (e2) {} } });
+  if (sx) sx.onclick = function () { try { closeSetup(); } catch (e) {} };
+  if (sheet) sheet.addEventListener('click', function (e) { if (e.target === sheet) { try { closeSetup(); } catch (e2) {} } });
 
   // 带 #lib 打开 → 直接弹出曲库页（老链接还能用）
   if (location.hash === '#lib') openPalette('lib');

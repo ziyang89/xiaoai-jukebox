@@ -151,7 +151,7 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font: 15px/1
     <div class="brand-icon">🎵</div>
     <div>
       <div class="brand-name">小爱点歌台</div>
-      <div class="brand-sub">初始化设置</div>
+      <div class="brand-sub" id="setupSubtitle">初始化设置</div>
     </div>
   </div>
 
@@ -159,7 +159,7 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font: 15px/1
   <div class="stepper" id="stepper">
     <div class="step current" id="s0">
       <div class="step-dot"><span>1</span></div>
-      <div class="step-label">登录小米账号</div>
+      <div class="step-label" id="setupStep0Label">登录小米账号</div>
     </div>
     <div class="step-line" id="line01"></div>
     <div class="step" id="s1">
@@ -476,9 +476,17 @@ function finishSetup() {
 // ---------------------------------------------------------------- 初始化
 (async () => {
   // 检查是否已经配置好了（直接跳主界面）
+  const reconfigure = new URLSearchParams(location.search).get('reconfigure') === '1';
   try {
     const st = await api('GET', '/api/health');
-    if (st.engineOk) { location.href = '/'; return; }
+    if (st.engineOk && !reconfigure) { location.href = '/'; return; }
+    if (st.engineOk && reconfigure) {
+      document.getElementById('setupSubtitle').textContent = '重新配置音箱';
+      document.getElementById('setupStep0Label').textContent = '当前音箱';
+      setStep(1);
+      await goToDevices();
+      return;
+    }
   } catch {}
   setStep(0);
   renderLogin();
