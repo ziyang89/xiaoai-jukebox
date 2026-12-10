@@ -30,6 +30,11 @@ services:
       # 曲库缓存目录
       JB_MUSIC_DIR: /music
       JB_DATA_DIR: /data
+      # 可原样直通给音箱的格式（其余先用 ffmpeg 转码）。
+      # Sound Pro（L17A）保留 mp3,flac；老款如 L05B/L05C/LX06 改成 mp3
+      JB_DIRECT_FORMATS: ${JB_DIRECT_FORMATS:-mp3,flac}
+      # 转码缓存上限（MB）：无损 FLAC 单曲约 25MB
+      JB_TRANSCODE_CACHE_MB: ${JB_TRANSCODE_CACHE_MB:-4096}
     volumes:
       # 下载下来的 mp3 / flac 存这里，以后断网也能放
       - ${MUSIC_DIR:-./data/music}:/music

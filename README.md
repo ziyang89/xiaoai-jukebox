@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.2.9-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.3.6-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -48,6 +48,7 @@
 | 曲库管理 | 删除单曲、重新扫描；支持添加多个音乐文件夹；所有下载都落在自己的机器上 | 🏠 家里 |
 | 📱 扫码点歌 | 手机扫二维码进**专做的手机页**：只有「点歌 + 待播」两屏，昵称自动领取 | 两边都要 |
 | 📺 电视大屏 | `/tv` 只读看板给客厅电视/投影长期挂着；也可以装 41 KB 的 Android TV APK，开机自启、断网自愈 | 🏠 家里 |
+| 格式自适应 | 音箱原生支持的格式**原样直通**（保住无损），放不了的自动转码：无损源转 FLAC（不压音质），有损源转 192k mp3；直通失败还会自己降一级重推 | 🏠 家里 |
 | 局域网 / 外网自动切换 | 手机会自己探测当前能不能连到内网，能就连内网、不能就走外网地址，不用换二维码 | 两边都要 |
 
 **为什么非要"昵称"和"投票"？**
@@ -262,28 +263,36 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 - **管理员口令只存哈希**：`sha256(salt::pin)`，服务端不下发、日志不打印；
 - **不往外发数据**：没有账号体系、没有埋点、没有云服务，所有请求只在你家/公司局域网里；
 - **默认只在内网**：没有任何账号体系，谁连上谁就能点。想在外网也能点，就自己加一层端口映射或反代（手机页已经支持自动内外网切换），**但请务必配合 VPN 或反代鉴权**，不要裸奔在公网；
-- 办公室里请把它放在**可信内网**（员工网）而不是访客 WiFi。
+- 办公室里请把它放在**可信内网**（员工网）而不是访客 WiFi；
+- **所有接受路径的接口都在后端校验**（`lib/file-policy.js`），不把请求参数直接交给文件操作：
+  只接受未编码的绝对路径（含 `%`、控制字符一律拒绝）、拦截 `..` 穿越、`realpath` 后再判断是否落在授权目录内（按完整目录边界，`/share` 不会放行 `/share-other`）、并逐段拒绝符号链接；授权目录本身必须是 `/vol*` 存储卷下的真实目录。删除单曲只允许删「索引里且有授权」的文件，并需管理员口令。
+  （说明：本项目是**应用级授权 + 管理员口令**的单管理员模型，不区分飞牛多用户 ACL —— 能进管理员的人就能操作该应用已授权的目录。）
 
 ## 已知限制
 
 - **音箱型号差异**：Sound Pro（L17A）实测最稳，其它型号走不同 MIoT 接口，行为未必一样；
 - **在线音源是公开接口**：会限流、会突然不可用，有本地缓存兜底，取到的链接一律先本地校验；
 - **进度条靠挂钟推算**：音箱回报的播放状态经常给假数据，代码只信挂钟和已推字节数；
-- **「连接断了」≠「歌停了」**：音箱会先把整首歌拉到本地再播，重推判据看已推字节比例。
+- **「连接断了」≠「歌停了」**：音箱会先把整首歌拉到本地再播，重推判据看已推字节比例；
+- **哪种格式能直通，取决于你的音箱**：Sound Pro / L17A 实测支持 FLAC 但**解不了 ALAC**（`.m4a` 里装 ALAC 会「推过去没声音」）。应用按容器内编码分流：`aac` 直通、`alac` 转码；机型不同可用 `JB_DIRECT_FORMATS` 调整；
+- **转码依赖 ffmpeg**：Docker 镜像已内置；裸跑 Node 需自行安装（`/api/health` 的 `ffmpeg` 字段可查）。没有它时非直通格式会退化为直接推流，可能无声。
 
 ## 目录结构
 
 ```
 jukebox/
-  server.js              后端全部逻辑（零依赖，单文件，约 8400 行）
+  server.js              后端全部逻辑（零依赖，单文件，约 9200 行）
   public/index.html      大屏界面（单文件，无构建）
   public/m.html          手机点歌页（单文件，扫码进的就是它）
   public/tv.html         电视大屏（单文件，只读看板，含扫码点歌二维码）
   public/manifest.json   加到主屏幕用的图标与名称
   lib/qrcode.js          服务端二维码生成（MIT，内嵌，不引 npm 包）
+  lib/music-meta.js      曲目元信息：FLAC/ID3v2/M4A 标签 + 容器编码识别 + 文件名双向判别
+  lib/audio-transcode.js 音频转码：按机型能力选直通/转码，mp3 与无损 FLAC 两种目标
+  lib/file-policy.js     文件访问策略：路径规范化、授权目录、符号链接与穿越拦截
   config.example.json    配置模板
   Dockerfile
-  tests/                 45 个自测脚本（含 mock 音箱 / mock 音源）
+  tests/                 47 个自测脚本（含 mock 音箱 / mock 音源）
   README.md              实现细节、踩坑记录、调试手册
 fnapp/                   飞牛 fnOS 应用包源码（manifest / cmd 启停脚本 / app 代码）
 tv-app/                  Android TV APK 源码（build.ps1 一步出包，不依赖 Gradle）

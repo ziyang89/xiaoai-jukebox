@@ -18,6 +18,19 @@ const { createFilePolicy, createAudioSigner } = require('../lib/file-policy');
   for (const p of [outside, path.join(music, '..', 'music-other'), music + '/../../etc', '/etc', '/volume-fake/music', music + '/%2e%2e', 'relative']) {
     assert.throws(() => policy.check(p, { directory: true }), p);
   }
+  // 飞牛模式：授权目录必须落在真实 /vol* 存储卷里（不能只靠 startsWith('/vol') 判断）
+  // 卷路径判定是纯函数，跨平台可测；"拒绝非卷目录"那步只在 Linux 生效（开发机在 Windows 上跑不了）
+  const { isVolumePath } = require('../lib/file-policy');
+  assert.equal(isVolumePath('/vol1/1000/音乐'), true);
+  assert.equal(isVolumePath('/vol2/@appdata/XiaoaiJukebox/music'), true);
+  assert.equal(isVolumePath('/vol10/a'), true);
+  for (const bad of ['/volume-fake/music', '/vol/', '/vol0/a', '/vol01/a', '/etc/passwd', 'vol1/a', '']) {
+    assert.equal(isVolumePath(bad), false, bad);
+  }
+  if (process.platform === 'linux') {
+    assert.throws(() => createFilePolicy([music], { fnos: true }), /存储卷/, '非 /vol 目录在飞牛模式下应被拒绝');
+  }
+
   // Windows junctions do not require symlink developer mode.
   fs.symlinkSync(outside, path.join(music, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => policy.check(path.join(music, 'link', 'outside.mp3')));

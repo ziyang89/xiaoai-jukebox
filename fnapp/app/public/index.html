@@ -520,6 +520,9 @@
   .libdir-add input{flex:1;min-width:0;font-size:12.5px;padding:5px 8px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:8px;color:var(--tx);outline:none}
   .libdir-add input:focus{border-color:var(--acc)}
   .libdir-add .btn{flex-shrink:0;font-size:12.5px;padding:5px 10px}
+  .libdir-auth{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+  .libdir-auth .auth-hint{font-size:12px;color:var(--mut,#8b93a3)}
+  .libdir-auth .btn{font-size:12px;padding:4px 8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
   /* ================= 管理员设置面板 ================= */
   .sheet{position:fixed;inset:0;z-index:75;display:flex;align-items:center;justify-content:center;padding:24px 18px;background:rgba(3,4,9,.8);backdrop-filter:blur(5px)}
@@ -939,9 +942,10 @@
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">♫</span>曲库目录</h3>
-        <p class="hint">飞牛用户请先前往「应用中心 → 小爱点歌台 → 设置 → 授权目录」添加音乐文件夹，重启应用后，再在这里添加对应的目录路径。</p>
+        <p class="hint">先在「应用中心 → 设置 → 可访问文件」授权音乐文件夹，<b>刷新本页</b>后点选即可，不用重启。</p>
         <div class="libdirs" id="libDirs"></div>
         <div class="libdir-add" id="libDirAdd" style="display:none"><input id="libDirInput" placeholder="输入绝对路径" autocomplete="off" spellcheck="false"><button class="btn sm" id="btnLibDirSave" type="button">保存</button><button class="btn ghost sm" id="btnLibDirCancel" type="button">取消</button></div>
+        <div class="libdir-auth" id="libDirAuth"></div>
       </section>
       <section class="settings-card">
         <h3 class="settings-title"><span class="settings-icon">🎧</span>在线音源</h3>
@@ -1949,6 +1953,7 @@ $('btnLibRescan').onclick = async () => {
 
 /* -------- 曲库目录管理 -------- */
 let _libDirs = [];   // 当前完整目录列表（从最新 dirs API 或 state 更新）
+let _authorizedDirs = [];   // 飞牛已授权给本应用的目录（服务端查回）
 
 function renderLibDirs(dirs) {
   _libDirs = dirs || [];
@@ -1976,6 +1981,7 @@ function renderLibDirs(dirs) {
 
   const editButton = box.querySelector('[data-edit="main"]');
   if (editButton) editButton.onclick = () => {
+    if (adminReady) loadSetupDirs();
     $('libDirAdd').style.display = 'flex';
     $('libDirInput').dataset.mode = 'main';
     $('libDirInput').placeholder = '下载目录绝对路径';
@@ -1986,6 +1992,7 @@ function renderLibDirs(dirs) {
 
   const addButton = $('btnLibDirAdd');
   if (addButton) addButton.onclick = () => {
+    if (adminReady) loadSetupDirs();
     $('libDirAdd').style.display = 'flex';
     $('libDirInput').dataset.mode = 'extra';
     $('libDirInput').placeholder = '额外扫描目录绝对路径';
@@ -1993,6 +2000,41 @@ function renderLibDirs(dirs) {
     $('libDirInput').focus();
   };
 }
+/* -------- 已授权目录：服务端从飞牛开放 API 查回来的，点一下直接填入 -------- */
+function renderAuthorizedDirs(dirs) {
+  const list = Array.isArray(dirs) ? dirs : ((dirs && dirs.authorized) || []);
+  const err = (dirs && dirs.authorizedError) || '';
+  const envPaths = (dirs && dirs.envAuthorized) || '';
+  _authorizedDirs = list;
+  const box = $('libDirAuth');
+  if (!box) return;
+
+  if (!list.length) {
+    box.innerHTML = err
+      ? `<span class="auth-hint">读取已授权目录失败：${esc(err)}。可点上方「🔄 重扫曲库目录」重试；`
+        + '仍不行请把这段提示发我排查。</span>'
+      : '<span class="auth-hint">还没有已授权目录：去「应用中心 → 设置 → 可访问文件」授权后刷新本页。</span>';
+    return;
+  }
+
+  box.innerHTML = '<span class="auth-hint">已授权（点选填入）：</span>' + list
+    .map((d) => `<button class="btn ghost sm" type="button" data-auth="${esc(d)}" title="${esc(d)}">${esc(d)}</button>`)
+    .join('');
+  box.querySelectorAll('[data-auth]').forEach((btn) => {
+    btn.onclick = () => {
+      $('libDirAdd').style.display = 'flex';
+      if (!$('libDirInput').dataset.mode) $('libDirInput').dataset.mode = 'extra';
+      $('libDirInput').value = btn.dataset.auth;
+      $('libDirInput').focus();
+    };
+  });
+  // 系统启动时注入的路径为空 = 目录是在应用启动后才授权的，需要重新加载一次才能被识别
+  if (!envPaths && err) {
+    box.insertAdjacentHTML('beforeend',
+      `<span class="auth-hint">（另：${esc(err)}）</span>`);
+  }
+}
+
 async function saveDirs(payload) {
   if (!adminReady) { openSetupLogin(); return; }
   try {
@@ -2002,6 +2044,7 @@ async function saveDirs(payload) {
     toast(`已保存，曲库共 ${r.count} 首`, 'ok');
     _libDirs = r.stats && r.stats.dirs ? r.stats.dirs : _libDirs;
     renderLibDirs(_libDirs);
+    renderAuthorizedDirs(_authorizedDirs);
     loadLibrary($('lq').value.trim());
   } catch (e) { toast('保存失败：' + e.message, 'err'); }
 }
@@ -2239,6 +2282,7 @@ async function loadSetupDirs(){
   try {
     const dirs = await api('/api/library/dirs', { headers: { 'x-admin-pin': adminPin } });
     renderLibDirs([dirs.musicDir, ...(dirs.extraMusicDirs || [])].filter(Boolean));
+    renderAuthorizedDirs(dirs.authorized || []);
   } catch (e) { toast('读取曲库目录失败：' + e.message, 'err'); }
 }
 // ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------

@@ -3,6 +3,15 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+/**
+ * 是否落在真实存储卷内的子路径（`/vol1/...`）。
+ * 为什么用正则而不是 startsWith('/vol')：`/volume-fake/...` 也有 `/vol` 前缀，
+ * 只看前缀等于放行任意伪造路径（飞牛开发者 FAQ 明确点名了这一条）。
+ */
+function isVolumePath(p) {
+  return /^\/vol[1-9]\d*\//.test(String(p || ''));
+}
+
 function within(root, target) {
   const rel = path.relative(root, target);
   return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
@@ -12,7 +21,7 @@ function within(root, target) {
 function createFilePolicy(roots, { fnos = false } = {}) {
   const allowed = roots.filter(Boolean).map(root => {
     const real = fs.realpathSync(root);
-    if (fnos && process.platform === 'linux' && !/^\/vol[1-9]\d*\//.test(real)) throw new Error('授权目录必须位于实际存储卷内');
+    if (fnos && process.platform === 'linux' && !isVolumePath(real)) throw new Error('授权目录必须位于实际存储卷内');
     if (!fs.statSync(real).isDirectory()) throw new Error('授权路径不是目录');
     return real;
   });
@@ -52,4 +61,4 @@ function createAudioSigner() {
     },
   };
 }
-module.exports = { within, createFilePolicy, createAudioSigner };
+module.exports = { within, isVolumePath, createFilePolicy, createAudioSigner };

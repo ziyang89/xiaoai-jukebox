@@ -26,10 +26,12 @@ const crypto = require('crypto');
 const os = require('os');
 // 纯 JS 二维码编码器（MIT，Kazuhiko Arase），TV 端「扫码点歌」用；项目保持零 npm 依赖
 const qrcode = require('./lib/qrcode.js');
+const musicMeta = require('./lib/music-meta.js');
+const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.2.9';
+const VERSION = '2.3.7';
 
 /** 音源：只有自建 QQ 源（2026-10-29 起 GD Studio 聚合源已彻底移除） */
 
@@ -94,6 +96,20 @@ const DEFAULT_CONFIG = {
    * config.json 里写数组；JB_EXTRA_MUSIC_DIRS 用冒号分隔多个路径。
    */
   extraMusicDirs: [],
+  /**
+   * 可以**原样直通**给音箱的格式。默认 mp3 + flac。
+   * ----------------------------------------------------------------
+   * - mp3：所有机型都吃，永远直通。
+   * - flac：Sound Pro（L17A）等机型原生支持，直通能保留无损，也不额外耗 CPU / 缓存。
+   * 不在列表里的（m4a / wav / ogg …）会先转 mp3 再推：m4a 里可能是 ALAC，
+   * 部分固件解不了，表现为「字节推完了但进度一动不动」。
+   * 可用 JB_DIRECT_FORMATS="mp3,flac,wav" 覆盖。
+   */
+  directFormats: ['mp3', 'flac'],
+  /** 转码缓存上限（MB）：无损 FLAC 单曲约 25MB，2GB 只够 80 首，会频繁重转 */
+  transcodeCacheMB: 4096,
+  /** 转 mp3 时的码率（无损源转 FLAC 不受影响） */
+  transcodeBitrate: '192k',
   /** 运行数据目录 */
   dataDir: path.join(ROOT, 'data'),
 
@@ -404,6 +420,10 @@ function loadConfig() {
   if (process.env.JB_QQ_KEY) cfg.qq.key = process.env.JB_QQ_KEY;
   if (process.env.JB_QQ_CDN) cfg.coverCdn = String(process.env.JB_QQ_CDN).replace(/\/+$/, '');
   if (process.env.JB_STALL_IDLE_POLLS) cfg.stallIdlePolls = Number(process.env.JB_STALL_IDLE_POLLS);
+  if (process.env.JB_DIRECT_FORMATS)
+    cfg.directFormats = String(process.env.JB_DIRECT_FORMATS).split(',').map((x) => x.trim()).filter(Boolean);
+  if (process.env.JB_TRANSCODE_CACHE_MB) cfg.transcodeCacheMB = Number(process.env.JB_TRANSCODE_CACHE_MB);
+  if (process.env.JB_TRANSCODE_BITRATE) cfg.transcodeBitrate = String(process.env.JB_TRANSCODE_BITRATE);
   if (process.env.JB_QQ_UIN) cfg.qq.uin = String(process.env.JB_QQ_UIN);
   if (process.env.JB_QQ_GUID) cfg.qq.guid = process.env.JB_QQ_GUID;
   if (process.env.JB_QQ_QUALITY) cfg.qq.quality = process.env.JB_QQ_QUALITY;
@@ -2666,7 +2686,13 @@ function saveLibraryIndex() {
 function flushLibraryIndex() {
   clearTimeout(libSaveTimer);
   const file = libraryIndexPath();
-  const items = [...LIB.values()].map((v) => ({ ...v, file: path.basename(v.file) }));
+  // 落盘用相对路径（rel + rootIdx）：同一首在不同的子目录里也能分清，
+  // 换卷 / 换目录时索引还能沿用。`file` 保留一份，方便人肉看。
+  const items = [...LIB.values()].map((v) => ({
+    ...v,
+    file: v.rel || path.basename(v.file),
+    rootIdx: Number(v.rootIdx) || 0,
+  }));
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ version: 1, updatedAt: Date.now(), items }, null, 1), 'utf8');
@@ -2723,14 +2749,266 @@ function plausibleDuration(seconds, bytes) {
   return bps >= MIN_BYTES_PER_SEC && bps <= MAX_BYTES_PER_SEC;
 }
 
+/**
+ * 待补偿的 key 变更表。
+ * 启动顺序是「先扫曲库、后恢复队列」，扫描那一刻内存里的队列还是空的，
+ * 所以要把变更留着，等 restore() 读完 queue.json 再补一次（幂等，重复调用无副作用）。
+ */
+let pendingKeyRemap = new Map();
+
+/**
+ * 曲库 key 变更后，把队列 / 正在播 / 历史里指向旧 key 的引用改到新 key。
+ * 不这么做的话，升级后重启一次，队列里那首本地歌会因为 key 对不上而被当成"未缓存"。
+ */
+function remapLibraryRefs(remap) {
+  if (!remap || !remap.size) return 0;
+  let touched = 0;
+  const fix = (item) => {
+    if (!item || !item.localKey) return;
+    const oldKey = item.localKey;
+    const next = remap.get(oldKey);
+    if (!next) return;
+    const rec = LIB.get(next);
+    item.localKey = next;
+    // 本地曲目的 id / urlId 也是从 key 派生的（local:<key>），一并改掉
+    if (item.id === `local:${oldKey}`) item.id = `local:${next}`;
+    if (item.urlId === oldKey) item.urlId = next;
+    if (rec) {
+      item.name = rec.name;
+      item.artist = rec.artist;
+      item.album = rec.album || '';
+    }
+    touched++;
+  };
+  for (const q of state.queue || []) fix(q);
+  fix(state.current);
+  for (const h of state.history || []) fix(h);
+  if (touched) {
+    persist();
+    log('info', `曲库元信息修正：队列 / 历史 ${touched} 条引用已同步到新 key`);
+  }
+  return touched;
+}
+
+/** 曲库扫描深度上限：歌手 / 专辑 / 碟 三层足够，再深基本是错放的临时目录 */
+const SCAN_MAX_DEPTH = 6;
+/** 单次扫描文件数上限，防止误指向巨型目录把服务拖死 */
+const SCAN_MAX_FILES = 20000;
+
+const relOf = (root, full) => path.relative(root, full).split(path.sep).join('/');
+
+/**
+ * 递归收集音乐文件。
+ * 授权校验只按「目录」做一次，不逐文件重复——FILE_POLICY.check 会把每级路径 lstat 一遍，
+ * 几千首逐文件校验能把扫描拖到十几秒。
+ */
+async function collectAudioFiles(root, dir, rootIdx, depth, out) {
+  const entries = await fsp.readdir(dir, { withFileTypes: true });
+  for (const e of entries) {
+    if (out.length >= SCAN_MAX_FILES) return;
+    if (!e.name || e.name.startsWith('.')) continue;
+    if (e.isSymbolicLink()) continue; // 符号链接一律跳过（策略层同样禁止）
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (depth >= SCAN_MAX_DEPTH) continue;
+      try {
+        FILE_POLICY.check(full, { directory: true });
+        await collectAudioFiles(root, full, rootIdx, depth + 1, out);
+      } catch (err) {
+        log('warn', `跳过子目录（${full}）：${err.message}`);
+      }
+      continue;
+    }
+    if (!e.isFile()) continue;
+    const ext = path.extname(e.name).toLowerCase();
+    if (!AUDIO_EXTS.includes(ext)) continue;
+    const st = await fsp.stat(full).catch(() => null);
+    if (!st || st.size <= 8192) continue; // 碎文件 / .part 残渣不进库
+    out.push({ full, name: e.name, ext, st, rootIdx, rel: relOf(root, full) });
+  }
+}
+
+/** fnOS 开放 API 的 Unix Socket（仅飞牛环境存在）。测试可用 JB_TRIM_API_SOCKET 指向假服务 */
+const TRIM_OPEN_SOCKET = process.env.JB_TRIM_API_SOCKET || '/var/run/trim_open_gateway_apiscope.socket';
+
+/** ffmpeg 探测结果（启动时填）：ok=false 表示本机没有，非 mp3 文件无法转码 */
+let FFMPEG = { ok: false, path: '', version: '' };
+/** 已转码的曲目：key -> mp3 绝对路径（推流时按 <key>.mp3 定位到这里） */
+const transcodeIndex = new Map();
+/** 同一首并发触发转码时只跑一次 */
+const transcodeInflight = new Map();
+
+function transcodeCacheDir() {
+  // 物理目录仍叫 mp3cache：v2.3.2 已转好的 mp3 缓存可以继续复用，升级不必重转
+  return path.join(CONFIG ? CONFIG.dataDir : DEFAULT_CONFIG.dataDir, 'mp3cache');
+}
+
+/**
+ * 确保某首非 mp3 曲目有对应的 mp3 版本（有缓存直接复用）。
+ * 返回 mp3 绝对路径；转不了返回 null。
+ */
+/**
+ * 确保某首非直通曲目有可推送的版本（有缓存直接复用）。
+ * @param {string} key 曲目 key
+ * @param {string} srcFile 源文件绝对路径
+ * @param {string} ext 源扩展名
+ * @param {'mp3'|'flac'} target 目标格式
+ * @returns {Promise<{format: string, path: string}|null>}
+ */
+async function ensureTranscoded(key, srcFile, ext, target) {
+  if (!FFMPEG.ok || !key || !srcFile) return null;
+  const e = String(ext || path.extname(srcFile).slice(1)).toLowerCase();
+  const want = String(target || 'mp3').toLowerCase() === 'flac' ? 'flac' : 'mp3';
+  // 源文件就是要的格式 → 直接用原件，不必转
+  if (e === want) return { format: e, path: srcFile };
+
+  const out = path.join(transcodeCacheDir(), `${key}.${want}`);
+  try {
+    const st = await fsp.stat(out);
+    if (st.size > 4096) {
+      transcodeIndex.set(key, { format: want, path: out });
+      return { format: want, path: out };
+    }
+  } catch {
+    /* 还没转过 */
+  }
+
+  const jobKey = `${key}.${want}`;
+  if (!transcodeInflight.has(jobKey)) {
+    transcodeInflight.set(jobKey, (async () => {
+      try {
+        // 先按上限清一次，避免几千首全转下来把盘吃满（无损 FLAC 单曲约 25MB，默认 4GB）
+        await audioTranscode.pruneCache(transcodeCacheDir(), (CONFIG && CONFIG.transcodeCacheMB ? CONFIG.transcodeCacheMB : 4096) * 1048576);
+        const r = await audioTranscode.transcodeTo(FFMPEG.path, srcFile, out, {
+          format: want,
+          bitrate: (CONFIG && CONFIG.transcodeBitrate) || '192k',
+        });
+        if (r.ok) {
+          transcodeIndex.set(key, { format: want, path: out });
+          log('info', `已转 ${want}：《${path.basename(srcFile)}》${Math.round(r.bytes / 1024)}KB / ${r.ms}ms`);
+          return { format: want, path: out };
+        }
+        log('warn', `转 ${want} 失败：《${path.basename(srcFile)}》— ${r.error}`);
+        return null;
+      } finally {
+        transcodeInflight.delete(jobKey);
+      }
+    })());
+  }
+  return transcodeInflight.get(jobKey);
+}
+
+/** 最近一次查询授权目录的结果，供设置页展示原因（不再静默失败） */
+let lastAuthRefresh = { at: 0, ok: false, error: '', count: 0 };
+
+/**
+ * 查询 fnOS 当前授权给本应用的目录（应用共享授权）。
+ * 走系统开放 API：Unix Socket + TRIM_API_TOKEN。
+ * 需要 config/resource 里声明 "api-scope": ["trim.file.sharedAccess"]，否则 token 没有权限。
+ * 返回 { paths, error }：paths 为 null 表示没查到，error 给原因。
+ */
+function querySharedAuthorizedDirs() {
+  const token = process.env.TRIM_API_TOKEN;
+  if (!token) {
+    return Promise.resolve({ paths: null, error: '没有 TRIM_API_TOKEN（当前不是由飞牛系统启动的应用进程）' });
+  }
+  return new Promise((resolve) => {
+    const payload = JSON.stringify({
+      reqId: `dirs-${Date.now()}`,
+      req: 'trim.file.getSharedAccessibleFolders',
+      appName: process.env.TRIM_APPNAME || 'XiaoaiJukebox',
+      data: {},
+    });
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    let req;
+    try {
+      req = http.request({
+        socketPath: TRIM_OPEN_SOCKET,
+        path: '/api/v1/trimapp',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+          Authorization: `Bearer ${token}`,
+        },
+        timeout: 5000,
+      }, (res) => {
+        let buf = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { buf += c; });
+        res.on('end', () => {
+          try {
+            const d = JSON.parse(buf);
+            if (d && d.code === 0 && d.data && Array.isArray(d.data.paths) && d.data.paths.length) {
+              done({ paths: d.data.paths, error: '' });
+            } else {
+              done({ paths: null, error: `接口返回 code=${d && d.code} msg=${(d && d.msg) || '(空)'}` });
+            }
+          } catch {
+            done({ paths: null, error: `响应不是合法 JSON：${buf.slice(0, 120)}` });
+          }
+        });
+      });
+    } catch (e) {
+      return done({ paths: null, error: '构造请求失败：' + e.message });
+    }
+    req.on('error', (e) => done({ paths: null, error: '连接开放 API 失败：' + e.message }));
+    req.on('timeout', () => { req.destroy(); done({ paths: null, error: '开放 API 超时' }); });
+    req.end(payload);
+  });
+}
+
+/**
+ * 刷新授权目录，把管理员刚授权的目录并入文件策略。
+ * 有了它，在应用设置里加完目录不用再「停止 → 启用」重启一次，回到页面就能直接选。
+ * 返回是否真的发生了变化。
+ */
+async function refreshAuthorizedDirs({ quiet = true } = {}) {
+  const { paths: fresh, error } = await querySharedAuthorizedDirs();
+  lastAuthRefresh = { at: Date.now(), ok: !!fresh, error: error || '' , count: (fresh || []).length };
+
+  if (!fresh) {
+    if (!quiet && error) log('warn', `查询授权目录失败：${error}`);
+    else if (error && !/TRIM_API_TOKEN/.test(error)) log('warn', `查询授权目录失败：${error}`);
+    return false;
+  }
+
+  const current = (FILE_POLICY && FILE_POLICY.allowed) || [];
+  const merged = [...new Set([...current, ...fresh.map((p) => path.resolve(String(p)))])];
+  const added = merged.filter((p) => !current.includes(p));
+  if (!added.length) return false;
+
+  // 逐个试建，某个目录已不存在/不在卷内就跳过，不影响其余授权
+  const roots = [];
+  for (const p of merged) {
+    try {
+      createFilePolicy([p], { fnos: process.env.JB_SECURE_FILES === '1' });
+      roots.push(p);
+    } catch {
+      log('warn', `忽略不可用的授权目录：${p}`);
+    }
+  }
+  if (!roots.length) return false;
+  FILE_POLICY = createFilePolicy(roots, { fnos: process.env.JB_SECURE_FILES === '1' });
+  if (!quiet) log('info', `授权目录已刷新：新增 ${added.length} 个（${added.join(' | ')}）`);
+  return true;
+}
+
 async function scanLocalLibrary() {
-  // ① 读回索引（元信息以它为准）
-  const byBase = new Map();
+  // ① 读回索引。相对路径（rootIdx|rel）匹配，兼容旧版只存 basename 的索引
+  const byRel = new Map();
+  const byName = new Map();
   try {
     const raw = JSON.parse(await fsp.readFile(libraryIndexPath(), 'utf8'));
     for (const it of raw.items || []) {
-      if (!it || !it.file || !it.key) continue;
-      byBase.set(path.basename(it.file), it);
+      if (!it || !it.key) continue;
+      const rel = String(it.rel || it.file || '').replace(/\\/g, '/');
+      if (!rel) continue;
+      const rootIdx = Number(it.rootIdx) || 0;
+      byRel.set(`${rootIdx}|${rel}`, it);
+      const base = rel.split('/').pop();
+      if (base && !byName.has(base)) byName.set(base, it);
     }
   } catch {
     /* 首次运行还没有索引文件 */
@@ -2738,60 +3016,122 @@ async function scanLocalLibrary() {
 
   LIB.clear();
   fileIndex.clear();
-  let n = 0;
-  let fromIndex = 0;
 
-  // 所有要扫的目录：主目录 + 额外目录
+  // 所有要扫的目录：主目录 + 额外目录（rootIdx 与索引里的值对应）
   const allDirs = [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])];
 
-  for (const scanDir of allDirs) {
+  // ② 递归收集文件清单：下面判断「元信息该怎么取」需要全库视角（歌手频次投票）
+  const files = [];
+  for (let rootIdx = 0; rootIdx < allDirs.length; rootIdx++) {
+    const scanDir = allDirs[rootIdx];
     try {
       FILE_POLICY.check(scanDir, { directory: true });
-      const entries = await fsp.readdir(scanDir, { withFileTypes: true });
-      for (const e of entries) {
-        if (!e.isFile()) continue;
-        const ext = path.extname(e.name).toLowerCase();
-        if (!AUDIO_EXTS.includes(ext)) continue;
-        const full = path.join(scanDir, e.name);
-        FILE_POLICY.check(full);
-        const st = await fsp.stat(full).catch(() => null);
-        if (!st || st.size <= 8192) continue; // 碎文件 / .part 残渣不进库
-
-        let rec = byBase.get(e.name);
-        if (rec) {
-          rec = { ...rec, file: full, size: st.size, ext: ext.slice(1) };
-          if (rec.duration && !plausibleDuration(rec.duration, st.size)) rec.duration = 0;
-          fromIndex++;
-        } else {
-          const stem = e.name.slice(0, -ext.length);
-          // QQ 音乐格式：歌手1、歌手2 - 歌名.mp3
-          // 按最后一个 " - " 拆：前面是歌手（、连接），后面是歌名
-          const lastSep = stem.lastIndexOf(' - ');
-          const artist = lastSep > 0 ? stem.slice(0, lastSep) : '';
-          const name = lastSep > 0 ? stem.slice(lastSep + 3) : stem;
-          rec = {
-            key: songKey({ artist, name }),
-            file: full,
-            name,
-            artist,
-            album: '',
-            source: 'local',
-            ext: ext.slice(1),
-            size: st.size,
-            duration: 0,
-            addedAt: st.mtimeMs || Date.now(),
-            lastPlayedAt: 0,
-            plays: 0,
-            origin: 'scanned',
-          };
-        }
-        LIB.set(rec.key, rec);
-        fileIndex.set(rec.key, full);
-        n++;
-      }
+      await collectAudioFiles(scanDir, scanDir, rootIdx, 0, files);
     } catch (e) {
       log('warn', `扫描本地曲库失败（${scanDir}）：${e.message}`);
     }
+  }
+  if (files.length >= SCAN_MAX_FILES) {
+    log('warn', `曲库文件数达到上限 ${SCAN_MAX_FILES}，其余文件本次未纳入（可缩小扫描目录范围）`);
+  }
+  const findPrev = (f) => byRel.get(`${f.rootIdx}|${f.rel}`) || byName.get(f.name) || null;
+
+  // ③ 歌手频次投票：只有「得靠文件名猜」的文件参与投票，有标签/音源元信息的投不了票
+  const voteStems = files.map((f) => {
+    const prev = findPrev(f);
+    const tagged = !!prev && (prev.origin !== 'scanned' ||
+      (prev.metaFrom === 'tag' && prev.metaSig === `${f.st.size}:${f.st.mtimeMs}`));
+    return { stem: f.name.slice(0, -f.ext.length), tagged };
+  });
+  const candidateCounts = musicMeta.buildCandidateCounts(voteStems);
+
+  let n = 0;
+  let fromIndex = 0;
+  let reDerived = 0;
+  // 元信息修正后 key 会变，队列 / 历史里的引用得跟着改，否则点播时找不到文件
+  const keyRemap = new Map();
+
+  for (const { full, name, ext, st, rootIdx, rel } of files) {
+    const prev = findPrev({ name, rootIdx, rel });
+    const sig = `${st.size}:${st.mtimeMs}`;
+
+    if (prev && prev.origin !== 'scanned') {
+      // ④ 音源下载来的记录：歌手 / 歌名来自音源，是权威值，不重算
+      const rec = { ...prev, file: full, rel, rootIdx, size: st.size, ext: ext.slice(1) };
+      if (rec.duration && !plausibleDuration(rec.duration, st.size)) rec.duration = 0;
+      LIB.set(rec.key, rec);
+      fileIndex.set(rec.key, full);
+      fromIndex++;
+      n++;
+      continue;
+    }
+
+    // ⑤ 人工丢进来的文件：标签优先，没标签才按文件名判「哪一边是歌手」
+    const stem = name.slice(0, -ext.length);
+    let artist; let title; let album = ''; let metaFrom; let codec = '';
+
+    // metaVer 变了（元信息算法/字段升级）就强制重算一次，否则新字段永远补不上
+    if (prev && prev.metaFrom && prev.metaSig === sig && prev.metaVer === musicMeta.META_VERSION) {
+      // 文件没动过，直接用上次算好的结果，省掉一次标签读取
+      artist = prev.artist || '';
+      title = prev.name || stem;
+      album = prev.album || '';
+      metaFrom = prev.metaFrom;
+      codec = prev.codec || '';
+    } else {
+      const tags = await musicMeta.readTags(full, ext);
+      const tagMeta = musicMeta.metaFromTags(tags, stem);
+      const guess = musicMeta.guessArtistTitle(stem, candidateCounts, {
+        tagArtist: tagMeta ? tagMeta.artist : '',
+        tagTitle: tagMeta ? tagMeta.name : '',
+      });
+      artist = guess.artist;
+      title = guess.name;
+      album = (tagMeta && tagMeta.album) || '';
+      metaFrom = guess.from;
+      // 只有 m4a 之类需要知道编码（AAC 可直通、ALAC 必须转码）；mp3/flac 直接用扩展名
+      codec = ((tags && tags.codec) || '').toLowerCase() || ext.slice(1).toLowerCase();
+      reDerived++;
+    }
+
+    const key = songKey({ artist, name: title });
+    if (prev && prev.key && prev.key !== key) keyRemap.set(prev.key, key);
+
+    const rec = {
+      key,
+      file: full,
+      rel,
+      rootIdx,
+      name: title || stem,
+      artist: artist || '',
+      album,
+      source: 'local',
+      ext: ext.slice(1),
+      size: st.size,
+      duration: (prev && prev.duration) || 0,
+      addedAt: (prev && prev.addedAt) || st.mtimeMs || Date.now(),
+      lastPlayedAt: (prev && prev.lastPlayedAt) || 0,
+      plays: (prev && prev.plays) || 0,
+      origin: 'scanned',
+      picId: (prev && prev.picId) || '',
+      // 元信息来源 + 文件指纹：下次扫描只在文件变了（size/mtime）才重算
+      metaFrom,
+      metaSig: sig,
+      metaVer: musicMeta.META_VERSION,
+      /** 容器内编码（aac / alac / flac / mp3 …）：决定推流时直通还是转码 */
+      codec,
+    };
+    if (rec.duration && !plausibleDuration(rec.duration, st.size)) rec.duration = 0;
+
+    LIB.set(rec.key, rec);
+    fileIndex.set(rec.key, full);
+    n++;
+  }
+
+  // ⑤ 队列 / 正在播 / 历史里的 localKey 跟着改；同时记下来，等 restore() 后再补一次
+  if (keyRemap.size) {
+    for (const [oldKey, newKey] of keyRemap) pendingKeyRemap.set(oldKey, newKey);
+    remapLibraryRefs(keyRemap);
   }
 
   // ② 给"还没量过时长"的补测（启动时最多补 40 首，别把启动拖太久）
@@ -2803,7 +3143,11 @@ async function scanLocalLibrary() {
   }
   if (n) saveLibraryIndex();
   const stat = libraryStats();
-  log('info', `本地曲库：${n} 首 / ${(stat.bytes / 1048576).toFixed(1)}MB（索引命中 ${fromIndex} 首，补测时长 ${probed} 首）`);
+  log(
+    'info',
+    `本地曲库：${n} 首 / ${(stat.bytes / 1048576).toFixed(1)}MB` +
+      `（音源索引 ${fromIndex} 首，元信息重算 ${reDerived} 首，补测时长 ${probed} 首）`,
+  );
   return n;
 }
 
@@ -3604,6 +3948,11 @@ function libraryList({ q = '', limit = 200, offset = 0, sort = 'recent' } = {}) 
       ...localSongOf(r),
       key: r.key,
       file: path.basename(r.file),
+      rel: r.rel || path.basename(r.file),
+      // 音箱能不能直接播：mp3 一定行；其它格式要有 ffmpeg 转码
+      playable: String(r.ext).toLowerCase() === 'mp3' || FFMPEG.ok,
+      /** 容器内编码，便于判断能不能直通（m4a 里 aac 可直通、alac 要转码） */
+      codec: r.codec || '',
       size: r.size || 0,
       ext: r.ext,
       addedAt: r.addedAt || 0,
@@ -6264,6 +6613,12 @@ async function tick() {
       if (verdict.obs.frozenCount === 2) {
         log('warn', `进度连续 ${verdict.obs.frozenCount} 次未推进（pos=${verdict.pos} dur=${verdict.dur} raw.state=${(st.raw && st.raw.state) || '-'}）`);
       }
+      /**
+       * 直通推的曲目「卡在开头就不动」→ 大概率是音箱解不了这个编码，
+       * 先降级转 mp3 重推一次，不要干等到超时兜底（用户会听到几十秒静音）。
+       * 用 === 3 而不是 >= 3：只在第一次够格时试一次，失败就交还原有逻辑。
+       */
+      if (verdict.obs.frozenCount === 3 && (await tryFallbackToTranscoded(cur, verdict, total))) return;
 
       if (verdict.ended) {
         log('info', `判定播完 → 切歌（依据：${verdict.reason}）`);
@@ -6449,6 +6804,123 @@ function lastAudioPullFor(file) {
   return null;
 }
 
+/**
+ * 这台设备实测「直通解不了」的编码（记录形如 `m4a:aac`）。
+ * ----------------------------------------------------------------
+ * 用途：如果某类直通实测失败过，以后同类曲目直接转码，
+ * 免得每一首都先卡 6 秒、再从头重放一次 —— 那比转码难听得多。
+ * 落盘在数据目录，重启不清零。
+ */
+let directFailures = new Set();
+function directFailureKey(ext, codec) {
+  return `${String(ext || '').toLowerCase()}:${String(codec || '').toLowerCase()}`;
+}
+function learnedDirectFailure(ext, codec) {
+  return directFailures.has(directFailureKey(ext, codec));
+}
+function directFailuresPath() {
+  return path.join(CONFIG.dataDir, 'direct-failures.json');
+}
+function loadDirectFailures() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(directFailuresPath(), 'utf8'));
+    directFailures = new Set(Array.isArray(raw.items) ? raw.items : []);
+  } catch {
+    directFailures = new Set();   // 首次运行没有这个文件
+  }
+}
+function rememberDirectFailure(ext, codec) {
+  const k = directFailureKey(ext, codec);
+  if (directFailures.has(k)) return;
+  directFailures.add(k);
+  try {
+    fs.writeFileSync(directFailuresPath(), JSON.stringify({ items: [...directFailures] }, null, 2));
+  } catch (e) {
+    log('warn', `记录直通失败列表失败：${e.message}`);
+  }
+}
+
+/**
+ * 直通播放失败 → 自动降级转 mp3 重推一次
+ * ============================================================
+ * 为什么需要（2026-12-10 用户报「Colors - Prince.m4a 推进音箱没声音」）：
+ *   音箱把整个文件拉完（`/audio/` 连接关闭、字节 100% 送达），但播放位置一动不动。
+ *   这不是断流，是**解码不了**：容器能读、编码不支持（m4a 里可能是 ALAC）。
+ *   而现有的停滞自愈看到「字节已送达 50% 以上」就判为「状态盲区，不重推」，
+ *   于是只能干等到超时兜底 —— 用户听到的就是「推了但没声，最后自己跳走」。
+ * 判定条件（避免误伤正常播放 / 网络卡顿）：
+ *   ① 这首是**直通**推的（转码推的就没必要再转了）
+ *   ② 还没降级过（单曲只降级一次）
+ *   ③ 字节送达 ≥ 80%（网络卡顿是送不完，解码失败是送完了不出声）
+ *   ④ 位置冻结 ≥ 2 次轮询（约 4 秒）
+ * 降级后从 0 重推，`transcodeFallbackTried` 挡住二次降级，剩下的交给原有超时兜底。
+ */
+async function tryFallbackToTranscoded(cur, verdict, total) {
+  if (!cur || !FFMPEG.ok) return false;
+  const key = cur.localKey;
+  if (!key) return false;                                     // 在线音源不走这条
+  const src = fileIndex.get(key);
+  const rec = LIB.get(key);
+  if (!src) return false;
+  const srcExt = String((rec && rec.ext) || cur.playedSrcExt || path.extname(src).slice(1)).toLowerCase();
+  const playExt = String(cur.playedFormat || (cur.streamKey || '').split('.').pop() || '').toLowerCase();
+
+  const pull = lastAudioPullFor(cur.streamKey);
+  const delivered = pullDeliveredRatio(pull);
+  // 判据统一收在模块里（可用单测覆盖各种边界，避免误伤正常播放）
+  const decide = audioTranscode.shouldFallbackToTranscoded({
+    stage: cur.transcodeStage || 0,
+    ffmpegOk: FFMPEG.ok,
+    playExt,
+    frozenCount: ((verdict && verdict.obs) || {}).frozenCount,
+    pos: verdict && verdict.pos,
+    total: Number(total) || Number(cur.duration) || 0,
+    live: hasLiveAudioStream(cur.streamKey),
+    delivered,
+  });
+  if (!decide) return false;
+
+  /**
+   * 退到 mp3 —— 无论当前是「直通原格式」还是「已经转成 FLAC」：
+   * 两者卡在开头都指向同一结论：音箱解不了这个编码，mp3 是最后的兜底。
+   */
+  const tr = await ensureTranscoded(key, src, srcExt, 'mp3').catch(() => null);
+  if (!tr) return false;
+  if (state.current !== cur || !state.playing) return false;   // 转码期间可能已切歌/停止
+
+  cur.transcodeFallbackTried = true;
+  cur.transcodeStage = 2;
+  cur.playedDirect = false;
+  cur.playedFormat = 'mp3';
+  cur.streamKey = `${key}.mp3`;
+  cur.progress = 5;
+  log(
+    'warn',
+    `《${cur.name}》${srcExt}${playExt && playExt !== srcExt ? `→${playExt}` : ''} 卡在开头不出声（字节 ${Math.round(delivered * 100)}% 已送达，疑似音箱解不了这个编码）→ 已转 mp3 自动重推`
+  );
+  // 记住「这台设备解不了这个编码」，后续同类曲目直接转码，不再先卡一次
+  rememberDirectFailure(srcExt, cur.playedCodec);
+  if (playExt === 'flac') rememberDirectFailure('flac', 'flac');   // FLAC 也放不出来 → 以后别再用 FLAC
+  try {
+    if (CONFIG.forceVolume) await ENGINE.setVolume(CONFIG.volume).catch(() => {});
+    await ENGINE.playUrl(audioUrl(cur.streamKey));
+  } catch (e) {
+    // 别再空等一整首：兜底提前到 30s，让队列继续走
+    state.expectedEnd = Math.min(state.expectedEnd || Infinity, Date.now() + 30000);
+    log('warn', `降级重推失败（${e.message}），超时兜底提前到 30s`);
+    return false;
+  }
+  if (state.current !== cur) return true;
+  resetPlaybackObservation();
+  cur.startedAt = Date.now();
+  cur._fetchAnchoredAt = 0;
+  state.startedAt = cur.startedAt;
+  state.playing = true;
+  state.expectedEnd = expectedEndFor(cur);                     // 这次是整首 mp3，按整首时长算
+  log('info', `已用 mp3 版本重推《${cur.name}》，等待音箱重新拉流`);
+  return true;
+}
+
 async function maybeRecoverStalled(cur, verdict, total) {
   const obs0 = verdict.obs || {};
   if (process.env.JB_STALL_DEBUG) {
@@ -6564,7 +7036,42 @@ async function startPlaying(item) {
     // 让音箱去拉：http://<本服务>/audio/<hash>.<ext>
     // 注意：这里刻意使用纯 ASCII 的哈希流名而不是中文文件名 ——
     // 部分音箱的 HTTP 栈对 URL 里的百分号编码处理不可靠，用哈希可彻底规避。
-    const ext = (path.extname(r.file).slice(1) || 'mp3').toLowerCase();
+    /**
+     * 按机型能力决定直通还是转码（CONFIG.directFormats）：
+     *   flac → 直通（Sound Pro 原生支持，保无损、不耗 CPU）
+     *   m4a  → 转 mp3（可能是 ALAC，部分固件解不了）
+     * 直通若失败，tryFallbackToTranscoded() 会在「字节推完但进度不动」时自动降级重推。
+     */
+    const srcExt = (path.extname(r.file).slice(1) || 'mp3').toLowerCase();
+    const libRec = LIB.get(r.key) || {};
+    const srcCodec = String(libRec.codec || '').toLowerCase() || srcExt;
+    const plan = audioTranscode.planPlayback(srcExt, CONFIG.directFormats, {
+      codec: srcCodec,
+      rejected: learnedDirectFailure(srcExt, srcCodec),
+      flacRejected: learnedDirectFailure('flac', 'flac'),
+    });
+    let playExt = plan.playExt;
+    if (plan.transcode) {
+      // 无损源（ALAC/WAV）转 FLAC 保住音质，有损源才转 192k mp3
+      const tr = await ensureTranscoded(r.key, r.file, srcExt, plan.target).catch(() => null);
+      if (tr) {
+        playExt = tr.format;
+      } else if (!FFMPEG.ok) {
+        log('warn', `《${item.name}》是 ${srcExt}，本机没有 ffmpeg 转不了，直接推给音箱可能无声`);
+        playExt = srcExt;
+      } else {
+        log('warn', `《${item.name}》是 ${srcExt}，转 ${plan.target} 失败，仍直接推流（可能无声）`);
+        playExt = srcExt;
+      }
+    }
+    // 记录「这次是直通还是转码」，停滞降级要用（见 tryFallbackToTranscoded）
+    item.playedDirect = !plan.transcode;
+    item.playedSrcExt = srcExt;
+    item.playedCodec = srcCodec;
+    item.playedFormat = playExt;
+    item.transcodeStage = plan.transcode ? 1 : 0;   // 0=直通 1=已转码 2=已退到 mp3
+    item.transcodeFallbackTried = false;
+    const ext = playExt;
     const streamName = `${r.key}.${ext}`;
     // 记住推流名：播放停滞时要靠它原样重推（不能重新算 key，否则可能换文件）
     item.streamKey = streamName;
@@ -7052,8 +7559,26 @@ async function serveAudio(req, res, fileName, signedParams = null) {
   // 优先按哈希流名（纯 ASCII，推流用）解析；否则按真实文件名
   let full;
   const hashMatch = /^([0-9a-f]{16})\.([a-z0-9]+)$/i.exec(base);
-  if (hashMatch && fileIndex.has(hashMatch[1])) {
-    full = fileIndex.get(hashMatch[1]);
+  if (hashMatch) {
+    const k = hashMatch[1];
+    const wantExt = hashMatch[2].toLowerCase();
+    if (fileIndex.has(k)) {
+      const src = fileIndex.get(k);
+      const rec = LIB.get(k);
+      const srcExt = String((rec && rec.ext) || path.extname(src).slice(1)).toLowerCase();
+      const hit = transcodeIndex.get(k);
+      if (hit && hit.format === wantExt) {
+        full = hit.path;                                   // 转码缓存命中
+      } else if (wantExt === srcExt) {
+        full = src;                                        // 要的就是原件（直通）
+      } else {
+        // 要的格式与原件不同：按需转（正常已由 startPlaying 提前转好，这里是兜底）
+        const tr = await ensureTranscoded(k, src, srcExt, wantExt).catch(() => null);
+        full = (tr && tr.path) || src;
+      }
+    } else {
+      full = path.join(CONFIG.musicDir, base);
+    }
   } else {
     full = path.join(CONFIG.musicDir, base);
   }
@@ -7354,16 +7879,31 @@ async function handle(req, res) {
   if (p === '/api/library/rescan' && req.method === 'POST') {
     const b = await readBody(req);
     if (!requireAdmin(req, res, b)) return;
+    // 先在应用设置里新授权的目录，这里就能生效，不必重启应用
+    await refreshAuthorizedDirs({ quiet: false });
     const n = await scanLocalLibrary();
     return send(res, 200, { ok: true, count: n, stats: libraryStats() });
   }
 
-  // 读取当前曲库目录配置
+  // 读取当前曲库目录配置（同时刷新一次授权目录，把最新授权带回去）
   if (p === '/api/library/dirs' && req.method === 'GET') {
     if (!requireAdmin(req, res, null)) return;
+    await refreshAuthorizedDirs();
     return send(res, 200, {
       musicDir: CONFIG.musicDir,
       extraMusicDirs: CONFIG.extraMusicDirs || [],
+      // 当前应用已获授权的全部目录，前端直接列出来给管理员点选。
+      // 过滤掉应用自己的数据目录（如 mp3cache）：它也在策略里，但不是音乐目录，列出来纯属干扰
+      authorized: ((FILE_POLICY && FILE_POLICY.allowed) || []).filter((d) => {
+        const own = CONFIG.dataDir ? path.resolve(String(CONFIG.dataDir)) : '';
+        const cur = path.resolve(String(d));
+        return !(own && (cur === own || cur.startsWith(own + path.sep)));
+      }),
+      // 查询授权目录失败时把原因带回去，别再静默失败
+      authorizedError: lastAuthRefresh.error || '',
+      authorizedAt: lastAuthRefresh.at || 0,
+      // 系统启动应用时注入的授权路径（空 = 应用启动后还没重新加载过）
+      envAuthorized: process.env.TRIM_DATA_ACCESSIBLE_PATHS || '',
     });
   }
 
@@ -7388,10 +7928,16 @@ async function handle(req, res) {
       if (!path.isAbsolute(d)) return send(res, 400, { error: `路径必须是绝对路径：${d}` });
     }
 
+    // 保存前先刷新授权：刚在应用设置里授权的目录，这一次保存就能过
+    await refreshAuthorizedDirs();
     try {
       newMusicDir = FILE_POLICY.check(newMusicDir, { directory: true });
       for (let i = 0; i < dirs.length; i++) dirs[i] = FILE_POLICY.check(dirs[i], { directory: true });
-    } catch (e) { return send(res, 403, { error: '目录未获授权：' + e.message }); }
+    } catch (e) {
+      return send(res, 403, {
+        error: '目录未获授权：' + e.message + '。请到「应用设置 → 授权目录」添加该目录，然后回到本页再点保存即可（无需重启应用）。',
+      });
+    }
     CONFIG.musicDir = newMusicDir;
     CONFIG.extraMusicDirs = dirs.map(resolveDir)
       .filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
@@ -8174,6 +8720,11 @@ async function handle(req, res) {
       queued: state.queue.length,
       playing: !!state.current,
       uptime: Math.round(process.uptime()),
+      // 非 mp3 曲目要靠 ffmpeg 转码才能在音箱上正常播；这里能看出设备上有没有
+      ffmpeg: FFMPEG.ok,
+      ffmpegVersion: FFMPEG.version || '',
+      // 当前按直通推给音箱的格式（其余格式会先转 mp3）
+      directFormats: CONFIG.directFormats || [],
     });
   }
 
@@ -8505,14 +9056,51 @@ async function main() {
     ? process.env.JB_ALLOWED_MUSIC_DIRS.split(path.delimiter).filter(Boolean)
     : [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])];
   FILE_POLICY = createFilePolicy(policyRoots, { fnos: process.env.JB_SECURE_FILES === '1' });
-  CONFIG.musicDir = FILE_POLICY.check(CONFIG.musicDir, { directory: true });
+  // 环境变量里的授权目录可能不是最新的（管理员后来又在设置里加过），先问一次系统
+  await refreshAuthorizedDirs({ quiet: false });
+
+  try {
+    CONFIG.musicDir = FILE_POLICY.check(CONFIG.musicDir, { directory: true });
+  } catch (e) {
+    // 原目录被取消授权：回落到第一个可用授权目录，别让应用直接起不来
+    const fallback = (FILE_POLICY.allowed || [])[0];
+    if (!fallback) throw e;
+    log('warn', `曲库目录不可用（${e.message}），回落到 ${fallback}`);
+    CONFIG.musicDir = fallback;
+  }
   CONFIG.extraMusicDirs = CONFIG.extraMusicDirs.filter(dir => {
     try { FILE_POLICY.check(dir, { directory: true }); return true; }
     catch { log('warn', '忽略未授权曲库目录'); return false; }
   });
 
+  // 转码缓存目录是应用自己的目录，也得在文件策略里，否则推流会被策略拦下
+  try {
+    const cacheDir = path.join(CONFIG.dataDir, 'mp3cache');
+    await fsp.mkdir(cacheDir, { recursive: true });
+    if (!(FILE_POLICY.allowed || []).some((r) => cacheDir.startsWith(r))) {
+      FILE_POLICY = createFilePolicy([...(FILE_POLICY.allowed || []), cacheDir], {
+        fnos: process.env.JB_SECURE_FILES === '1',
+      });
+    }
+  } catch (e) {
+    log('warn', `转码缓存目录准备失败：${e.message}`);
+  }
+
+  // 载入「这台设备拒过哪些直通编码」，决定 m4a 是直通还是直接转码
+  loadDirectFailures();
+
+  // 探测 ffmpeg：曲库里的 flac / m4a / wav 要靠它转成音箱能播的 mp3
+  FFMPEG = await audioTranscode.detectFfmpeg();
+  if (FFMPEG.ok) log('info', `ffmpeg 可用（${FFMPEG.version}）`);
+  else log('warn', '本机没有 ffmpeg：非 mp3 的曲目可能无法在音箱上播放');
+
   await scanLocalLibrary();
   await restore();
+  // 扫描时内存队列还是空的，这里把上一步记下的 key 变更补到刚恢复的队列上
+  if (pendingKeyRemap.size) {
+    remapLibraryRefs(pendingKeyRemap);
+    pendingKeyRemap.clear();
+  }
   await restoreChat();
   restoreSleepSchedule(); // 「每天 23:30 关」这类设定：容器重建后自动接回来
 

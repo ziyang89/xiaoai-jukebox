@@ -1,5 +1,5 @@
 appname=XiaoaiJukebox
-version=2.2.9
+version                    = 2.3.7
 display_name=小爱点歌台
 desc=局域网小爱音箱专属点歌台，把控制权交给所有人。<br>1. 手机扫码即点歌，无需安装 App，搜歌、排队、投票一气呵成；<br>2. 播过的歌自动存入 NAS，断网照样秒播，越用曲库越丰富；<br>3. 电视大屏显示正在播放与待播列表，客厅氛围感拉满；<br>4. 多人同时点歌，投票切歌防霸曲，队列公平透明，大家说了算。
 source=thirdparty
@@ -14,4 +14,4 @@ ctl_stop=true
 desktop_uidir=ui
 desktop_applaunchname=XiaoaiJukebox.Main
 disable_authorization_path=false
-changelog=2.2.9：移除 QQ／网易云在线榜单，保留歌手点歌统计；新增飞牛音乐目录授权引导；加强文件管理及诊断接口鉴权、授权目录和真实路径校验；音箱采用兼容的限时路径签名；保留独立浏览器入口、访客点歌、随机电台及网易云扫码登录。
+changelog                  = 2.3.7：Docker 镜像内置 ffmpeg；新增 JB_DIRECT_FORMATS / JB_TRANSCODE_CACHE_MB / JB_TRANSCODE_BITRATE 环境变量；卷路径校验抽成纯函数并补安全用例。含 2.3.0~2.3.6 全部内容：递归扫描子目录、元信息标签优先+双向判别、免重启换曲库目录、容器编码识别、无损源转 FLAC、直通失败自动降级。
