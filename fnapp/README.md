@@ -94,6 +94,7 @@ fnapp/
 | `TRIM_PKGVAR` | `JB_DATA_DIR` | 队列、曲库索引等运行时数据 |
 | `TRIM_PKGETC` | `JB_CONFIG` | `config.json` 配置文件 |
 | `TRIM_DATA_ACCESSIBLE_PATHS`（第一段）| `JB_MUSIC_DIR` | 音乐目录 |
+| `TRIM_DATA_ACCESSIBLE_PATHS`（其余段）| `JB_EXTRA_MUSIC_DIRS` | 额外扫描目录，不作为主下载目录 |
 
 **原 Docker 部署不受影响**：`JB_*` 变量的优先级没有变，Docker 版本继续用 `JB_*` 直接配置。
 
@@ -104,7 +105,7 @@ fnapp/
 **只改前端/后端逻辑**（不改 `manifest` 里的 `appname`）：
 
 1. 修改源码
-2. 重新 `fnpack build --nosign`
+2. 使用开发者证书执行 `fnpack build`，或显式传入 `--key` 和 `--cert`；`--nosign` 仅用于本地调试
 3. 应用中心 → 小爱点歌台 → 更新 → 上传新 `.fpk`
 
 数据（队列、曲库索引、mina session、config.json）全在 `TRIM_PKGVAR` 和 `TRIM_PKGETC`，升级不丢失。
@@ -113,11 +114,11 @@ fnapp/
 
 ## 与 Docker 版本的关系
 
-两者共用同一套 `server.js` + `public/`，功能完全一致。区别只在运行方式：
+两者共用核心代码；目录授权、可访问路径和 ffmpeg 转码依赖随部署环境不同：
 
 | | Docker 版 | 飞牛原生应用 |
 |---|---|---|
-| 安装方式 | `docker pull` / `docker-compose up` | 应用中心一键安装 |
+| 安装方式 | 下载构建包，`docker compose up -d --build` | 应用中心手动安装签名 FPK |
 | 管理界面 | Docker 管理页 / SSH | 飞牛应用中心 |
 | 进程隔离 | 容器 | 专用 Linux 用户（package） |
 | 数据目录 | 挂载卷 `/data` | `@appdata/XiaoaiJukebox` |

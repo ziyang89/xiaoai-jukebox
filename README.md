@@ -1,9 +1,9 @@
 # 小爱点歌台 · XiaoAI Jukebox
 
 > **办公室和家里的共享点歌台**：谁想听歌，手机打开网页点一首，小爱音箱接着放。
-> 零 npm 依赖——后端一个 Node 文件，前端一个 HTML 页面，一台常开的小机器就能跑。
+> 零 npm 依赖，基于 Node.js 22，浏览器直接使用，一台常开的小机器就能跑。
 
-[![Node](https://img.shields.io/badge/node-%E2%89%A518-339933)](https://nodejs.org/)
+[![Node](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.3.8-orange)](CHANGELOG.md)
@@ -27,7 +27,7 @@
 | 谁在用 | 同部门 5~20 个同事，各坐各的工位 | 夫妻 / 父母 / 孩子，手机各拿各的 |
 | 音箱在哪 | 公共区、茶水间、开放工位角落 | 客厅、厨房台面、儿童房 |
 | 最痛的点 | 一个人连蓝牙霸占一下午；午休想安静却有人在放摇滚 | 老人不会用音乐 App；做饭两手油没法操作手机；孩子睡前要听故事 |
-| 靠什么解决 | 投票切歌 + 3 人点赞插队 + 全员可用的停止 | 浏览器免安装 + 大字按钮 + 定时关闭 + 随机电台 |
+| 靠什么解决 | 投票切歌 + 点赞前挪（默认 3 人）+ 全员可用的停止 | 浏览器免安装 + 大字按钮 + 定时关闭 + 随机电台 |
 | 一起用的人 | 十几个人同时开着页面，谁点的歌排到哪一目了然 | 三四个人，但经常是"一个人点、全家听" |
 
 ## 功能
@@ -37,23 +37,23 @@
 | 搜歌点歌 | 按歌名或歌手查找曲目，点 `＋` 加入待播队列；本地曲库支持快速点播 | 两边都要 |
 | 本地曲库 | 播过的歌自动下载到 NAS，下次**秒播**，断网也能放；管理员可配置多个音乐扫描目录 | 🏠 家里 |
 | 正在播放 | 封面、歌名、来源、点歌人、进度条、时长，多端实时同步 | 两边都要 |
-| 投票切歌 | **票数 > 在线人数一半**才切，个别意见切不动整场 | 🏢 办公室 |
+| 投票切歌 | 普通用户默认需**票数 > 在线人数一半**才切；管理员可直接切歌，关闭投票后可直接切歌 | 🏢 办公室 |
 | ⏹ 停止 | **所有人都能按**，不要口令；掐断当前 + 清空全场队列 + 按住电台，并在聊天室喊一声是谁按的 | 🏢 办公室 |
 | 队列点赞前挪 | 每首歌一个 `👍 x/N`：**N 个不同的人**点赞才往前挪一位（默认 3 人），挪完清零；一人一票可撤 | 两边都要 |
 | 🎤 点歌打榜 | 按**自己曲库的播放次数**聚合歌手，播得最多的排前面（Top 30）；点一位就把他/她的热歌拉出来直接点 | 两边都要 |
-| 随机电台 | 队列播空后自动从本地曲库接着放，不重复、不联网 | 🏠 家里 |
-| 定时关闭 | 5 分钟后 / 今晚 23:30 / 每天 23:30，到点静音但**不清队列** | 两边都要 |
+| 随机电台 | 队列播空后从本地曲库续播，优先避开近期播放曲目，候选耗尽后循环播放 | 🏠 家里 |
+| 定时关闭 | 15/30/60/90 分钟预设、自定义分钟或最多两个指定时间，可每日重复；到点停声但**不清队列** | 两边都要 |
 | 聊天室 | 系统播报（谁点了什么、谁切了歌）+ 自由聊天 + 在线人数 | 🏢 办公室 |
-| 昵称门禁 | 进门必须起一个唯一昵称（全场认人，不认浏览器），闲置 7 天自动释放 | 两边都要 |
+| 昵称门禁 | 桌面端首次设置唯一昵称，手机专用页自动分配；默认闲置 7 天释放 | 两边都要 |
 | 曲库管理 | 删除单曲、重新扫描；支持添加多个音乐文件夹；所有下载都落在自己的机器上 | 🏠 家里 |
 | 📱 扫码点歌 | 手机扫二维码进**专做的手机页**：只有「点歌 + 待播」两屏，昵称自动领取 | 两边都要 |
-| 📺 电视大屏 | `/tv` 只读看板给客厅电视/投影长期挂着；也可以装 41 KB 的 Android TV APK，开机自启、断网自愈 | 🏠 家里 |
+| 📺 电视大屏 | `/tv` 只读看板；Android TV APK 支持全屏、断线重连与开机自启（受电视系统权限限制） | 🏠 家里 |
 | 格式自适应 | 音箱原生支持的格式**原样直通**（保住无损），放不了的自动转码：无损源转 FLAC（不压音质），有损源转 192k mp3；直通失败还会自己降一级重推 | 🏠 家里 |
-| 局域网 / 外网自动切换 | 手机会自己探测当前能不能连到内网，能就连内网、不能就走外网地址，不用换二维码 | 两边都要 |
+| 局域网 / 外网自动切换 | 事先配置可访问的内外网入口后，手机页优先连接内网，失败时回落外网；不自动提供外网访问 | 两边都要 |
 
 **为什么非要"昵称"和"投票"？**
 办公室里最容易出现的两种破坏者是"一个人开三个标签页刷票"和"一个人连着切十首"。
-所以：票只认**服务端认过的昵称**（不是浏览器 cookie，换标签页不涨票），切歌要**过半**，插队要**3 个不同的人**。
+所以：普通用户默认需过半投票才能切歌；队列点赞按不同用户计数，默认 3 人达到门槛后前挪一位，可配置门槛。
 
 ## 界面
 
@@ -63,7 +63,7 @@
 
 ### 📱 手机扫码点歌
 
-扫码进的是专门做的 `m.html`：只有**点歌**和**待播**两屏，大按钮拇指够得着。进来自动领昵称，内外网自动切换，不用改代码填 IP。
+扫码进的是专门做的 `m.html`：只有**点歌**和**待播**两屏，大按钮拇指够得着。进来自动领昵称；配置好可访问的内外网地址后支持自动切换。
 
 ![手机点歌页](docs/screenshots/mobile.png)
 
@@ -71,18 +71,18 @@
 
 ### 📺 电视大屏（`/tv`）
 
-只读看板：左边黑胶+正在播放，右边待播列表+扫码二维码。0 个可交互元素，遥控器按不坏。也可以装 Android TV APK（Releases 页下载），全屏常亮、开机自启、断网自愈。
+只读看板：左边黑胶+正在播放，右边待播列表+扫码二维码。页面不提供播放控制。也可以通过服务的 `/apk` 入口下载 Android TV APK，支持全屏常亮、断线重连和开机自启；自启效果受电视系统权限限制。
 
 ![电视大屏](docs/screenshots/tv.png)
 
 ### 🗂️ 飞牛 fnOS 应用
 
-不想用 Docker？飞牛应用中心直接装 `XiaoaiJukebox.fpk`（Releases 页下载），启停升级交给飞牛管。和 Docker 版同一套代码，但**不能同跑**（都占 58092）。
+不想用 Docker？从 Releases 下载 `XiaoaiJukebox-2.3.8.fpk`，在飞牛应用中心手动安装，启停升级交给飞牛管理。两版默认都使用 58092；改用不同端口可并行运行，但不要同时控制同一台音箱。
 
 ## 它是怎么跑的
 
 ```
-   手机 / 电脑浏览器 ──HTTP──► jukebox（Node，单文件，:58092）
+   手机 / 电脑浏览器 ──HTTP──► jukebox（Node.js 22，:58092）
                               │  MIoT/UBus 下发指令
                               ▼
                         小爱音箱 L17A ◄── 自己来拉 /audio/<file>
@@ -101,7 +101,7 @@
 
 | 需要什么 | 说明 |
 |---|---|
-| 一台 7×24 开着的机器 | NAS、软路由、旧笔记本、迷你主机都行。三选一：装 Docker、用 Node ≥ 18 裸跑、或者飞牛 fnOS 直接装 `.fpk`（见「方式 C」） |
+| 一台 7×24 开着的机器 | NAS、软路由、旧笔记本、迷你主机都行。三选一：装 Docker、用 Node.js 22 裸跑、或者飞牛 fnOS 直接装 `.fpk`（见「方式 C」） |
 | 一台小爱音箱 | 米家里能正常播放。Sound Pro / L17A 实测最稳，其它型号见「已知限制」 |
 | 一个**小米账号** | 就是米家 App 登录的那个。音箱必须在这个账号下 |
 | 一个固定内网 IP | 建议路由器里做 DHCP 保留，否则重启换 IP 后音箱就拉不到音频了 |
@@ -179,7 +179,7 @@ JB_CONFIG=./config.json node server.js
 
 飞牛应用中心里点几下就装完，不碰命令行。**前提是应用中心里已经有 `Node.js v22`**（应用商店搜「Node.js」装上），否则安装时会提示缺依赖。
 
-1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox.fpk`
+1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.3.8.fpk`
 2. 飞牛 Web 界面 → **应用中心** → 右上角「本地安装」→ 选这个 `.fpk`
 3. 向导里确认依赖（`Node.js v22`）→ 选存储卷（一般 `vol1`）→ 装完
 4. 桌面会出现「小爱点歌台」图标，**先别急着点开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
@@ -189,7 +189,7 @@ JB_CONFIG=./config.json node server.js
 
 | 坑 | 表现 | 怎么处理 |
 |---|---|---|
-| 和 Docker 版同时跑 | 应用起不来 / 端口被占用 | 二选一。先 `docker stop xiaoai-jukebox`（compose 部署就 `docker compose down`）再启动应用 |
+| 和 Docker 版使用相同端口 | 应用起不来 / 端口被占用 | 停掉其中一版，或调整 Docker 映射端口和服务地址；避免两版同时控制同一音箱 |
 | 没授权音乐目录 | 能开、能登录，但**搜不到本地歌** | 回第 4 步授权；未授权时它只用自己的空 `music/` 目录占位 |
 | 从 Docker 版迁过来 | 队列、昵称、登录态不会自动搬 | 曲库改指向原来那个卷；运行时数据手工拷：把旧 `data/jukebox/*` 复制到飞牛数据目录 `@appdata/XiaoaiJukebox` |
 
@@ -197,7 +197,7 @@ JB_CONFIG=./config.json node server.js
 
 ### 📺 电视大屏 APK
 
-从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `xiaoai-jukebox-tv.apk`，U 盘拷入电视安装，或用 `adb install` 安装。
+启动点歌台后，打开 `http://NAS_IP:58092/apk` 下载电视端 APK，U 盘拷入电视安装，或用 `adb install` 安装。也可从 [v2.2.2 的附件](https://github.com/ziyang89/xiaoai-jukebox/releases/tag/v2.2.2) 下载独立 APK；最新服务端 Release 不一定单独附带 APK。
 
 首次启动会弹框让你填一次点歌台地址（示例 `http://192.168.1.100:58092/tv`），填完记住；之后长按遥控器「确定」可改。详见 [`tv-app/README.md`](tv-app/README.md)。
 
@@ -247,7 +247,7 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 | `queueTopNeed` | 3 | 几个人点赞才能往前挪一位 |
 | `commute` | `{enabled:true, start:"09:00", end:"18:00"}` | 右栏「离下班」倒计时卡：上下班时间，`enabled:false` 整张隐藏。网页 ⚙ 设置里就能改 |
 
-所有键都能用环境变量覆盖（`JB_PORT` / `JB_VOLUME` / `JB_MI_USER` / `JB_MI_PASS` / `JB_MI_DEVICE` …）。
+部分配置支持环境变量覆盖，例如 `JB_PORT`、`JB_VOLUME`、`JB_MI_USER`、`JB_MI_PASS`、`JB_MI_DEVICE`、`JB_QUEUE_TOP_NEED`；其他配置请通过页面或配置文件设置，不保证每个键都有对应变量。
 
 ## 适合 / 不适合
 
@@ -263,13 +263,13 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 - **默认只在内网**：没有任何账号体系，谁连上谁就能点。想在外网也能点，就自己加一层端口映射或反代（手机页已经支持自动内外网切换），**但请务必配合 VPN 或反代鉴权**，不要裸奔在公网；
 - 办公室里请把它放在**可信内网**（员工网）而不是访客 WiFi；
 - **所有接受路径的接口都在后端校验**（`lib/file-policy.js`），不把请求参数直接交给文件操作：
-  只接受未编码的绝对路径（含 `%`、控制字符一律拒绝）、拦截 `..` 穿越、`realpath` 后再判断是否落在授权目录内（按完整目录边界，`/share` 不会放行 `/share-other`）、并逐段拒绝符号链接；授权目录本身必须是 `/vol*` 存储卷下的真实目录。删除单曲只允许删「索引里且有授权」的文件，并需管理员口令。
+  只接受未编码的绝对路径（含 `%`、控制字符一律拒绝）、拦截 `..` 穿越、`realpath` 后按完整目录边界判断归属，并逐段拒绝符号链接。飞牛模式的授权目录须位于 `/vol1/` 等真实存储卷下；Docker 和裸跑按各自挂载、配置的允许目录校验。删除单曲只允许删索引内且通过目录校验的文件，并需管理员口令。
   （说明：本项目是**应用级授权 + 管理员口令**的单管理员模型，不区分飞牛多用户 ACL —— 能进管理员的人就能操作该应用已授权的目录。）
 
 ## 已知限制
 
 - **音箱型号差异**：Sound Pro（L17A）实测最稳，其它型号走不同 MIoT 接口，行为未必一样；
-- **进度条靠挂钟推算**：音箱回报的播放状态经常给假数据，代码只信挂钟和已推字节数；
+- **播放状态需要校验**：结合校验后的设备状态、挂钟和音频传输记录判断进度与结束，避免设备残留状态导致误切；
 - **「连接断了」≠「歌停了」**：音箱会先把整首歌拉到本地再播，重推判据看已推字节比例；
 - **哪种格式能直通，取决于你的音箱**：Sound Pro / L17A 实测支持 FLAC 但**解不了 ALAC**（`.m4a` 里装 ALAC 会「推过去没声音」）。应用按容器内编码分流：`aac` 直通、`alac` 转码；机型不同可用 `JB_DIRECT_FORMATS` 调整；
 - **转码依赖 ffmpeg**：Docker 镜像已内置；裸跑 Node 需自行安装（`/api/health` 的 `ffmpeg` 字段可查）。没有它时非直通格式会退化为直接推流，可能无声。
@@ -278,7 +278,7 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 
 ```
 jukebox/
-  server.js              后端全部逻辑（零依赖，单文件，约 9200 行）
+  server.js              后端主服务（配合 lib/ 模块运行，零 npm 依赖）
   public/index.html      大屏界面（单文件，无构建）
   public/m.html          手机点歌页（单文件，扫码进的就是它）
   public/tv.html         电视大屏（单文件，只读看板，含扫码点歌二维码）
@@ -328,58 +328,10 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 相关项目
 
-如果这个小工具不合用，下面两个值得看看——它们比我们做得大得多：
+- [TrackFerry](https://github.com/madrays/trackferry)：音箱与家庭播放管理项目。
+- [Songloft](https://github.com/songloft-org/songloft)：音乐服务器项目。
 
-<table>
-<tr>
-<td width="50%" align="center" valign="top">
-<a href="https://github.com/madrays/trackferry"><img src="https://raw.githubusercontent.com/madrays/trackferry/main/docs/images/hero.webp" alt="TrackFerry" width="100%"></a>
-<h3>⛴️ TrackFerry</h3>
-<sub>掌控喇叭的神 · 家里的喇叭谁来放</sub>
-<br><br>
-<a href="https://github.com/madrays/trackferry"><img src="https://img.shields.io/github/stars/madrays/trackferry?style=flat-square&logo=github&label=Stars&labelColor=142c38&color=f8c27e" alt="TrackFerry 星标"></a>
-<img src="https://img.shields.io/badge/Go-142c38?style=flat-square&logo=go" alt="Go">
-</td>
-<td width="50%" align="center" valign="top">
-<a href="https://github.com/songloft-org/songloft"><img src="https://raw.githubusercontent.com/songloft-org/songloft/main/docs/public/social-preview.png" alt="Songloft" width="100%"></a>
-<h3>🎵 Songloft</h3>
-<sub>插件化、无广告的免费音乐服务器</sub>
-<br><br>
-<a href="https://github.com/songloft-org/songloft"><img src="https://img.shields.io/github/stars/songloft-org/songloft?style=flat-square&logo=github&label=Stars&labelColor=142c38&color=8fd3d6" alt="Songloft 星标"></a>
-<a href="https://songloft.hanxi.cc/"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-songloft.hanxi.cc-b7e4c7?style=flat-square&labelColor=142c38" alt="Songloft 文档"></a>
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-- 🗣️ 对小爱说一声就能点，听得懂歌名、歌手、歌单、收藏
-- 📚 自己接飞牛、Navidrome、Jellyfin、Emby，也能扫音乐文件夹
-- 📺 有 Android TV 端，大屏点歌、看歌词
-- 🔊 多台音箱各放各的，还能在设备之间接力
-- 🏠 接 Home Assistant，每只音箱都是一个播放器
-
-</td>
-<td valign="top">
-
-- 📚 自己就是曲库，管本地音乐，也能放视频
-- 🧩 插件随便装，功能比我们多得多
-- 📱 安卓、iOS、Windows、macOS、鸿蒙都有原生客户端
-- 📺 还有 Kodi 插件，Xbox、Apple TV 上也能听
-- 🎒 手机上不用服务器也能直接放
-
-</td>
-</tr>
-</table>
-
-怎么选？
-
-| | 🎤 小爱点歌台 | ⛴️ TrackFerry | 🎵 Songloft |
-| --- | --- | --- | --- |
-| 主要管 | 一只音箱大家一起点 | 家里的喇叭谁来放 | 一整套音乐服务器 |
-| 歌从哪来 | 在线搜索，播过的存到本地 | 接现成的飞牛、Navidrome、Jellyfin、Emby、文件夹，没有再去网上找 | 自己管本地曲库，插件扩展 |
-| 在哪用 | 网页，扫码就进 | 网页 + Android TV | 全平台原生客户端 + Kodi |
-| 依赖 | 独立运行，直连小米云（要一个小米账号） | 独立运行，自带音箱控制 | 独立运行 |
-| 适合 | 办公室，或一家人抢一只音箱 | 想让小爱、电视、功放乖乖听话 | 想要功能多、客户端全 |
+以上为独立项目，具体功能和支持范围以各自文档为准。
 
 ## 许可
 

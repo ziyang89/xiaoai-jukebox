@@ -1,7 +1,7 @@
 # 小爱点歌台 · 电视端 APK
 
-电视上只做两件事：**把 `/tv` 页面全屏显示**、**常亮并开机自启**。
-界面逻辑全在 `jukebox/public/tv.html` 里，这个 APK 只是个薄壳（41 KB），
+电视端用于**全屏显示 `/tv` 页面**、保持常亮并在断线后自动重连；支持开机自启，具体受电视系统权限限制。
+界面逻辑全在 `jukebox/public/tv.html` 里，这个 APK 只是个薄壳，
 所以以后改样式、改排版只要更新服务端，**不用重新装 APK**。
 
 ---
@@ -106,7 +106,7 @@ pwsh -File tv-app\build.ps1
 | 装了打不开，闪退 | 极少见；`adb logcat -s AndroidRuntime` 看堆栈 |
 | 白屏但没提示 | 电视浏览器内核过旧；进电视「应用管理」更新 `Android System WebView` |
 | 画面被切边 | `tv.html` 里 `.stage{padding:4vh 3.6vw}` 是过扫描安全区，可再加大 |
-| 二维码扫不动 | 二维码内容取自服务端 `/api/state` 的 `publicBase`；把它配成手机能访问的地址 |
+| 二维码扫不动 | 二维码地址优先使用 `/api/state` 的 `qrBase`，未设置时使用 `publicBase`；请配置为手机能访问的地址 |
 | 覆盖安装失败 | 换了签名证书。先 `adb uninstall com.xiaoai.jukebox.tv` |
 
 ---
