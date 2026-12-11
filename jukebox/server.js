@@ -1736,8 +1736,19 @@ function qqGate(fn) {
   return p;
 }
 
-async function qqFcg(payload, timeoutMs = 12000) {
-  if (!qqConfigured()) throw permanentError('未配置 QQ 音乐账号（qm_keyst / QQ 号）');
+/**
+ * 打 musics.fcg（签名）。`allowAnonymous` 决定要不要强制账号。
+ * ------------------------------------------------------------
+ * 搜索 / 歌手热歌这类**只读公开数据**的接口，请求里本来就不带 Cookie：
+ * 实测（2026-12-11）不带 cookie、不登录，连打 8 次全部 code=0、每首都有 album.mid。
+ * 所以封面回填、搜歌根本不需要「有效 cookie」，更不需要会员。
+ * 以前这里一刀切要求 qqConfigured()，结果没配账号的机器上：
+ * 每首歌立即抛「未配置 QQ 音乐账号」→ 连续 6 首失败 → 前端显示「疑似被限流」，
+ * 把「没配置」误报成「限流」，白折腾半天。
+ * 只有取链（vkey 要 authst / uin）才真的需要账号，那条路走默认（false）。
+ */
+async function qqFcg(payload, timeoutMs = 12000, { allowAnonymous = false } = {}) {
+  if (!allowAnonymous && !qqConfigured()) throw permanentError('未配置 QQ 音乐账号（qm_keyst / QQ 号）');
   const body = JSON.stringify(payload);
   // JB_QQ_API 只给离线测试用（指向 mock），生产不设这个变量
   const base = String(process.env.JB_QQ_API || 'https://u.y.qq.com').replace(/\/+$/, '');
@@ -1895,7 +1906,8 @@ async function qqSearch(keyword, count = CONFIG.searchCount) {
     comm: { ct: '19', cv: '1859', v: '1859' },
   };
   try {
-    let json = await qqFcg(payload);
+    // 搜索是公开数据，不需要账号（见 qqFcg 的 allowAnonymous 说明）
+    let json = await qqFcg(payload, 12000, { allowAnonymous: true });
     if (json.code !== 0) {
       QQG.lastErr = `搜索 code=${json.code}`;
       signedErr = new Error(`QQ 搜索失败（code ${json.code}）`);
@@ -1906,7 +1918,7 @@ async function qqSearch(keyword, count = CONFIG.searchCount) {
       // 650ms 后重问一次；仍空再落到下面的免签名通道（不同域名）。
       if (!list.length) {
         await sleep(650);
-        json = await qqFcg(payload);
+        json = await qqFcg(payload, 12000, { allowAnonymous: true });
         if (json.code === 0) list = json?.req_1?.data?.body?.song?.list || [];
         else signedErr = new Error(`QQ 搜索重问失败（code ${json.code}）`);
       }
@@ -3724,6 +3736,7 @@ const coverFill = {
   fail: 0, // 没搜到的条数
   images: 0, // 本次新落盘的图片数
   imgFail: 0, // 有 picId 但图片没拉下来的条数
+  netease: 0, // 网易云免登录兜底补上的条数（QQ 搜不到的那些）
   gapMs: 2500,
   startedAt: 0,
   finishedAt: 0,
@@ -3738,7 +3751,8 @@ function coverFillStatus() {
   let cachedImages = 0;
   try {
     const files = fs.existsSync(coverDir()) ? fs.readdirSync(coverDir()) : [];
-    cachedImages = files.filter((f) => f.startsWith('qq-')).length;
+    // 不算歌手头像（singer-*），其余都算专辑图：qq-<albummid> 和网易云兜底的 <key>
+    cachedImages = files.filter((f) => !f.startsWith('singer-')).length;
   } catch { /* 目录还没建 */ }
   const pending = Math.max(0, coverFill.total - coverFill.done);
   // 库里"还差多少首"（没 picId 或有 picId 但图没落盘）—— 前端按钮上显示的就是它
@@ -3752,6 +3766,7 @@ function coverFillStatus() {
     fail: coverFill.fail,
     images: coverFill.images,
     imgFail: coverFill.imgFail,
+    netease: coverFill.netease,
     pending,
     needFill,
     percent: coverFill.total ? Math.round((Math.min(coverFill.done, coverFill.total) / coverFill.total) * 100) : 0,
@@ -3768,10 +3783,13 @@ function coverFillStatus() {
   };
 }
 
-/** 一首歌是否还需要处理：没 picId，或 picId 有但图片没落盘 */
+/** 一首歌是否还需要处理：没 picId，或 picId 有但图片没落盘（网易云补过的算完成） */
 function coverFillNeed(rec, force) {
   if (!rec.file) return false;
-  if (force || !rec.picId) return true;
+  if (force) return true;
+  // 网易云兜底补过的：图存在 covers/<key>.<ext>，没有 picId 也算"已补"
+  if (rec.picSource === 'netease') return false;
+  if (!rec.picId) return true;
   try {
     return !fs.existsSync(coverFileOf(rec.picId));
   } catch {
@@ -3792,6 +3810,7 @@ function runCoverFill({ limit = 0, gapMs = 2500, force = false } = {}) {
     fail: 0,
     images: 0,
     imgFail: 0,
+    netease: 0,
     gapMs: gap,
     startedAt: Date.now(),
     finishedAt: targets.length ? 0 : Date.now(),
@@ -3828,8 +3847,18 @@ function runCoverFill({ limit = 0, gapMs = 2500, force = false } = {}) {
               coverFill.ok += 1;
               streakMiss = 0;
             } else {
-              coverFill.fail += 1;
-              streakMiss += 1;
+              // QQ 搜不到（下架 / 名字对不上）→ 网易云免登录兜底：
+              // 图同样落盘到 covers/<key>.jpg，列表照样能显示，不必非等 QQ。
+              const fb = await fetchNeteaseCover(rec);
+              if (fb) {
+                coverFill.ok += 1;
+                coverFill.netease = (coverFill.netease || 0) + 1;
+                coverFill.images += 1;
+                streakMiss = 0;
+              } else {
+                coverFill.fail += 1;
+                streakMiss += 1;
+              }
             }
           } else {
             coverFill.ok += 1;
@@ -3853,9 +3882,12 @@ function runCoverFill({ limit = 0, gapMs = 2500, force = false } = {}) {
         coverFill.done += 1;
         if (coverFill.done % 20 === 0) saveLibraryIndex();
 
-        // 连续 6 首搜不到 → 大概率被限流，停下来别把整个曲库标记成"没封面"
+        // 连续 6 首搜不到 → 先停下，别把整个曲库都跑成"没封面"。
+        // ⚠️ 这里以前一律写"疑似被限流"，把「没配置账号」「通道 500」也扣成限流，
+        //    实际排查时反而误导；现在把真实原因（lastErr）带上，没错误才算疑似限流。
         if (streakMiss >= 6) {
-          coverFill.abortReason = `连续 ${streakMiss} 首没拿到封面，疑似被限流，已暂停（剩下的下次再补）`;
+          const why = coverFill.lastErr ? `最后错误：${coverFill.lastErr}` : 'QQ/网易云都返回空结果（疑似限流）';
+          coverFill.abortReason = `连续 ${streakMiss} 首没拿到封面（${why}），已暂停，剩下的下次再补`;
           break;
         }
         if (coverFill.done < coverFill.total) await new Promise((r) => setTimeout(r, gap));
