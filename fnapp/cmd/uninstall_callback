@@ -1,2 +1,54 @@
 #!/bin/bash
+# 卸载清理：按用户在卸载向导里的选择决定是否连数据一起删
+# ------------------------------------------------------------------
+# 选择来自 wizard/uninstall 的 wizard_clean_data：
+#   clean  → 删除应用数据（管理员口令、配置、曲库索引、队列、下载与转码缓存）
+#   keep   → 全部保留，重装后接着用（默认）
+#
+# 安全边界：
+#   ① 只碰 TRIM_PKGVAR（运行时数据）和 TRIM_PKGETC（配置）两个**应用自有目录**，
+#      用户授权音乐目录里的原始文件一律不动。
+#   ② 删除前校验目录名必须等于本应用名，避免变量异常时误删上层目录。
+#   ③ 用 find -mindepth 1 清空内容而不是删掉目录本身，留着让系统回收。
+
+LOG="${TRIM_TEMP_LOGFILE:-}"
+say() {
+  echo "[uninstall] $*"
+  [ -n "$LOG" ] && echo "[uninstall] $*" >>"$LOG" 2>/dev/null
+  return 0
+}
+
+APP="${TRIM_APPNAME:-XiaoaiJukebox}"
+CHOICE="$(printf '%s' "${wizard_clean_data:-keep}" | tr 'A-Z' 'a-z')"
+
+say "数据选项：${CHOICE}"
+if [ "$CHOICE" != "clean" ]; then
+  say "已保留应用数据：管理员口令、配置、曲库索引、播放队列与缓存都还在"
+  exit 0
+fi
+
+clean_dir() {
+  local d="$1"
+  if [ -z "$d" ]; then say "跳过：路径为空"; return 0; fi
+  if [ ! -d "$d" ]; then say "跳过：$d 不存在"; return 0; fi
+  if [ "$(basename "$d")" != "$APP" ]; then
+    say "跳过：$d 不是本应用目录（目录名应为 $APP）"
+    return 0
+  fi
+  say "清理 $d"
+  # 用 glob + 逐个 rm 而不是 find -exec：后者在环境变量很大的 shell 里会
+  # 报 "environment is too large for exec()"（在开发机上实测踩到），
+  # 而 fnOS 上虽然正常，也没必要留这个隐性地雷。
+  # 三个 glob 分别覆盖普通文件、点文件（.foo）和 ..foo，最后再用 -e 过滤未匹配的字面量。
+  for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+    [ -e "$p" ] || [ -L "$p" ] || continue
+    rm -rf "$p" 2>/dev/null || say "删除失败：$p"
+  done
+  return 0
+}
+
+clean_dir "$TRIM_PKGVAR"
+clean_dir "$TRIM_PKGETC"
+
+say "应用数据已删除；授权音乐目录中的原始文件未做任何改动"
 exit 0

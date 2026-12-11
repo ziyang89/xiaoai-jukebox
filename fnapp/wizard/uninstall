@@ -1,0 +1,37 @@
+[
+  {
+    "stepTitle": "卸载小爱点歌台",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "卸载会移除应用本体。应用数据默认保留，重新安装后可直接接着用。你在应用设置里授权的音乐目录（原始歌曲文件）无论选哪项都不会被删除。"
+      },
+      {
+        "type": "radio",
+        "field": "wizard_clean_data",
+        "label": "应用数据",
+        "initValue": "keep",
+        "options": [
+          {
+            "label": "保留数据（推荐）",
+            "value": "keep"
+          },
+          {
+            "label": "删除全部数据",
+            "value": "clean"
+          }
+        ],
+        "rules": [
+          {
+            "required": true,
+            "message": "请选择卸载时如何处理应用数据"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "保留：管理员口令、在线音源设置、曲库索引与播放统计、播放队列、已下载歌曲与转码缓存都会留下。删除：以上全部清除，重装后需要重新设置管理员口令并重扫曲库。"
+      }
+    ]
+  }
+]
