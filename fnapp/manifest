@@ -14,4 +14,4 @@ ctl_stop=true
 desktop_uidir=ui
 desktop_applaunchname=XiaoaiJukebox.Main
 disable_authorization_path=false
-changelog                  = 2.3.9：修复全新安装后无法设置管理员口令的问题（此前设置入口被误删，导致拿不到管理员权限、整台点歌台改不了设置）；现在打开设置即提示「首次使用：设置管理员口令」，输入并确认后立即生效。含 2.3.8 的状态处理与界面修复。
+changelog                  = 2.3.9：修复全新安装后无法设置管理员口令的问题（此前设置入口被误删，导致拿不到管理员权限、整台点歌台改不了设置）；现在打开设置即提示「首次使用：设置管理员口令」，输入并确认后立即生效。
