@@ -14,7 +14,6 @@
  *   POST /__mode {"emptyPurl":true}           → 取链成功但 purl 为空（= 没版权/会员不够）
  *   POST /__mode {"denyQuality":["320k"]}     → 指定音质档位拿不到链，用来验降级
  *   POST /__mode {"clear":true}               → 全部恢复
- *   POST /__mode {"toplistCode":2000}        → 榜单接口回错误码（模拟接口变更/风控）
  *   POST /__mode {"suggestCode":2000}        → 搜索建议失败（前端应静默，不影响搜索）
  *   POST /__mode {"singerCode":2000}         → 歌手热歌失败
  *
@@ -22,7 +21,7 @@
  *   /cgi-bin/musics.fcg              ← 需要 QMWSign 签名（主通道）
  *   /soso/fcgi-bin/client_search_cp  ← 免签名（兜底）/ /splcloud/fcgi-bin/smartbox_new.fcg（搜索建议）
  *
- * GET /__stats → { search, unsignedSearch, suggest, singer, vkey, toplistLists, toplistDetail, badSign, ... }
+ * GET /__stats → { search, unsignedSearch, suggest, singer, vkey, badSign, ... }
  *
  * 环境变量：MOCK_QQ_PORT（默认 58097）
  */
@@ -73,7 +72,6 @@ const mode = {
   vkeyCode: 0,
   emptyPurl: false,
   denyQuality: [],
-  toplistCode: 0,
   suggestCode: 0,
   singerCode: 0,
   denyMid: [],
@@ -88,8 +86,8 @@ const mode = {
   accountCode: 0,
 };
 const stats = {
-  search: 0, vkey: 0, toplistLists: 0, toplistDetail: 0,
-  badSign: 0, lastFiles: [], lastAuthst: '', lastUin: '', lastTopId: null, lastTopNum: null,
+  search: 0, vkey: 0,
+  badSign: 0, lastFiles: [], lastAuthst: '', lastUin: '',
   /** 取链请求过的 songmid（按顺序累积）——用来断言"到底试了哪个版本" */
   vkeyMids: [],
   /** 音频下载次数与文件名 —— 用来断言"同一首没被下两遍" */
@@ -103,40 +101,6 @@ const stats = {
   /** 专辑封面 CDN 被回源的次数 —— 用来断言"第二次走磁盘缓存、没再打 CDN" */
   cover: 0,
 };
-
-/** 榜单 mock：曲目故意和搜索用同一套 mid/media，取链逻辑不用另写一份 */
-// 真实 QQ 音乐有 30 个榜、分 6 个组 —— mock 也照这个规模造，否则截图看不出分组/滚动效果
-const TOP_LISTS = [
-  ...[26, 62, 4, 27, 3].map((topId, i) => ({ topId, group: '巅峰榜', title: ['热歌榜', '飙升榜', '新歌榜', '流行指数榜', '说唱榜'][i] })),
-  ...[5, 6, 7, 8, 9].map((topId, i) => ({ topId, group: '地区榜', title: ['内地榜', '港台榜', '欧美榜', '韩国榜', '日本榜'][i] })),
-  ...[10, 11, 12, 13, 14].map((topId, i) => ({ topId, group: '主题榜', title: ['网络歌曲榜', '影视金曲榜', '动漫榜', '游戏榜', '经典老歌榜'][i] })),
-  ...[15, 16, 17, 18, 19].map((topId, i) => ({ topId, group: '场景榜', title: ['通勤路上', '深夜电台', '运动燃脂', '睡前轻音乐', '咖啡时间'][i] })),
-  ...[20, 21, 22, 23, 24].map((topId, i) => ({ topId, group: '风格榜', title: ['摇滚榜', '民谣榜', '电音榜', '古风榜', '爵士榜'][i] })),
-  ...[28, 29, 30, 31, 32].map((topId, i) => ({ topId, group: '电台榜', title: ['私人FM热播', '会员尊享榜', '每日推荐', '新歌速递', '编辑精选'][i] })),
-];
-const TOP_GROUPS = [...new Set(TOP_LISTS.map((x) => x.group))];
-// 截图要给人看，用真实感的歌名（纯文案，不影响任何断言）；超过一圈加后缀保证不重名
-const TOP_SEED = [
-  ['起风了', '买辣椒也用券'], ['孤勇者', '陈奕迅'], ['夜空中最亮的星', '逃跑计划'],
-  ['晴天', '周杰伦'], ['漠河舞厅', '柳爽'], ['向云端', '小霞'],
-  ['我记得', '赵雷'], ['罗刹海市', '刀郎'], ['花海', '周杰伦'],
-  ['一路生花', '温奕心'], ['稻香', '周杰伦'], ['海底', '一支榴莲'],
-];
-function topSongs(num) {
-  return Array.from({ length: Math.max(1, num) }).map((_, i) => {
-    const [title, artist] = TOP_SEED[i % TOP_SEED.length];
-    const round = Math.floor(i / TOP_SEED.length);
-    const name = round ? `${title}（${['Live', 'Remix', '现场版', '伴奏'][round - 1] || '版本' + round}）` : title;
-    return {
-      name,
-      singer: [{ name: artist }],
-      mid: `qqt${i}`,
-      file: { media_mid: `qqtm${i}`, size_320mp3: 1, size_flac: 1 },
-      interval: 180 + i,
-      album: { name: `《${title}》` },
-    };
-  });
-}
 
 /** 复算签名：从 server.js 借同一份实现（模拟"服务端校验"，比自写一遍更有意义） */
 let qqSign = null;
@@ -209,7 +173,6 @@ http
           mode.vkeyCode = 0;
           mode.emptyPurl = false;
           mode.denyQuality = [];
-          mode.toplistCode = 0;
           mode.suggestCode = 0;
           mode.singerCode = 0;
           mode.denyMid = [];
@@ -222,7 +185,6 @@ http
         if (b.vkeyCode != null) mode.vkeyCode = Number(b.vkeyCode);
         if (b.emptyPurl != null) mode.emptyPurl = !!b.emptyPurl;
         if (Array.isArray(b.denyQuality)) mode.denyQuality = b.denyQuality.slice();
-        if (b.toplistCode != null) mode.toplistCode = Number(b.toplistCode);
         // 按 songmid 单独拒绝取链（模拟"这个版本要会员，另一个版本免费"）
         if (Array.isArray(b.denyMid)) mode.denyMid = b.denyMid.map(String);
         // 自定义搜索结果（用来注入翻唱、验证"绝不换翻唱"的硬闸门）
@@ -237,14 +199,10 @@ http
         if (b.clear) {
           stats.search = 0;
           stats.vkey = 0;
-          stats.toplistLists = 0;
-          stats.toplistDetail = 0;
           stats.badSign = 0;
           stats.lastFiles = [];
           stats.lastAuthst = '';
           stats.lastUin = '';
-          stats.lastTopId = null;
-          stats.lastTopNum = null;
           stats.vkeyMids = [];
           stats.audio = 0;
           stats.audioFiles = [];
@@ -486,37 +444,6 @@ http
         album: { name: '热歌专辑', mid: 'hotalbum' },
       }));
       return send(res, 200, JSON.stringify({ code: 0, singer: { data: { songlist: list } } }));
-    }
-
-    // 排行榜：列表 + 详情
-    if (r1 && /ToplistInfoServer/.test(r1.module || '')) {
-      if (mode.toplistCode) return send(res, 200, JSON.stringify({ code: mode.toplistCode }));
-      const method = String(r1.method || '');
-      if (/GetAll/.test(method)) {
-        stats.toplistLists += 1;
-        const group = TOP_GROUPS.map((g, gi) => ({
-          groupId: gi,
-          groupName: g,
-          toplist: TOP_LISTS.filter((x) => x.group === g).map((x) => ({ topId: x.topId, title: x.title })),
-        }));
-        return send(res, 200, JSON.stringify({ code: 0, req_1: { data: { group } } }));
-      }
-      if (/GetDetail/.test(method)) {
-        stats.toplistDetail += 1;
-        stats.lastTopId = Number(r1.param?.topId) || 0;
-        stats.lastTopNum = Number(r1.param?.num) || 0;
-        const meta = TOP_LISTS.find((x) => x.topId === stats.lastTopId) || { title: '未知榜' };
-        return send(res, 200, JSON.stringify({
-          code: 0,
-          req_1: {
-            data: {
-              // ⚠️ 真实接口就是这个形状：歌在 songInfoList，data.data 是榜单元信息
-              songInfoList: topSongs(stats.lastTopNum),
-              data: { topId: stats.lastTopId, title: meta.title, updateTime: '2026-10-21', totalNum: 300 },
-            },
-          },
-        }));
-      }
     }
 
     // 取链

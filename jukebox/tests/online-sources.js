@@ -390,8 +390,9 @@ async function main() {
     srvSrc.includes('JB_SOURCES_OFF') && srvSrc.includes('JB_SOURCES_ORDER'));
 
   const idx = require('fs').readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
-  check('前端设置面板有「在线音源」一节', idx.includes('🎧 在线音源'));
-  check('前端按 LAST.online 画开关并保存（fillSources）',
+  check('前端设置面板有「在线音源」一节',
+    /<h3 class="settings-title"><span class="settings-icon">🎧<\/span>在线音源<\/h3>/.test(idx));
+  check('前端按 LAST.sources 画开关并保存（fillSources）',
     idx.includes('LAST.sources') && idx.includes('function fillSources'));
   check('搜索结果徽标认得五家源',
     idx.includes("kugou") && idx.includes("kuwo") && idx.includes("migu") && idx.includes("netease"));

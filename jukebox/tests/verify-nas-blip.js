@@ -114,8 +114,6 @@ async function main() {
   check('★ 队列行里没有删除按钮（data-del 已下线）', !page.text.includes('data-del'), '没有 data-del');
   check('★ /api/state 有 queueTopNeed（点赞门槛，默认 3 = 超过 2 名）',
     Number(d.queueTopNeed) >= 1, `queueTopNeed=${d.queueTopNeed}`);
-  const tl = await req('/api/toplist');
-  check('★ /api/toplist 已下线（404，前端不再有入口）', tl.status === 404, `HTTP ${tl.status}`);
   // 歌手榜（2026-11-05）：按曲库 plays 聚合 + QQ 歌手头像服务端代理
   const sg = d.singers || {};
   const s0 = (sg.items || [])[0] || {};

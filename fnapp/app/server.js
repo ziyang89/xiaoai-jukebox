@@ -31,9 +31,9 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.3.7';
+const VERSION = '2.3.8';
 
-/** 音源：只有自建 QQ 源（2026-10-29 起 GD Studio 聚合源已彻底移除） */
+/** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -526,11 +526,7 @@ function log(level, ...args) {
 }
 
 // ---------------------------------------------------------------- 音源层
-//
-// 2026-10-29：GD Studio 聚合源（`music-api.gdstudio.xyz`）已**彻底移除**。
-// 它整天 503（nginx + Cloudflare Challenge），而且旧实现把它的冷却扩散到整条降级链，
-// 连健康的 QQ 源都被连坐 —— 用户看到的就是「点一首没一首」。
-// 现在音源层只剩自建 QQ 源（`qqFcg` / `qqSearch` / `qqResolve`），节流在 `QQG` 里。
+// 在线音源按配置顺序搜索和降级；QQ 使用独立请求节流与熔断状态。
 
 /** 现在还能不能指望自建 QQ 源（已配置 / 未熔断 / 未撞风控）—— 纯诊断用 */
 function qqUsable() {
@@ -1126,8 +1122,37 @@ async function nePost(path, body, withCookie = true) {
 // ---- 网易云二维码登录
 let neQrSessions = new Map(); // id -> { unikey, createdAt }
 
+/** 扫码登录使用桌面客户端 eapi；旧网页 weapi 授权可能返回 8821。 */
+const neQrDeviceId = crypto.randomBytes(16).toString('hex');
+async function neQrRequest(path, body, withCookie = false) {
+  const header = {
+    os: 'pc', appver: '3.1.17.204416',
+    osver: 'Microsoft-Windows-10-Professional-build-19045-64bit',
+    deviceId: neQrDeviceId, channel: 'netease', requestId: `${Date.now()}_${crypto.randomInt(1000)}`,
+  };
+  const text = JSON.stringify({ ...body, e_r: false, header });
+  const digest = crypto.createHash('md5').update(`nobody${path}use${text}md5forencrypt`).digest('hex');
+  const cipher = crypto.createCipheriv('aes-128-ecb', 'e82ckenh8dichen8', null);
+  const params = Buffer.concat([
+    cipher.update(`${path}-36cd479b6b5-${text}-36cd479b6b5-${digest}`), cipher.final(),
+  ]).toString('hex').toUpperCase();
+  const r = await fetch('https://interfacepc.music.163.com' + path.replace('/api/', '/eapi/'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'User-Agent': 'Mozilla/5.0 NeteaseMusicDesktop/3.1.29.205117',
+      Cookie: (withCookie && neteaseConfigured() ? neteaseCookie() + '; ' : '') +
+        Object.entries(header).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('; '),
+    },
+    body: new URLSearchParams({ params }).toString(),
+    signal: AbortSignal.timeout(onlineCfg().resolveTimeoutMs),
+  });
+  if (!r.ok) throw new Error(`网易云扫码接口 HTTP ${r.status}`);
+  return { data: await r.json(), headers: r.headers };
+}
+
 async function neteaseQrStart() {
-  const d = await nePost('/weapi/login/qrcode/unikey', { type: 1 }, false);
+  const { data: d } = await neQrRequest('/api/login/qrcode/unikey', { type: 3 });
   if (!d || !d.unikey) throw new Error('获取网易云二维码 key 失败');
   const id = crypto.randomBytes(8).toString('hex');
   neQrSessions.set(id, { unikey: d.unikey, createdAt: Date.now() });
@@ -1159,24 +1184,13 @@ async function neteaseQrPoll(id) {
   if (!sess) return { state: 'expired' };
   if (Date.now() - sess.createdAt > 180000) { neQrSessions.delete(id); return { state: 'expired' }; }
 
-  const d = await nePost(
-    `/weapi/login/qrcode/client/login?key=${encodeURIComponent(sess.unikey)}&type=1`, {}, false
-  ).catch(() => null);
-  if (!d) return { state: 'waiting' };
+  const { data: d, headers } = await neQrRequest(
+    '/api/login/qrcode/client/login', { key: sess.unikey, type: 3 }
+  );
 
   if (d.code === 803) {
-    // 登录成功：从 Set-Cookie 拿凭据
-    // nePost 用 fetch，需要重新发一次带 response 的请求来拿 cookie
-    const { params, encSecKey } = neWeapi({ key: sess.unikey, type: 1 });
-    const form = `params=${encodeURIComponent(params)}&encSecKey=${encodeURIComponent(encSecKey)}`;
-    const r = await fetch(`https://music.163.com/weapi/login/qrcode/client/login?key=${encodeURIComponent(sess.unikey)}&type=1`, {
-      method: 'POST',
-      headers: { 'User-Agent': ONLINE_UA, 'Content-Type': 'application/x-www-form-urlencoded',
-        Referer: 'https://music.163.com' },
-      body: form,
-      signal: AbortSignal.timeout(8000),
-    });
-    const setCookies = r.headers.getSetCookie ? r.headers.getSetCookie() : [];
+    // 从本次授权成功的响应直接提取 Cookie，避免二次请求丢失凭据。
+    const setCookies = headers.getSetCookie ? headers.getSetCookie() : [];
     let musicU = '', csrf = '';
     for (const c of setCookies) {
       const mu = c.match(/MUSIC_U=([^;]+)/); if (mu) musicU = mu[1];
@@ -1184,12 +1198,12 @@ async function neteaseQrPoll(id) {
     }
     if (!musicU) {
       // Node 18 以下 getSetCookie 可能不存在，尝试 get
-      const raw = r.headers.get('set-cookie') || '';
+      const raw = headers.get('set-cookie') || '';
       const mu2 = raw.match(/MUSIC_U=([^;,]+)/); if (mu2) musicU = mu2[1];
       const cs2 = raw.match(/__csrf=([^;,]+)/);  if (cs2) csrf  = cs2[1];
     }
     neQrSessions.delete(id);
-    if (!musicU) return { state: 'ok', warn: '已确认但未能提取 MUSIC_U，请稍后再试' };
+    if (!musicU) return { state: 'error', error: '已确认但未能提取登录凭据，请重新扫码' };
 
     await saveRuntimeConfig({ netease: { musicU, csrf } });
     CONFIG.netease = { ...CONFIG.netease, musicU, csrf };
@@ -1198,7 +1212,8 @@ async function neteaseQrPoll(id) {
   }
   if (d.code === 802) return { state: 'scanned' };
   if (d.code === 800) { neQrSessions.delete(id); return { state: 'expired' }; }
-  return { state: 'waiting' };
+  if (d.code === 801) return { state: 'waiting' };
+  return { state: 'error', error: `网易云扫码接口异常（code ${d.code}）：${d.message || '未知错误'}` };
 }
 async function neteaseSearch(kw, n) {
   const url =
@@ -1237,10 +1252,10 @@ async function neteaseResolve(item) {
   if (neteaseConfigured()) {
     const level = neteaseQuality();
     try {
-      const d = await nePost('/weapi/song/enhance/player/url/v1', {
+      const { data: d } = await neQrRequest('/api/song/enhance/player/url/v1', {
         ids: `[${id}]`, level, encodeType: 'mp3',
         csrf_token: neCfg().csrf || '',
-      });
+      }, true);
       const info = d && Array.isArray(d.data) ? d.data[0] : null;
       const url = info && info.url;
       if (url) {
@@ -1596,13 +1611,8 @@ async function resolveFromSource(src, song) {
 
 // ---------------------------------------------------------------- QQ 音乐（自建源）
 /**
- * 为什么要有这一段
- * ------------------------------------------------------------
- * 原来这里的理由是对比 GD Studio（公共聚合接口，5 分钟只给 50 次请求，撞线就 503）。
- * GD 已于 2026-10-29 移除，但它当初的吸引力依然成立：QQ 官方接口**没有公共配额** ——
- * 搜索免费且免登录，取链用自己的会员 cookie（qm_keyst）换直链，请求只算在自己账号头上。
- *
- * 接口形态（2026-10-19 实测通过）：
+ * QQ 使用官方 musics.fcg 搜索/取链接口；搜索免登录，取链使用用户配置的会员 cookie。
+ * 接口形态：
  *   POST https://u.y.qq.com/cgi-bin/musics.fcg?format=json&sign=<QMWSign>
  *   搜索  module=music.search.SearchCgiService  → mid / media_mid / 时长 / 歌手
  *   取链  module=vkey.GetVkeyServer             → purl 拼接 sip 即完整直链
@@ -1610,10 +1620,8 @@ async function resolveFromSource(src, song) {
  * 签名（QMWSign）是纯算法、没有密钥：md5(body) 大写后按固定位置取值，
  * 叠一层异或掩码再做变体 base64，前缀 `zzb`。移植自 Jusic 的 QMWSign.java。
  *
- * 实测能力（会员账号）：
- *   128k / 320k / flac 三档都能换到链；flac24bit、hires（臻品母带）要更高等级，返回 JSON 错误
- *   拿到的文件是**完整曲目**（320k≈269s 的歌 10.3MB，FLAC 52.8MB），不是试听片段
- *   CDN 支持 Range、可裸拉（音箱直连外网时就是这么拉的）
+ * 支持 128k、320k 和 FLAC 档位；会员权益不足时接口会返回错误。
+ * 取链结果仍需经过音频探测，不能仅凭 HTTP 200 判断可播放。
  */
 
 const QQ_Q = {
@@ -3391,15 +3399,6 @@ async function fetchQqCover(id, { timeoutMs = 12000 } = {}) {
     coverMissAt.set(id, Date.now());
     return null;
   }
-}
-
-async function proxyQqCover(res, id) {
-  const buf = await fetchQqCover(id);
-  if (!buf) return send(res, 404, { error: 'no cover' });
-  return send(res, 200, buf, {
-    'Content-Type': 'image/jpeg',
-    'Cache-Control': 'public,max-age=2592000',
-  });
 }
 
 /* ============================================================

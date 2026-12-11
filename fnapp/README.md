@@ -8,7 +8,7 @@
 
 ### 方式一：直接用预构建的 .fpk
 
-1. 从 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载已签名的 `XiaoaiJukebox-2.3.7.fpk`（或从源码构建，见下方）
+1. 从 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载已签名的 `XiaoaiJukebox-2.3.8.fpk`（或从源码构建，见下方）
 2. 打开飞牛 Web 界面 → **应用中心** → 右上角「本地安装」→ 选择 `.fpk` 文件
 3. 安装向导中确认依赖（`Node.js v22` 已安装则直接下一步）
 4. 选存储卷（vol1）→ 完成安装
@@ -34,11 +34,11 @@ fnpack build
 
 ## 首次配置
 
-2.2.8 恢复独立端口、访客点歌和随机电台，仅保留文件接口安全整改。修改曲库目录、扫描、删除等管理操作要求应用管理员口令。
+当前版本为 **2.3.8**。支持多音乐目录与递归扫描，优先读取音频标签识别歌名和歌手，并按音箱能力直通或转码曲目。
 
-曲库目录只能选系统已授权的目录或其子目录，以及应用自带音乐目录。请在应用中心授权目录后重启应用，网页输入目录不能扩大系统授权范围。
+飞牛应用通过 `trim.file.getSharedAccessibleFolders` 获取应用已授权目录。请先在应用中心的应用设置中授权音乐文件夹；授权后回到点歌台刷新页面，应用会刷新目录列表，无需重启。网页中输入路径不能扩大系统授权范围。
 
-飞牛包启用 `JB_SECURE_FILES=1`，音频下载要求管理员认证或限时路径签名，保留小爱音箱兼容性。不使用统一网关、前端 SDK 或用户 ACL API。
+目录管理、重扫和删除等管理操作要求应用管理员口令；文件操作限于系统授权目录及应用私有音乐目录，并校验真实路径。音箱拉流使用限时路径签名。
 
 安装完成后，还需要两步：
 
@@ -63,11 +63,14 @@ fnapp/
 ├── ICON_256.PNG               # 256×256 应用图标
 ├── config/
 │   ├── privilege              # 进程权限（run-as: package，不用 root）
-│   └── resource               # 资源声明（暂无共享目录）
+│   └── resource               # 共享目录授权 API Scope 声明
 ├── app/
 │   ├── server.js              # 后端主服务（零 npm 依赖）
 │   ├── lib/
-│   │   └── qrcode.js          # 二维码生成器（内嵌，MIT）
+│   │   ├── qrcode.js          # 二维码生成器（内嵌，MIT）
+│   │   ├── music-meta.js      # 音频标签读取与歌名/歌手识别
+│   │   ├── audio-transcode.js # ffmpeg 探测、格式策略与转码
+│   │   └── file-policy.js     # 授权目录、真实路径与签名校验
 │   ├── public/                # 前端页面（index / tv / m / setup）
 │   └── ui/
 │       ├── config             # 飞牛桌面入口配置

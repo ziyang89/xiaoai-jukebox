@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.3.7-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.3.8-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -34,7 +34,7 @@
 
 | 模块 | 说明 | 谁最需要 |
 |---|---|---|
-| 搜歌点歌 | 搜歌名/歌手 → 点 `＋` 入队，自动排队；多家在线音源并发搜，曲库有的直接秒播 | 两边都要 |
+| 搜歌点歌 | 按歌名或歌手查找曲目，点 `＋` 加入待播队列；本地曲库支持快速点播 | 两边都要 |
 | 本地曲库 | 播过的歌自动下载到 NAS，下次**秒播**，断网也能放；管理员可配置多个音乐扫描目录 | 🏠 家里 |
 | 正在播放 | 封面、歌名、来源、点歌人、进度条、时长，多端实时同步 | 两边都要 |
 | 投票切歌 | **票数 > 在线人数一半**才切，个别意见切不动整场 | 🏢 办公室 |
@@ -170,11 +170,10 @@ JB_CONFIG=./config.json node server.js
 
 ### 第 4 步：设管理员口令
 
-顶栏 **⚙** → **🔒 解锁管理员** → 设置口令。这个口令**只管四件事**：直接切歌、昵称占用管理、音源凭据、随机电台开关。普通点歌、投票、点赞、按停止，**都不需要口令**。
+顶栏 **⚙** → **🔒 解锁管理员** → 设置口令。管理操作包括直接切歌、昵称占用管理、曲库管理和随机电台开关。普通点歌、投票、点赞、按停止，**都不需要口令**。
 
 口令只存 `sha256(salt::pin)` 哈希、不下发；忘了就删掉 `<数据目录>/admin.json` 重新设。
 
-> **音源凭据是可选项。** 不填也能搜能放——默认只走各平台无需账号的公开接口，代价是曲库完整度与音质有限。要用自己账号的权益，就在 🔒 → 音源设置里填一次；凭据只落在你自己的 `runtime-config.json`，不进代码、不进镜像、不进仓库。
 
 ### 方式 C：飞牛 fnOS 原生应用（不用 Docker）
 
@@ -194,7 +193,7 @@ JB_CONFIG=./config.json node server.js
 | 没授权音乐目录 | 能开、能登录，但**搜不到本地歌** | 回第 4 步授权；未授权时它只用自己的空 `music/` 目录占位 |
 | 从 Docker 版迁过来 | 队列、昵称、登录态不会自动搬 | 曲库改指向原来那个卷；运行时数据手工拷：把旧 `data/jukebox/*` 复制到飞牛数据目录 `@appdata/XiaoaiJukebox` |
 
-数据在哪：运行时数据（队列、曲库索引、小米登录态、音源凭据）在 `@appdata/XiaoaiJukebox`，配置在 `@appconf/XiaoaiJukebox/config.json`，**应用中心升级不会覆盖**。要备份就备份这两个目录。包内部的构建、签名、环境变量映射见 [`fnapp/README.md`](fnapp/README.md)。
+数据在哪：运行时数据（队列、曲库索引、小米登录态）在 `@appdata/XiaoaiJukebox`，配置在 `@appconf/XiaoaiJukebox/config.json`，**应用中心升级不会覆盖**。要备份就备份这两个目录。包内部的构建、签名、环境变量映射见 [`fnapp/README.md`](fnapp/README.md)。
 
 ### 📺 电视大屏 APK
 
@@ -218,7 +217,7 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 ```
 
 页面上再确认三件事：点一首歌几十秒内出声、进度条在走（不是卡 0:00）、手机和电脑看到的队列同步。
-更细的排障信息（判定依据、音源状态、最近日志）都在 `http://<内网IP>:58092/api/diag`，不用登机器看日志。
+更细的排障信息（播放判定依据、连接状态、最近日志）可在管理员诊断页面查看。
 
 ### 常见问题
 
@@ -227,7 +226,7 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 | 页面打不开 | 端口没映射 / 防火墙拦了 | `docker compose ps` 看端口；NAS 防火墙放行 58092 |
 | 向导登录失败 | 账号密码错 / 需要验证码 | 先在米家 App 里确认能登录；向导支持图形验证码与短信验证 |
 | 连上了但音箱没声 | 音箱不在这个账号下 / device_id 选错 | ⚙ → 重新配置重选设备；确认 `publicBase` 是 NAS 内网 IP |
-| 点了歌一直「排队中」 | 音源取链失败 | 看 `/api/diag`，音源处于熔断/凭据过期状态就重填一次凭据 |
+| 点了歌一直「排队中」 | 曲目暂时不可播放 | 检查页面错误提示、文件是否存在及音箱连接状态 |
 | 重启路由器后不能用了 | 机器 IP 变了 | 做 DHCP 保留，并同步改 `.env` 里的 `JB_PUBLIC_BASE` |
 | 音量太大/太小 | 默认 15 | 顶栏 🔈 临时调；长期改 `JB_VOLUME`（办公室 20~30，家里 10~15） |
 | 想放公网给朋友用 | — | **别这么做**，没有 HTTPS 也没有账号体系，等于把点歌台交给所有人 |
@@ -242,7 +241,6 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 | `publicBase` | 自动探测 | **音箱能访问到的**本服务地址，写内网 IP |
 | `engine.username` / `engine.password` | — | **小米账号**（手机号 / 邮箱），直连 `account.xiaomi.com` |
 | `engine.deviceId` | 自动 | 指定音箱的 Mina deviceID；留空自动挑在线的 Sound Pro（L17A） |
-| `online.order` / `online.enabled` | 全开 | **在线音源**：点歌时先问谁、后问谁，以及单独开关某一家。⚙ 设置里点一下就行，不用改文件；取到的链接一律先本地校验（时长 / 格式），试听片段与付费内容直接跳过 |
 | `volume` | 15 | 音量（0–100），`forceVolume` 开启时每首歌都拉回这个值 |
 | `autoRadio` | true | 队列空了自动续播本地曲库 |
 | `sleepMaxMin` | 720 | 定时关闭最长可设多少分钟 |
@@ -259,9 +257,9 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 
 ## 安全与隐私
 
-- **凭据不写进代码、不进镜像**：音源凭据、管理员口令只存在 `<dataDir>/runtime-config.json` 和 `admin.json` 里，都在你自己的磁盘上；
+- **配置不写进代码、不进镜像**：运行配置、管理员口令记录存在自己的数据目录中；
 - **管理员口令只存哈希**：`sha256(salt::pin)`，服务端不下发、日志不打印；
-- **不往外发数据**：没有账号体系、没有埋点、没有云服务，所有请求只在你家/公司局域网里；
+- **无统计埋点**：本项目不提供云端使用统计；连接音箱所需的账号认证由对应服务处理；
 - **默认只在内网**：没有任何账号体系，谁连上谁就能点。想在外网也能点，就自己加一层端口映射或反代（手机页已经支持自动内外网切换），**但请务必配合 VPN 或反代鉴权**，不要裸奔在公网；
 - 办公室里请把它放在**可信内网**（员工网）而不是访客 WiFi；
 - **所有接受路径的接口都在后端校验**（`lib/file-policy.js`），不把请求参数直接交给文件操作：
@@ -271,7 +269,6 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 ## 已知限制
 
 - **音箱型号差异**：Sound Pro（L17A）实测最稳，其它型号走不同 MIoT 接口，行为未必一样；
-- **在线音源是公开接口**：会限流、会突然不可用，有本地缓存兜底，取到的链接一律先本地校验；
 - **进度条靠挂钟推算**：音箱回报的播放状态经常给假数据，代码只信挂钟和已推字节数；
 - **「连接断了」≠「歌停了」**：音箱会先把整首歌拉到本地再播，重推判据看已推字节比例；
 - **哪种格式能直通，取决于你的音箱**：Sound Pro / L17A 实测支持 FLAC 但**解不了 ALAC**（`.m4a` 里装 ALAC 会「推过去没声音」）。应用按容器内编码分流：`aac` 直通、`alac` 转码；机型不同可用 `JB_DIRECT_FORMATS` 调整；
@@ -292,7 +289,7 @@ jukebox/
   lib/file-policy.js     文件访问策略：路径规范化、授权目录、符号链接与穿越拦截
   config.example.json    配置模板
   Dockerfile
-  tests/                 47 个自测脚本（含 mock 音箱 / mock 音源）
+  tests/                 本地自测与设备验收脚本
   README.md              实现细节、踩坑记录、调试手册
 fnapp/                   飞牛 fnOS 应用包源码（manifest / cmd 启停脚本 / app 代码）
 tv-app/                  Android TV APK 源码（build.ps1 一步出包，不依赖 Gradle）
@@ -303,11 +300,11 @@ CHANGELOG.md             版本更新记录
 
 ## 测试
 
-不需要真音箱、也不需要真音源，全程 mock：
+以下测试使用模拟服务，不需要真实音箱：
 
 ```bash
 cd jukebox
-node tests/smoke.js             # 基础链路（含 mock 音箱与 mock 音源）
+node tests/smoke.js             # 基础播放链路
 node tests/chat-vote.js         # 聊天室 + 投票切歌
 node tests/unit-decide.js       # 判尾决策（纯函数）
 node tests/status-smooth.js     # 进度平滑与挂钟校准
@@ -315,11 +312,11 @@ node tests/converge-track.js    # 跨曲状态不污染、残留进度不吃钩
 node tests/ui-check.js          # 前端结构断言
 ```
 
-全量 47 个脚本与真机验收脚本见 [`jukebox/README.md`](jukebox/README.md) 第六节。
+更多测试与真机验收说明见 [`jukebox/README.md`](jukebox/README.md)。
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.3.7（2026-12-10）**：曲库改为递归扫描子目录并支持多音乐目录；曲目识别改成「标签优先 + 文件名双向判别」，`歌手 - 歌名` 与 `歌名 - 歌手` 两种写法都能认对，旧曲库自动修正；授权音乐目录后刷新页面即生效，不用重启；播放按音箱能力分流 —— `flac` 原样直通保住无损，ALAC/WAV 转 FLAC，音箱放不出时自动降级重推。Docker 构建文件与飞牛应用源码同步更新，签名 FPK 见 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases)。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.3.8（2026-12-11）**：修复部分场景下的状态处理和界面显示问题，删除冗余代码与失效预览逻辑，完善回归测试并同步更新部署文档。
 
 ## 致谢
 
@@ -327,7 +324,7 @@ node tests/ui-check.js          # 前端结构断言
 
 - **[xiaomusic](https://github.com/hanxi/xiaomusic)** —— 最早把「用程序控制小爱音箱放歌」这件事跑通的开源项目，本项目的源头。我们的音箱控制、状态回读，以及「拿音箱上报的数据当事实会踩坑」这些经验，最初都是从它这里学到的。项目现已停止维护，停更公告里把我们列为推荐的社区接力项目之一——受宠若惊，也谢谢这份信任 🙏
 - **[Songloft](https://github.com/songloft-org/songloft)** —— **本项目的第一个播放引擎**。从 1.0 到 1.3，「出声」这件事整个交给它；它还提供曲库、歌单、插件体系等一大堆能力，我们只用了音箱控制这一小块。**2026-12-08 起点歌台改为直连小米官方接口，不再依赖任何第三方播放服务** —— 但这一年摸清这台音箱脾气的经验，几乎都来自它。
-- **[TrackFerry](https://github.com/madrays/trackferry)** —— 同类项目里的集大成者。本项目 1.3.0 的**多音源**与**榜单**两块功能，思路直接来自它；它那份把每个来源、每一步耗时都摊开给你看的「流转」设计，也是我们排障思路的参照。
+- **[TrackFerry](https://github.com/madrays/trackferry)** —— 为本项目的交互和排障设计提供了参考。
 
 ## 相关项目
 

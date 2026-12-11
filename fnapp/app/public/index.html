@@ -629,6 +629,13 @@
   .modal .row.three button{font-size:13px;padding:0 6px}
   .modal .row.timerow input{flex:1;margin-top:0}
   .modal .msg{font-size:12.5px;margin-top:10px;min-height:16px;color:var(--err)}
+  .source-admin-panel .linkbtn{
+    appearance:none;background:rgba(255,255,255,.06);border:1px solid var(--line);
+    color:var(--tx);font:inherit;font-size:12.5px;padding:8px 16px;margin-top:8px;
+    border-radius:8px;cursor:pointer;
+  }
+  .source-admin-panel .linkbtn:hover{background:rgba(255,255,255,.12)}
+  .source-admin-panel .linkbtn:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
   .modal .linkbtn{
     background:none;border:0;color:var(--tx2);font-size:12.5px;padding:0;margin-top:12px;
     text-decoration:underline;text-underline-offset:3px;cursor:pointer;
@@ -982,7 +989,7 @@
         <div class="qrbox" id="amNEQrBox" style="display:none">
           <img id="amNEQrImg" alt="网易云登录二维码" style="width:160px;height:160px;border-radius:8px">
           <div class="qrstat" id="amNEQrStat">正在生成二维码…</div>
-          <button class="linkbtn" id="amNEQrRetry">重新生成</button>
+          <button class="linkbtn" id="amNEQrRetry" type="button">重新生成</button>
         </div>
       </div>
       <div class="row three">

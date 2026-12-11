@@ -19,7 +19,7 @@ const OUT = path.join(__dirname, '.preview');
 const APP_DIR = path.join(OUT, 'app');
 const APP_PORT = 58200;
 const MOCK_PORT = 58201;
-const MOCK_QQ_PORT = 58202; // 音源只有自建 QQ 源，mock 顶上
+const MOCK_QQ_PORT = 58202;
 
 const EDGE = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -107,18 +107,6 @@ async function main() {
   const anchor = "function nick(){ return myNick || ''; }";
   if (!html.includes(anchor)) throw new Error('找不到注入锚点');
   html = html.replace(anchor, `${anchor}
-// [PREVIEW ONLY] ?top=1 → 默认展开「排行榜」（给截图看列表长什么样）
-if (location.search.includes('top')) localStorage.setItem('jb_top_open', '1');
-// [PREVIEW ONLY] ?toppop=1 → 顺手把「榜单下拉」点开（验深色面板的可读性）
-// 注意：要等榜单列表真的渲染出 .opt 再点，否则点开的是空面板
-if (location.search.includes('toppop')) {
-  const t = setInterval(() => {
-    const b = document.getElementById('topPickBtn');
-    const pop = document.getElementById('topPickPop');
-    if (b && pop && pop.querySelector('.opt')) { clearInterval(t); b.click(); }
-  }, 120);
-  setTimeout(() => clearInterval(t), 8000);
-}
 // [PREVIEW ONLY] ?libplays=1 → 曲库按「播放最多」排序并自动展开（验排序条/名次布局）
 // 注意：必须在脚本读取 libSort 之前写 localStorage，所以放在这个锚点上
 if (location.search.includes('libplays')) {
@@ -227,7 +215,7 @@ if (location.search.includes('measure')) {
     logLevel: 'warn',
   }, null, 2));
 
-  // ---- 2. 起四件套（多一个 QQ mock，排行榜要用） ----
+  // ---- 2. 启动播放引擎、QQ mock 和点歌台 ----
   procs.push(spawn(NODE, [path.join(__dirname, 'mock-xiaomi.js')], {
     env: {
       ...process.env,
@@ -249,7 +237,7 @@ if (location.search.includes('measure')) {
     env: {
       ...process.env,
       JB_CONFIG: path.join(OUT, 'config.json'),
-      // QQ 凭据走 env（只在预览里指 mock）：排行榜卡片才有数据可看
+      // 预览环境通过 mock 验证 QQ 搜索与播放链路
       JB_QQ_KEY: 'Q_H_L_PREVIEWKEY_0123456789abcdefghijklmnopqrstuvwxyz',
       JB_QQ_UIN: '100200300',
       JB_QQ_QUALITY: '320k',
@@ -310,26 +298,6 @@ if (location.search.includes('measure')) {
   // 中等宽度：三列都还在，验证挤压后聊天室仍不低于 220px
   await shot('mid', '1024,900');
   await shot('narrow', '492,900');
-  // 排行榜展开（左栏第二张卡片，可折叠）—— 桌面 + 窄屏各一张
-  await shot('top', '1440,1200', '?preview=1&top=1');
-  // 榜单下拉展开（自定义深色面板：分组标题 + 选中项紫色高亮）
-  await shot('top-pop', '1440,1200', '?preview=1&top=1&toppop=1');
-  // 调试：确认下拉面板真的展开了（截图可能看不出是"空的"还是"没开"）
-  if (EDGE) {
-    try {
-      const dump = execFileSync(EDGE, [
-        '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-        `--user-data-dir=${path.join(OUT, 'edge-profile-pop')}`, '--window-size=1440,1200',
-        '--virtual-time-budget=9000', '--dump-dom', `${APP}/?preview=1&top=1&toppop=1`,
-      ], { encoding: 'utf8', timeout: 90000, maxBuffer: 64 * 1024 * 1024 });
-      const cls = (dump.match(/<div class="(selpop[^"]*)"/) || [])[1] || '(没有 selpop)';
-      const opts = (dump.match(/class="opt/g) || []).length;
-      console.log(`  🔎 下拉面板：class="${cls}" · 选项 ${opts} 个`);
-    } catch (e) {
-      console.log('  ⚠️ 下拉调试失败：' + e.message);
-    }
-  }
-  await shot('top-narrow', '492,1200', '?preview=1&top=1');
   // 曲库面板：排序条 + 名次列（按「播放最多」排）—— 只有真渲染才能看出换行/挤压
   await shot('lib-plays', '1440,1300', '?preview=1&libplays=1');
   await shot('lib-plays-narrow', '492,1300', '?preview=1&libplays=1');

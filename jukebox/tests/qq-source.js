@@ -7,7 +7,7 @@
  *
  * 覆盖：
  *   ① 凭据：管理员热写入（不重启即生效）；state 只给脱敏 QQ 号，key 一个字都不许出现
- *   ② 搜索：QQ 优先，够 3 条就不再打扰 GD（GD 请求数必须为 0）
+ *   ② 搜索：仅启用 QQ mock，结果来源与 mediaMid 字段正确
  *   ③ 签名：mock 用同一份算法复算，对不上就拒（badSign 必须为 0）
  *   ④ 播放：点歌 → QQ 取链 → 下载落 NAS 曲库 → 推流
  *   ⑤ 降级：320k 拿不到时自动退 128k
@@ -118,9 +118,11 @@ async function main() {
       password: 'mock-pass',
       deviceId: '',
     },
-    // ⚠️ 故意写成 GD 时代的"老配置"：验证启动时会被清洗成只有 qq
-    searchSources: ['netease'],
-    sources: ['netease'],
+    // QQ 专项测试隔离其他在线源，避免测试依赖外网服务。
+    online: {
+      order: ['qq'],
+      enabled: { qq: true, kugou: false, kuwo: false, migu: false, netease: false },
+    },
     searchEnough: 3,
     adminPin: PIN,
     retry: 2,
@@ -182,10 +184,9 @@ async function main() {
   check('QQ 号已脱敏', st1.qq && st1.qq.uin === '100****00', `uin=${st1.qq && st1.qq.uin}`);
   const stRaw = JSON.stringify(st1) + JSON.stringify(set);
   check('★ key 不出现在任何接口响应里', !stRaw.includes(QQ_KEY) && !stRaw.includes('TESTKEY'));
-  check('★ 老配置里的 GD 源名已被清洗掉，只剩 qq',
-    Array.isArray(st1.searchSources) && st1.searchSources.length === 1 && st1.searchSources[0] === 'qq',
-    JSON.stringify(st1.searchSources));
-  check('取链列表同样只剩 qq', Array.isArray(st1.sources) && st1.sources.length === 1 && st1.sources[0] === 'qq',
+  check('QQ 专项测试只启用 QQ 音源',
+    st1.sources && st1.sources.order[0] === 'qq' && st1.sources.enabled.qq === true &&
+      Object.entries(st1.sources.enabled).every(([source, enabled]) => source === 'qq' || enabled === false),
     JSON.stringify(st1.sources));
 
   // ---------- ④ 搜索

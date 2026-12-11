@@ -75,7 +75,7 @@ async function cleanup() {
 }
 
 async function main() {
-  // 音源只剩自建 QQ 源（GD 已于 2026-10-29 移除）：用 mock-qq + 假凭据
+  // 曲库测试只启用 QQ mock，避免备用音源请求外网。
   process.env.JB_QQ_KEY = 'TESTKEY_gd_removed';
   process.env.JB_QQ_UIN = '1000100000';
   process.env.JB_QQ_QUALITY = '320k';
@@ -98,8 +98,10 @@ async function main() {
       password: 'mock-pass',
       deviceId: '',
     },
-    searchSources: ['qq'],
-    sources: ['qq'],
+    online: {
+      order: ['qq'],
+      enabled: { qq: true, kugou: false, kuwo: false, migu: false, netease: false },
+    },
     retry: 1,
     volume: 0,
     pollIntervalMs: 500,
@@ -253,7 +255,7 @@ async function main() {
   const cachedFile = path.join(MUSIC_DIR, itemA.file);
   const manualName = '五月天 - 倔强.mp3';
   fs.copyFileSync(cachedFile, path.join(MUSIC_DIR, manualName));
-  const rs = await post(`${APP}/api/library/rescan`);
+  const rs = await post(`${APP}/api/library/rescan`, { pin: 'lib-pin' });
   check('重扫曲库目录', rs.count === 2, `count=${rs.count}`);
 
   const l2 = await lib('倔强');
@@ -266,7 +268,7 @@ async function main() {
   await fetch(`http://127.0.0.1:${MOCK_QQ_PORT}/__mode`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ clear: true, searchCode: 2000 }),
+    body: JSON.stringify({ clear: true, searchCode: 2000, emptyPurl: true }),
   });
   const s4 = await j(`${APP}/api/search?q=` + encodeURIComponent('倔强'));
   check('音源搜索不可用时，仍能列出 NAS 里的本地曲目',
@@ -338,7 +340,7 @@ async function main() {
   await post(`${APP}/api/clear`, { pin: 'lib-pin' });
   const l3 = await lib();
   const keys = Object.fromEntries(l3.items.map((x) => [x.name, x.key]));
-  const del = await post(`${APP}/api/library/delete`, { key: keys['晴天'] });
+  const del = await post(`${APP}/api/library/delete`, { key: keys['晴天'], pin: 'lib-pin' });
   check('删除曲库里的文件', del.ok === true && del.freed > 0, `释放 ${(del.freed / 1024).toFixed(0)}KB`);
   check('文件确实从磁盘删掉了', !fs.existsSync(cachedFile));
 
@@ -348,7 +350,7 @@ async function main() {
 
   let delErr = '';
   try {
-    await post(`${APP}/api/library/delete`, { key: keys['晴天'] });
+    await post(`${APP}/api/library/delete`, { key: keys['晴天'], pin: 'lib-pin' });
   } catch (e) {
     delErr = e.message;
   }
