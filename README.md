@@ -77,7 +77,7 @@
 
 ### 🗂️ 飞牛 fnOS 应用
 
-不想用 Docker？从 Releases 下载 `XiaoaiJukebox-2.3.8.fpk`，在飞牛应用中心手动安装，启停升级交给飞牛管理。两版默认都使用 58092；改用不同端口可并行运行，但不要同时控制同一台音箱。
+不想用 Docker？从 Releases 下载 `XiaoaiJukebox-2.3.9.fpk`，在飞牛应用中心手动安装，启停升级交给飞牛管理。两版默认都使用 58092；改用不同端口可并行运行，但不要同时控制同一台音箱。
 
 ## 它是怎么跑的
 
@@ -179,7 +179,7 @@ JB_CONFIG=./config.json node server.js
 
 飞牛应用中心里点几下就装完，不碰命令行。**前提是应用中心里已经有 `Node.js v22`**（应用商店搜「Node.js」装上），否则安装时会提示缺依赖。
 
-1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.3.8.fpk`
+1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.3.9.fpk`
 2. 飞牛 Web 界面 → **应用中心** → 右上角「本地安装」→ 选这个 `.fpk`
 3. 向导里确认依赖（`Node.js v22`）→ 选存储卷（一般 `vol1`）→ 装完
 4. 桌面会出现「小爱点歌台」图标，**先别急着点开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
@@ -316,7 +316,7 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.3.8（2026-12-11）**：修复部分场景下的状态处理和界面显示问题，删除冗余代码与失效预览逻辑，完善回归测试并同步更新部署文档。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.3.9（2026-12-11）**：修复全新安装后无法设置管理员口令（严重），卸载时可选择「保留数据」或「删除全部数据」。
 
 ## 致谢
 
