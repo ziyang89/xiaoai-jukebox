@@ -1,5 +1,5 @@
 appname=XiaoaiJukebox
-version                    = 2.3.8
+version                    = 2.3.9
 display_name=小爱点歌台
 desc=局域网小爱音箱专属点歌台，把控制权交给所有人。<br>1. 手机扫码即点歌，无需安装 App，搜歌、排队、投票一气呵成；<br>2. 播过的歌自动存入 NAS，断网照样秒播，越用曲库越丰富；<br>3. 电视大屏显示正在播放与待播列表，客厅氛围感拉满；<br>4. 多人同时点歌，投票切歌防霸曲，队列公平透明，大家说了算。
 source=thirdparty
@@ -14,4 +14,4 @@ ctl_stop=true
 desktop_uidir=ui
 desktop_applaunchname=XiaoaiJukebox.Main
 disable_authorization_path=false
-changelog                  = 2.3.8：修复部分场景下的状态处理和界面显示问题；删除冗余代码与失效预览逻辑；完善回归测试并更新部署文档。
+changelog                  = 2.3.9：修复全新安装后无法设置管理员口令的问题（此前设置入口被误删，导致拿不到管理员权限、整台点歌台改不了设置）；现在打开设置即提示「首次使用：设置管理员口令」，输入并确认后立即生效。含 2.3.8 的状态处理与界面修复。

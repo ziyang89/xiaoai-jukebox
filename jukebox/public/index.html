@@ -1005,6 +1005,7 @@
         <div class="admin-login-card" id="adminLoginCard">
           <div class="device-card"><span style="font-size:20px">🔒</span><div class="info"><div class="name" id="adminLoginTitle">登录后解锁设置</div><div class="meta" id="adminLoginHint">登录后可修改在线音源、倒计时及曲库目录</div></div></div>
           <div class="admin-login-form" id="adminLoginForm"><input id="adminCardPin" type="password" inputmode="numeric" placeholder="管理员口令" autocomplete="current-password"><button class="btn sm" id="adminCardLogin" type="button">登录</button></div>
+          <div class="admin-login-form" id="adminPin2Row" style="display:none"><input id="adminCardPin2" type="password" inputmode="numeric" placeholder="再输一次确认" autocomplete="new-password"></div>
           <button class="btn ghost sm" id="adminCardLogout" type="button" style="display:none">退出管理员</button>
           <div class="msg" id="adminCardMsg" role="status"></div>
         </div>
@@ -2257,24 +2258,41 @@ $('btnSetup').onclick = () => {
   showSetup(true);
   if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
   paintAdmin();
+  refreshAdminStatus().then(() => paintAdmin());
   if (adminReady) loadSetupDirs();
 };
 $('btnSetupClose').onclick = closeSetup;
 $('adminCardLogin').onclick = async () => {
   const pin = $('adminCardPin').value.trim();
+  const pin2 = ($('adminCardPin2') || {}).value ? $('adminCardPin2').value.trim() : '';
   const msg = $('adminCardMsg');
-  if (!pin) { msg.textContent = '请输入管理员口令'; return; }
-  const btn = $('adminCardLogin'); btn.disabled = true; msg.textContent = '正在验证…';
+  const needSetup = adminConfigured === false;
+  if (!pin) { msg.textContent = needSetup ? '请设置管理员口令' : '请输入管理员口令'; return; }
+  if (needSetup) {
+    if (pin.length < 4) { msg.textContent = '口令至少 4 位'; return; }
+    if (pin !== pin2) { msg.textContent = '两次输入不一致'; return; }
+  }
+  const btn = $('adminCardLogin'); btn.disabled = true; msg.textContent = needSetup ? '正在设置…' : '正在验证…';
   try {
-    await post('/api/admin/verify', { pin });
-    adminPin = pin; adminReady = true; localStorage.setItem(ADMIN_KEY, pin); $('adminCardPin').value = '';
-    msg.textContent = '登录成功，设置修改权限已解锁'; paintAdmin();
+    if (needSetup) {
+      // 首次安装：这里才真正创建口令文件（服务端 /api/admin/setup）
+      await post('/api/admin/setup', { pin });
+      adminConfigured = true;
+    } else {
+      await post('/api/admin/verify', { pin });
+    }
+    adminPin = pin; adminReady = true; localStorage.setItem(ADMIN_KEY, pin);
+    $('adminCardPin').value = '';
+    if ($('adminCardPin2')) $('adminCardPin2').value = '';
+    msg.textContent = needSetup ? '管理员口令已设置，设置权限已解锁' : '登录成功，设置修改权限已解锁';
+    paintAdmin();
     if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
     await loadSetupDirs();
-  } catch (err) { msg.textContent = err.message || '管理员验证失败'; }
+  } catch (err) { msg.textContent = err.message || (needSetup ? '设置失败' : '管理员验证失败'); }
   finally { btn.disabled = false; }
 };
 $('adminCardPin').addEventListener('keydown', e => { if (e.key === 'Enter') $('adminCardLogin').click(); });
+$('adminCardPin2').addEventListener('keydown', e => { if (e.key === 'Enter') $('adminCardLogin').click(); });
 $('adminCardLogout').onclick = () => {
   neQrHide();
   adminPin = ''; adminReady = false; localStorage.removeItem(ADMIN_KEY);
@@ -2283,7 +2301,7 @@ $('adminCardLogout').onclick = () => {
   $('offMsg').textContent = ''; $('srcMsg').textContent = '';
   document.querySelectorAll('#amQQ,#amNE').forEach(el => el.style.display = 'none');
 };
-function openSetupLogin(){ showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = '请先在管理员卡片登录'; }
+function openSetupLogin(){ showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = adminConfigured === false ? '首次使用：请先在上面设置管理员口令' : '请先在管理员卡片登录'; }
 function closeSetup(){ neQrHide(); showSetup(false); }
 async function loadSetupDirs(){
   try {
@@ -2393,6 +2411,28 @@ const ADMIN_KEY = 'jb_admin_pin';
 let adminPin = localStorage.getItem(ADMIN_KEY) || '';
 let adminReady = false;
 if (adminPin) post('/api/admin/verify', { pin: adminPin }).then(() => { adminReady = true; paintAdmin(); }).catch(() => { adminPin = ''; localStorage.removeItem(ADMIN_KEY); adminReady = false; paintAdmin(); });
+refreshAdminStatus().then(() => paintAdmin());
+
+/**
+ * 管理员卡片有两种模式：还没设过口令（首次安装）时是「设置」，设过之后是「登录」。
+ * ----------------------------------------------------------------
+ * 为什么必须区分：v2.2.9 重构设置面板时把「设置管理员口令」的入口连同
+ * /api/admin/setup 的调用一起删掉了，只剩「登录」——新装没有口令，登录永远 403，
+ * 于是永远进不了管理员，整台点歌台都改不了设置。这里把设置模式补回来。
+ */
+let adminConfigured = null;
+async function refreshAdminStatus(){
+  try { const r = await api('/api/admin/status'); adminConfigured = !!r.configured; }
+  catch { adminConfigured = null; }
+  return adminConfigured;
+}
+function applyAdminMode(){
+  const needSetup = adminConfigured === false && !adminReady;
+  const row = $('adminPin2Row'); if (row) row.style.display = needSetup ? 'flex' : 'none';
+  const btn = $('adminCardLogin'); if (btn) btn.textContent = needSetup ? '设置并登录' : '登录';
+  const pin = $('adminCardPin');
+  if (pin) pin.placeholder = needSetup ? '设置管理员口令（至少 4 位）' : '管理员口令';
+}
 
 function paintAdmin(){
   const on = !!adminPin && adminReady;
@@ -2400,6 +2440,11 @@ function paintAdmin(){
   const badge = $('adminStatusBadge'); if (badge) { badge.textContent = on ? '已登录' : '未登录'; badge.style.color = on ? 'var(--ok)' : ''; }
   const title = $('adminLoginTitle'); if (title) title.textContent = on ? '管理员已登录' : '登录后解锁设置';
   const hint = $('adminLoginHint'); if (hint) hint.textContent = on ? '修改权限已解锁，可在此主动退出' : '登录后可修改在线音源、倒计时及曲库目录';
+  if (adminConfigured === false && !on) {
+    if (title) title.textContent = '首次使用：设置管理员口令';
+    if (hint) hint.textContent = '这台点歌台还没有管理员口令，设一个（至少 4 位）就能解锁全部设置';
+  }
+  applyAdminMode();
   const form = $('adminLoginForm'); if (form) form.style.display = on ? 'none' : 'flex';
   const logout = $('adminCardLogout'); if (logout) logout.style.display = on ? '' : 'inline-flex';
   document.querySelectorAll('#offOn,#offStart,#offEnd,#offSave,#srcRows input,#srcRows #srcSave,#libDirAdd input,#libDirAdd button,#libDirs button[data-edit],#libDirs button[data-di],[data-d],#btnLibRescan,#btnLibCovers').forEach(el => { el.disabled = !on; });
