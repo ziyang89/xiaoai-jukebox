@@ -14,4 +14,4 @@ ctl_stop=true
 desktop_uidir=ui
 desktop_applaunchname=XiaoaiJukebox.Main
 disable_authorization_path=false
-changelog                  = 2.3.11：修复外接硬盘目录不可用（盘没插、卷没挂上、只读）时应用无法启动的问题；其他一些必现的 bug 修复。2.3.10：修复偶现封面图无法自动获取的问题；其他一些必现的 bug 修复。2.3.9：修复全新安装后无法设置管理员口令；卸载时可选「保留数据」（默认）或「删除全部数据」，授权的音乐目录里原始歌曲不会被删除。
+changelog                  = 2.3.11：修复外接硬盘目录不可用（盘没插、卷没挂上、只读）时应用无法启动的问题；其他一些必现的 bug 修复。
