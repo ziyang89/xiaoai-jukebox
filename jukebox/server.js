@@ -2920,6 +2920,8 @@ async function ensureTranscoded(key, srcFile, ext, target) {
 
 /** 最近一次查询授权目录的结果，供设置页展示原因（不再静默失败） */
 let lastAuthRefresh = { at: 0, ok: false, error: '', count: 0 };
+/** 最近一次建策略时被跳过的授权目录（飞牛给了、但本机不可用：盘没挂上 / 不在 /volN 下 / 已删除） */
+let lastAuthSkips = [];
 
 /**
  * 查询 fnOS 当前授权给本应用的目录（应用共享授权）。
@@ -3001,6 +3003,7 @@ async function refreshAuthorizedDirs({ quiet = true } = {}) {
 
   // 逐个试建，某个目录已不存在/不在卷内就跳过，不影响其余授权
   const built = createFilePolicySafe(merged, { fnos: process.env.JB_SECURE_FILES === '1' });
+  lastAuthSkips = built.skipped;
   for (const sk of built.skipped) log('warn', `忽略不可用的授权目录：${sk.root}（${sk.error}）`);
   if (!built.roots.length) return false;
   FILE_POLICY = built.policy;
@@ -7934,6 +7937,8 @@ async function handle(req, res) {
       }),
       // 查询授权目录失败时把原因带回去，别再静默失败
       authorizedError: lastAuthRefresh.error || '',
+      // 飞牛给了授权、但本机建策略时被跳过的目录（盘没挂上 / 不在 /volN 下）
+      skipped: lastAuthSkips || [],
       authorizedAt: lastAuthRefresh.at || 0,
       // 系统启动应用时注入的授权路径（空 = 应用启动后还没重新加载过）
       envAuthorized: process.env.TRIM_DATA_ACCESSIBLE_PATHS || '',
@@ -7963,14 +7968,57 @@ async function handle(req, res) {
 
     // 保存前先刷新授权：刚在应用设置里授权的目录，这一次保存就能过
     await refreshAuthorizedDirs();
+    const checkAll = () => {
+      const dir = FILE_POLICY.check(newMusicDir, { directory: true });
+      const extra = dirs.map((d) => FILE_POLICY.check(d, { directory: true }));
+      return { dir, extra };
+    };
+    let checked;
     try {
-      newMusicDir = FILE_POLICY.check(newMusicDir, { directory: true });
-      for (let i = 0; i < dirs.length; i++) dirs[i] = FILE_POLICY.check(dirs[i], { directory: true });
-    } catch (e) {
-      return send(res, 403, {
-        error: '目录未获授权：' + e.message + '。请到「应用设置 → 授权目录」添加该目录，然后回到本页再点保存即可（无需重启应用）。',
-      });
+      checked = checkAll();
+    } catch (firstErr) {
+      // 飞牛的「可访问目录」授权有时是异步生效的（尤其外接存储刚插上）：
+      // 隔一会儿再问一次系统，别让用户以为是自己点错了
+      await sleep(800);
+      await refreshAuthorizedDirs();
+      try {
+        checked = checkAll();
+      } catch (e) {
+        // 目录本身存在、也能访问 → 不是"没授权"，而是系统还没把授权同步给本应用。
+        // 注意：不要断言"必须重启"——普通目录在每次保存时都会重新查一次授权，通常直接生效；
+        // 只有刚插上的外接盘 / 刚点的授权，网关那边可能还没落库，等一会儿或重启一次应用才会同步。
+        let existsAndReadable = false;
+        const probe = (p) => {
+          try {
+            const st = fs.statSync(p);
+            fs.accessSync(p, fs.constants.R_OK);
+            return st.isDirectory();
+          } catch { return false; }
+        };
+        existsAndReadable = probe(newMusicDir) || dirs.some((d) => probe(d));
+        // 飞牛给了这个授权，但我们建策略时把它跳过了？把跳过原因直接摊给用户（盘没挂上 / 路径不在 /volN 下）
+        const skippedReason = (target) => {
+          const t = path.resolve(String(target));
+          const hit = (lastAuthSkips || []).find((sk) => {
+            const r = path.resolve(String(sk.root));
+            return t === r || t.startsWith(r + path.sep);
+          });
+          return hit ? hit.error : '';
+        };
+        const skipWhy = skippedReason(newMusicDir) || dirs.map(skippedReason).find(Boolean) || '';
+        // 面向用户只说一句人话；真正的原因（ENOENT / 不在卷内）留给 skippedReason 字段和日志
+        const hint = existsAndReadable || skipWhy
+          ? '请确认磁盘已插好、目录已在「应用中心 → 设置 → 可访问文件」中授权，然后重启一次本应用再试。'
+          : '请先到「应用中心 → 设置 → 可访问文件」把该目录授权给本应用，再回来保存。';
+        return send(res, 403, {
+          error: '目录未获授权或暂不可用：' + hint,
+          needRestart: !!skipWhy || existsAndReadable,
+          skippedReason: skipWhy,
+        });
+      }
     }
+    newMusicDir = checked.dir;
+    for (let i = 0; i < dirs.length; i++) dirs[i] = checked.extra[i];
     CONFIG.musicDir = newMusicDir;
     CONFIG.extraMusicDirs = dirs.map(resolveDir)
       .filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
@@ -9100,6 +9148,7 @@ async function main() {
   // 以前一个目录失败就整体抛错、main() reject、进程退出 —— 表现就是「加了外接硬盘目录后应用起不来」。
   const built = createFilePolicySafe(policyRoots, { fnos: process.env.JB_SECURE_FILES === '1' });
   FILE_POLICY = built.policy;
+  lastAuthSkips = built.skipped;
   for (const s of built.skipped) log('warn', `曲库目录不可用，已跳过：${s.root}（${s.error}）`);
   // 环境变量里的授权目录可能不是最新的（管理员后来又在设置里加过），先问一次系统
   await refreshAuthorizedDirs({ quiet: false });

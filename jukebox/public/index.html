@@ -2020,7 +2020,7 @@ function renderAuthorizedDirs(dirs) {
   if (!list.length) {
     box.innerHTML = err
       ? `<span class="auth-hint">读取已授权目录失败：${esc(err)}。可点上方「🔄 重扫曲库目录」重试；`
-        + '仍不行请把这段提示发我排查。</span>'
+        + '仍不行请点「🔄 重扫曲库目录」，或重启一次本应用再试。</span>'
       : '<span class="auth-hint">还没有已授权目录：去「应用中心 → 设置 → 可访问文件」授权后刷新本页。</span>';
     return;
   }
@@ -2041,6 +2041,13 @@ function renderAuthorizedDirs(dirs) {
     box.insertAdjacentHTML('beforeend',
       `<span class="auth-hint">（另：${esc(err)}）</span>`);
   }
+  // 飞牛给了授权、但本机暂时用不了的目录：只提示"暂不可用"，具体原因留给日志/接口，
+  // 界面上不堆内部报错（用户看不懂，也没必要看）
+  const skipped = (dirs && dirs.skipped) || [];
+  for (const sk of skipped) {
+    box.insertAdjacentHTML('beforeend',
+      `<span class="auth-hint" style="color:#e8a33d">· ${esc(sk.root)} 暂不可用（确认磁盘已插好后重启本应用再试）</span>`);
+  }
 }
 
 async function saveDirs(payload) {
@@ -2052,7 +2059,7 @@ async function saveDirs(payload) {
     toast(`已保存，曲库共 ${r.count} 首`, 'ok');
     _libDirs = r.stats && r.stats.dirs ? r.stats.dirs : _libDirs;
     renderLibDirs(_libDirs);
-    renderAuthorizedDirs(_authorizedDirs);
+    await loadSetupDirs();   // 重新拉一次：顺带把「被跳过的授权目录」原因刷出来
     loadLibrary($('lq').value.trim());
   } catch (e) { toast('保存失败：' + e.message, 'err'); }
 }
@@ -2307,7 +2314,7 @@ async function loadSetupDirs(){
   try {
     const dirs = await api('/api/library/dirs', { headers: { 'x-admin-pin': adminPin } });
     renderLibDirs([dirs.musicDir, ...(dirs.extraMusicDirs || [])].filter(Boolean));
-    renderAuthorizedDirs(dirs.authorized || []);
+    renderAuthorizedDirs(dirs);
   } catch (e) { toast('读取曲库目录失败：' + e.message, 'err'); }
 }
 // ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------
