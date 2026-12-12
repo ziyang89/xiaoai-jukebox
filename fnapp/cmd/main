@@ -15,8 +15,8 @@ APP_JS="${TRIM_APPDEST}/server.js"
 # TRIM_PKGVAR  = 持久运行时数据（队列、曲库索引、mina session …）
 # TRIM_PKGETC  = 持久配置（config.json、runtime-config.json）
 # TRIM_DATA_ACCESSIBLE_PATHS = 用户在 fnOS 授权的目录，冒号分隔
-#   约定：第一段是音乐目录，其余忽略
-#   用户若未授权，回落到 TRIM_PKGVAR/music（应用自带空目录）
+#   仅当网页里还没保存过目录时，才拿「第一段」当默认下载目录（见下面的 HAS_CFG_MUSIC）
+#   用户若未授权且没保存过，回落到 TRIM_PKGVAR/music（应用自带空目录）
 
 export JB_DATA_DIR="${TRIM_PKGVAR}"
 export JB_CONFIG="${TRIM_PKGETC}/config.json"
@@ -26,8 +26,22 @@ export JB_SECURE_FILES=1
 mkdir -p "${TRIM_PKGVAR}/music"
 export JB_ALLOWED_MUSIC_DIRS="${TRIM_PKGVAR}/music${TRIM_DATA_ACCESSIBLE_PATHS:+:${TRIM_DATA_ACCESSIBLE_PATHS}}"
 
-# 音乐目录：取用户授权路径的第一段；没有授权则用内置空目录
-if [ -n "$TRIM_DATA_ACCESSIBLE_PATHS" ]; then
+# 音乐目录的默认值：
+#   ① 网页里保存过目录（config.json 有 musicDir）→ 一律以配置为准，**不要用授权列表覆盖**。
+#      以前这里无条件把「第一段授权目录」当下载目录，导致重启后网页上设的目录被顶掉，
+#      用户看到的就是「默认文件夹变成了授权的第一个文件夹」。
+#   ② 还没保存过（首次安装）→ 才拿第一段授权目录当默认下载目录，其余段当额外扫描目录。
+#   ③ 一个都没授权 → 用应用自带空目录。
+CFG_JSON="${TRIM_PKGETC}/config.json"
+HAS_CFG_MUSIC=0
+if [ -f "$CFG_JSON" ] && grep -q '"musicDir"[[:space:]]*:[[:space:]]*"' "$CFG_JSON" 2>/dev/null; then
+  HAS_CFG_MUSIC=1
+fi
+
+MUSIC_DIR=""
+if [ "$HAS_CFG_MUSIC" = "1" ]; then
+  : # 交给 config.json，环境变量不覆盖
+elif [ -n "$TRIM_DATA_ACCESSIBLE_PATHS" ]; then
   # 第一段作为主曲库（下载目录），其余段作为额外扫描目录
   MUSIC_DIR=$(echo "$TRIM_DATA_ACCESSIBLE_PATHS" | cut -d: -f1)
   EXTRA=$(echo "$TRIM_DATA_ACCESSIBLE_PATHS" | cut -d: -s -f2-)
@@ -38,7 +52,9 @@ else
   MUSIC_DIR="${TRIM_PKGVAR}/music"
   mkdir -p "$MUSIC_DIR"
 fi
-export JB_MUSIC_DIR="$MUSIC_DIR"
+if [ -n "$MUSIC_DIR" ]; then
+  export JB_MUSIC_DIR="$MUSIC_DIR"
+fi
 
 # 默认把内网 IP:端口 作为 publicBase（播放引擎推流用）
 # 用户可以在安装后通过 config.json 或环境变量手动覆盖

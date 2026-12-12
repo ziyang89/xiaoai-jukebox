@@ -24,7 +24,10 @@ const { createFilePolicy, createFilePolicySafe, createAudioSigner } = require('.
   assert.equal(isVolumePath('/vol1/1000/音乐'), true);
   assert.equal(isVolumePath('/vol2/@appdata/XiaoaiJukebox/music'), true);
   assert.equal(isVolumePath('/vol10/a'), true);
-  for (const bad of ['/volume-fake/music', '/vol/', '/vol0/a', '/vol01/a', '/etc/passwd', 'vol1/a', '']) {
+  // 外接存储实测挂载形态：/vol00/ADATA SP600/11（2026-12-12 真机截图确认）
+  assert.equal(isVolumePath('/vol00/ADATA SP600/11'), true);
+  assert.equal(isVolumePath('/vol00/'), true);
+  for (const bad of ['/volume-fake/music', '/vol/', '/vol0/a', '/vol01/a', '/vol000/a', '/etc/passwd', 'vol1/a', '']) {
     assert.equal(isVolumePath(bad), false, bad);
   }
   if (process.platform === 'linux') {

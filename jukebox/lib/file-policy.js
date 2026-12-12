@@ -4,12 +4,19 @@ const path = require('path');
 const crypto = require('crypto');
 
 /**
- * 是否落在真实存储卷内的子路径（`/vol1/...`）。
+ * 是否落在真实存储卷内的子路径。
  * 为什么用正则而不是 startsWith('/vol')：`/volume-fake/...` 也有 `/vol` 前缀，
  * 只看前缀等于放行任意伪造路径（飞牛开发者 FAQ 明确点名了这一条）。
+ *
+ * 两种合法形态（2026-12-12 真机确认）：
+ *   /vol1/…、/vol12/…  —— 内置存储池
+ *   /vol00/…           —— 外接存储（U 盘 / 移动硬盘），实测挂成
+ *                         `/vol00/ADATA SP600/11`，以前 `[1-9]` 把 `00` 挡掉了，
+ *                         表现为「已授权但暂不可用：授权目录必须位于实际存储卷内」
+ *   ⚠️ `/vol0/`、`/vol01/`、`/vol000/` 仍然拒绝：不是飞牛会用的形态。
  */
 function isVolumePath(p) {
-  return /^\/vol[1-9]\d*\//.test(String(p || ''));
+  return /^\/vol(?:00|[1-9]\d*)\//.test(String(p || ''));
 }
 
 function within(root, target) {
