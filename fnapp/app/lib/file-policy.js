@@ -46,6 +46,33 @@ function createFilePolicy(roots, { fnos = false } = {}) {
   return { check, allowed };
 }
 
+/**
+ * 容错版：逐个根目录试，坏掉的跳过并返回原因。
+ * 为什么需要它：外接硬盘拔了 / 卷没挂上 / 目录被取消授权时，realpathSync 会抛 ENOENT，
+ * 以前 createFilePolicy 一个根目录失败就整体抛错 —— 而启动流程里这个错误没人接，
+ * main() 直接 reject，进程退出，用户看到的就是「加了外接硬盘目录后应用起不来」。
+ * 启动流程改用这个版本：坏目录记一笔 warn 跳过，应用照常起来，插回去重启就恢复。
+ */
+function createFilePolicySafe(roots, { fnos = false } = {}) {
+  const ok = [];
+  const skipped = [];
+  for (const root of (roots || []).filter(Boolean)) {
+    try {
+      ok.push(createFilePolicy([root], { fnos }).allowed[0]);
+    } catch (e) {
+      skipped.push({ root: String(root), error: (e && e.message) || String(e) });
+    }
+  }
+  let policy;
+  try {
+    policy = createFilePolicy(ok, { fnos });
+  } catch {
+    // 一个都不可用时也给一个"什么都不放行"的策略，别让调用方拿到 undefined
+    policy = { check: () => { throw new Error('没有可用的授权目录'); }, allowed: [] };
+  }
+  return { policy, roots: ok, skipped };
+}
+
 function createAudioSigner() {
   const secret = crypto.randomBytes(32);
   const sign = (name, expiry) => crypto.createHmac('sha256', secret).update(`${name}\n${expiry}`).digest('hex');
@@ -61,4 +88,4 @@ function createAudioSigner() {
     },
   };
 }
-module.exports = { within, isVolumePath, createFilePolicy, createAudioSigner };
+module.exports = { within, isVolumePath, createFilePolicy, createFilePolicySafe, createAudioSigner };

@@ -3,7 +3,7 @@
 FROM node:22-alpine
 
 LABEL org.opencontainers.image.title="xiaoai-jukebox"
-LABEL org.opencontainers.image.version="2.3.10"
+LABEL org.opencontainers.image.version="2.3.11"
 LABEL org.opencontainers.image.description="局域网小爱音箱点歌台：搜索 / 队列 / 自动续播 / 无损直通与自动转码"
 
 # tzdata 让日志时间正确；ffmpeg 用于把音箱放不了的格式转成能放的

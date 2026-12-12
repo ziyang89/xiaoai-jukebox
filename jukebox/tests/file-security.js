@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { createFilePolicy, createAudioSigner } = require('../lib/file-policy');
+const { createFilePolicy, createFilePolicySafe, createAudioSigner } = require('../lib/file-policy');
 
 (async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jukebox-security-'));
@@ -31,6 +31,19 @@ const { createFilePolicy, createAudioSigner } = require('../lib/file-policy');
     assert.throws(() => createFilePolicy([music], { fnos: true }), /存储卷/, '非 /vol 目录在飞牛模式下应被拒绝');
   }
 
+  // 容错建策略：坏目录（外接盘没插 / 卷没挂上）只跳过，不连累其它目录 —— 启动流程靠它不崩
+  {
+    const missing = path.join(dir, 'usb-not-mounted');
+    const safe = createFilePolicySafe([missing, music]);
+    assert.equal(safe.roots.length, 1, '只保留可用目录');
+    assert.equal(safe.skipped.length, 1, '记录不可用目录');
+    assert.match(safe.skipped[0].error, /ENOENT|no such file/i);
+    assert.equal(safe.policy.check(path.join(music, 'track.mp3')), fs.realpathSync(path.join(music, 'track.mp3')));
+    const none = createFilePolicySafe([missing]);
+    assert.equal(none.policy.allowed.length, 0);
+    assert.throws(() => none.policy.check(music, { directory: true }), /授权目录/);
+  }
+
   // Windows junctions do not require symlink developer mode.
   fs.symlinkSync(outside, path.join(music, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => policy.check(path.join(music, 'link', 'outside.mp3')));
@@ -42,7 +55,12 @@ const { createFilePolicy, createAudioSigner } = require('../lib/file-policy');
   params.set('expires', '1'); assert(!signer.verify('track.mp3', params));
   const config = path.join(dir, 'config.json');
   const port = 58957;
-  fs.writeFileSync(config, JSON.stringify({ port, musicDir: music, dataDir: path.join(dir, 'data'), logLevel: 'error' }));
+  // 复现线上反馈：配置里留着一个「外接硬盘」目录，但盘已经拔了 —— 应用必须照样起来
+  const unplugged = path.join(dir, 'usb-unplugged', 'Music');
+  fs.writeFileSync(config, JSON.stringify({
+    port, musicDir: music, dataDir: path.join(dir, 'data'), logLevel: 'warn',
+    extraMusicDirs: [unplugged],
+  }));
   const child = spawn(process.execPath, [process.env.SECURITY_TEST_SERVER || path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, JB_CONFIG: config, JB_PORT: String(port), JB_ADMIN_PIN: 'security-test-pin', JB_ALLOWED_MUSIC_DIRS: music, JB_SECURE_FILES: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -56,6 +74,9 @@ const { createFilePolicy, createAudioSigner } = require('../lib/file-policy');
       await new Promise(r => setTimeout(r, 100));
     }
     assert(ready, logs);
+    assert.match(logs, /曲库目录不可用，已跳过|曲库目录暂不可用/, '启动日志应说明哪个目录失效');
+    const dirsResp = await (await fetch(base + '/api/library/dirs', { headers: { 'x-admin-pin': 'security-test-pin' } })).json();
+    assert(dirsResp.dirWarnings && dirsResp.dirWarnings.some((w) => w.includes('usb-unplugged')), '目录接口应回报失效目录');
     const post = (url, body, auth = false) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { 'x-admin-pin': 'security-test-pin' } : {}) }, body: JSON.stringify(body) });
     for (const url of ['/api/library/dirs', '/api/library/rescan', '/api/library/delete']) {
       assert.equal((await post(url, { musicDir: outside, key: 'anything' })).status, 403, url);

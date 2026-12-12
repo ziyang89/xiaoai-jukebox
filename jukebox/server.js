@@ -3000,17 +3000,10 @@ async function refreshAuthorizedDirs({ quiet = true } = {}) {
   if (!added.length) return false;
 
   // 逐个试建，某个目录已不存在/不在卷内就跳过，不影响其余授权
-  const roots = [];
-  for (const p of merged) {
-    try {
-      createFilePolicy([p], { fnos: process.env.JB_SECURE_FILES === '1' });
-      roots.push(p);
-    } catch {
-      log('warn', `忽略不可用的授权目录：${p}`);
-    }
-  }
-  if (!roots.length) return false;
-  FILE_POLICY = createFilePolicy(roots, { fnos: process.env.JB_SECURE_FILES === '1' });
+  const built = createFilePolicySafe(merged, { fnos: process.env.JB_SECURE_FILES === '1' });
+  for (const sk of built.skipped) log('warn', `忽略不可用的授权目录：${sk.root}（${sk.error}）`);
+  if (!built.roots.length) return false;
+  FILE_POLICY = built.policy;
   if (!quiet) log('info', `授权目录已刷新：新增 ${added.length} 个（${added.join(' | ')}）`);
   return true;
 }
@@ -7920,9 +7913,18 @@ async function handle(req, res) {
   if (p === '/api/library/dirs' && req.method === 'GET') {
     if (!requireAdmin(req, res, null)) return;
     await refreshAuthorizedDirs();
+    // 配置里存在、但当前用不了的目录（外接盘没插 / 被取消授权）：把原因直接带给管理员
+    const dirWarnings = [];
+    const probe = (d, label) => {
+      try { FILE_POLICY.check(d, { directory: true }); }
+      catch (e) { dirWarnings.push(`${label}不可用：${d}（${e.message}）`); }
+    };
+    if (CONFIG.musicDir) probe(CONFIG.musicDir, '下载目录');
+    for (const d of CONFIG.extraMusicDirs || []) probe(d, '曲库目录');
     return send(res, 200, {
       musicDir: CONFIG.musicDir,
       extraMusicDirs: CONFIG.extraMusicDirs || [],
+      dirWarnings,
       // 当前应用已获授权的全部目录，前端直接列出来给管理员点选。
       // 过滤掉应用自己的数据目录（如 mp3cache）：它也在策略里，但不是音乐目录，列出来纯属干扰
       authorized: ((FILE_POLICY && FILE_POLICY.allowed) || []).filter((d) => {
@@ -9056,7 +9058,7 @@ async function handle(req, res) {
 // ---------------------------------------------------------------- 启动
 
 let CONFIG;
-const { createFilePolicy, createAudioSigner } = require('./lib/file-policy');
+const { createFilePolicy, createFilePolicySafe, createAudioSigner } = require('./lib/file-policy');
 let FILE_POLICY;
 const AUDIO_SIGNER = createAudioSigner();
 function audioUrl(name) {
@@ -9081,28 +9083,67 @@ async function main() {
     .map(resolveDir).filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
   state.cfg = CONFIG;
 
-  await fsp.mkdir(CONFIG.musicDir, { recursive: true });
-  await fsp.mkdir(CONFIG.dataDir, { recursive: true });
+  // 目录可能还不存在，先尽量建出来；但建不出来（外接盘没挂上 / 只读 / 无权限）绝不能挡住启动。
+  // 以前这两行是裸的 await：外接硬盘拔掉后 /volN 不存在，mkdir 抛 EROFS/ENOENT，
+  // main() reject、进程退出 —— 飞牛里就是「应用无法启动」，重启也一样。
+  for (const d of [CONFIG.musicDir, CONFIG.dataDir]) {
+    try {
+      await fsp.mkdir(d, { recursive: true });
+    } catch (e) {
+      log('warn', `目录无法创建，先跳过：${d}（${e.message}）`);
+    }
+  }
   const policyRoots = process.env.JB_ALLOWED_MUSIC_DIRS
     ? process.env.JB_ALLOWED_MUSIC_DIRS.split(path.delimiter).filter(Boolean)
     : [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])];
-  FILE_POLICY = createFilePolicy(policyRoots, { fnos: process.env.JB_SECURE_FILES === '1' });
+  // ⚠️ 这里必须容错：外接硬盘拔掉 / 卷没挂上时 realpathSync 会抛 ENOENT，
+  // 以前一个目录失败就整体抛错、main() reject、进程退出 —— 表现就是「加了外接硬盘目录后应用起不来」。
+  const built = createFilePolicySafe(policyRoots, { fnos: process.env.JB_SECURE_FILES === '1' });
+  FILE_POLICY = built.policy;
+  for (const s of built.skipped) log('warn', `曲库目录不可用，已跳过：${s.root}（${s.error}）`);
   // 环境变量里的授权目录可能不是最新的（管理员后来又在设置里加过），先问一次系统
   await refreshAuthorizedDirs({ quiet: false });
 
   try {
     CONFIG.musicDir = FILE_POLICY.check(CONFIG.musicDir, { directory: true });
   } catch (e) {
-    // 原目录被取消授权：回落到第一个可用授权目录，别让应用直接起不来
+    // 原目录被取消授权 / 盘没插：回落到第一个可用授权目录，别让应用直接起不来
     const fallback = (FILE_POLICY.allowed || [])[0];
-    if (!fallback) throw e;
-    log('warn', `曲库目录不可用（${e.message}），回落到 ${fallback}`);
-    CONFIG.musicDir = fallback;
+    if (fallback) {
+      log('warn', `曲库目录不可用（${e.message}），回落到 ${fallback}`);
+      CONFIG.musicDir = fallback;
+    } else {
+      // 一个可用目录都没有：退到应用自己的数据目录里，保证服务能起来（曲库先空着）
+      const rescue = path.join(CONFIG.dataDir, 'music');
+      try {
+        await fsp.mkdir(rescue, { recursive: true });
+        const rb = createFilePolicySafe([rescue], { fnos: process.env.JB_SECURE_FILES === '1' });
+        if (rb.policy.allowed.length) {
+          FILE_POLICY = rb.policy;
+          CONFIG.musicDir = rescue;
+          log('warn', `没有可用的曲库目录（${e.message}），暂用 ${rescue}`);
+        } else {
+          CONFIG.musicDir = rescue;
+          log('error', `没有可用的曲库目录（${e.message}），曲库将为空`);
+        }
+      } catch (e2) {
+        log('error', `准备临时曲库目录失败：${e2.message}（曲库将为空）`);
+      }
+    }
   }
-  CONFIG.extraMusicDirs = CONFIG.extraMusicDirs.filter(dir => {
-    try { FILE_POLICY.check(dir, { directory: true }); return true; }
-    catch { log('warn', '忽略未授权曲库目录'); return false; }
-  });
+  // 额外目录不再从内存里删掉：路径失效只是"这次扫不到"，删掉会让索引里的 rootIdx 错位
+  // （曲库里几百首会串到别的目录上）。失效原因在扫描和 /api/library/dirs 里体现。
+  for (const dir of CONFIG.extraMusicDirs) {
+    try { FILE_POLICY.check(dir, { directory: true }); }
+    catch (e) { log('warn', `曲库目录暂不可用：${dir}（${e.message}）`); }
+  }
+
+  // 最终选定的曲库目录（可能是兜底目录）再确保存在一次，失败也不影响启动
+  try {
+    await fsp.mkdir(CONFIG.musicDir, { recursive: true });
+  } catch (e) {
+    log('warn', `曲库目录不可写：${CONFIG.musicDir}（${e.message}）`);
+  }
 
   // 转码缓存目录是应用自己的目录，也得在文件策略里，否则推流会被策略拦下
   try {
@@ -9125,7 +9166,12 @@ async function main() {
   if (FFMPEG.ok) log('info', `ffmpeg 可用（${FFMPEG.version}）`);
   else log('warn', '本机没有 ffmpeg：非 mp3 的曲目可能无法在音箱上播放');
 
-  await scanLocalLibrary();
+  // 扫描只是填充曲库，失败了也要把服务起起来（否则用户只能看到"应用未启动"）
+  try {
+    await scanLocalLibrary();
+  } catch (e) {
+    log('error', `扫描曲库失败，继续启动：${e.message}`);
+  }
   await restore();
   // 扫描时内存队列还是空的，这里把上一步记下的 key 变更补到刚恢复的队列上
   if (pendingKeyRemap.size) {
