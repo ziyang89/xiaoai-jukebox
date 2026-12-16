@@ -5,7 +5,7 @@
  * 需求原话：「待播放的歌曲都没了的时候就自动随机播放已缓存的音乐」。
  *
  * 这里要证伪的几件事（每条都能被"没实现"的版本打回原形）：
- *   ① 队列空 + 没人点歌 → 自己开始放，且**只放本地曲库**（音源 mock 零请求）
+ *   ① 启动后保持安静；明确启动随机电台后才起播，且**只放本地曲库**（音源 mock 零请求）
  *   ② 连续播不会两首挨着重样（最近 N 首轮转）
  *   ③ 管理员「停止」要真的停得住（电台不能被 5 秒静默期一过就自己接上）
  *   ④ 有人点歌 = 停止意图结束，播完那一轮电台恢复兜底
@@ -57,6 +57,10 @@ const j = async (url, opt) => {
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
   return d;
+};
+const postJson = async (url, body) => {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  return { status: r.status, data: await r.json().catch(() => ({})) };
 };
 const post = (url, body) =>
   j(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -121,6 +125,10 @@ async function main() {
   fs.mkdirSync(path.join(RUN_DIR, 'music'), { recursive: true });
   fs.mkdirSync(path.join(RUN_DIR, 'data'), { recursive: true });
   makeFakeMp3(path.join(RUN_DIR, 'music'), 6);
+  fs.writeFileSync(path.join(RUN_DIR, 'data', 'queue.json'), JSON.stringify({
+    queue: [{ qid: 'restored-at-startup', source: 'qq', id: 'startup-test-song', name: '重启前留下的待播歌曲', artist: '测试', requester: '测试', status: 'pending' }],
+    history: [],
+  }));
 
   const cfg = {
     port: APP_PORT,
@@ -187,14 +195,24 @@ async function main() {
     }, { label: '服务就绪 + 曲库扫描完成', timeout: 30000 });
     check('曲库扫描到 6 首（>8KB 的假 mp3）', boot.library.count === 6, `count=${boot.library.count}`);
 
-    // ---------- ① 没人点歌 → 自己开始放
-    console.log('\n[4/5] ① 队列空自动起播');
+    // ---------- ① 重启后静音；用户明确启动电台后才开始放
+    console.log('\n[4/5] ① 启动后保持安静；明确启动随机电台后才起播');
     const st0 = await state();
     check('★ /api/state 暴露 radio 段', !!st0.radio && st0.radio.on === true, JSON.stringify(st0.radio));
     check('★ 开关默认开、曲库 6 首、当前可接上', st0.radio.available === true && st0.radio.libCount === 6,
       `available=${st0.radio.available} lib=${st0.radio.libCount}`);
 
-    const first = await waitFor(currentTrack, { label: '自动起播', timeout: 20000 });
+    await sleep(1200);
+    check('启动后不自动起播', (await state()).current === null);
+    const restored = await state();
+    check('重启前的待播队列保留但不自动播放', restored.queue.length === 1 && restored.queue[0].name === '重启前留下的待播歌曲', JSON.stringify(restored.queue));
+    const blocked = await postJson(`${APP}/api/radio/play`, {});
+    check('有恢复队列时随机播放按钮被拒绝', blocked.status === 409 && (await state()).current === null);
+    await post(`${APP}/api/clear`, { pin: PIN });
+    const beforeRadio = (await post(`${APP}/api/admin/radio`, { pin: PIN })).radio;
+    const startRadio = await postJson(`${APP}/api/radio/play`, {});
+    check('手动随机播放不改常驻电台设置', startRadio.status === 200 && startRadio.data.ok && (await post(`${APP}/api/admin/radio`, { pin: PIN })).radio.on === beforeRadio.on);
+    const first = await waitFor(currentTrack, { label: '点击随机电台后起播', timeout: 20000 });
     check('★ 没人点歌也自己开始播了', !!first, first && `${first.name} / ${first.artist}`);
     check('★ 标记为随机电台（前端据此显示标签）', first.radio === true, `radio=${first.radio}`);
     check('★ 走的是本地曲库，不是音源', first.source === 'local', `source=${first.source}`);

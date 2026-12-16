@@ -253,6 +253,11 @@
   .vbtn.voted{background:rgba(94,234,212,.16);border-color:rgba(94,234,212,.45);color:#bff5ea}
   .vbtn.stop{border-color:var(--line);background:transparent;color:var(--tx2)}
   .vbtn.stop:hover{background:rgba(255,255,255,.08);color:var(--tx);box-shadow:none}
+  .radioPlayBtn{margin-top:12px;border:1px solid rgba(94,234,212,.35);background:rgba(94,234,212,.10);color:var(--acc);
+    border-radius:12px;padding:9px 15px;font-size:12.5px;font-weight:700;cursor:pointer;transition:background .16s,transform .12s}
+  .radioPlayBtn:hover{background:rgba(94,234,212,.18)}
+  .radioPlayBtn:active{transform:scale(.97)}
+  .radioPlayBtn:disabled{opacity:.55;cursor:wait}
 
   /* 空态 */
   .empty{
@@ -1826,13 +1831,15 @@ async function refresh(){
     $('nowIdle').style.display = '';
     $('nowLive').style.display = 'none';
     // 有电台兜底时"现在没有在播放"只是一瞬间的事，别让用户以为坏了
-    const picking = r.on !== false && !r.paused && r.libCount > 0;
+    const picking = r.on !== false && !r.paused && !r.waitingForUser && r.libCount > 0;
     $('idleHead').textContent = picking ? '马上就来' : '现在没有在播放';
     $('idleTip').textContent = r.on === false
       ? '去左边搜一首，点「＋」就会开始'
-      : (r.paused
+        : (r.waitingForUser
+          ? '随机电台已就绪，点下方按钮开始播放'
+          : (r.paused
         ? ((d.stop && d.stop.by ? `刚才 ${d.stop.by} 按了停止` : '随机电台暂停中') + ' —— 点一首歌就会恢复')
-        : (r.libCount ? '随机电台正在挑下一首…' : 'NAS 曲库还是空的，先点几首攒起来'));
+        : (r.libCount ? '随机电台正在挑下一首…' : 'NAS 曲库还是空的，先点几首攒起来')));
   }
 
   // 播放列表
@@ -1844,18 +1851,34 @@ async function refresh(){
     // 这一句很关键：否则用户看到"队列空了"会以为坏了，其实是电台在接手。
     const why = cooling
       ? `音源正在限流，约 ${d.cooldownLeftSec} 秒后自动恢复`
-      : (d.notice ? esc(d.notice.text)
-        : (r.available ? `队列播空就会自动随机播放 NAS 曲库（${r.libCount} 首），想听什么直接点也一样优先`
-          : (r.on === false ? '随机电台已关闭，队列播完就停'
-            : (r.paused ? '随机电台暂停中 —— 点一首歌就会恢复'
-              : (r.libCount ? '' : 'NAS 曲库还是空的，点几首歌攒起来就会自动循环了')))));
+       : (d.notice ? esc(d.notice.text)
+         : (r.waitingForUser ? `NAS 曲库有 ${r.libCount} 首，点击下方按钮开始随机播放`
+           : (r.available ? `队列播空就会自动随机播放 NAS 曲库（${r.libCount} 首），想听什么直接点也一样优先`
+           : (r.on === false ? '随机电台已关闭，队列播完就停'
+             : (r.paused ? '随机电台暂停中 —— 点一首歌就会恢复'
+               : (r.libCount ? '' : 'NAS 曲库还是空的，点几首歌攒起来就会自动循环了'))))));
     const ico = cooling ? '⏳' : (r.available ? '🎲' : '🎧');
-    const head = r.available && !cooling ? '队列空了，随机电台接手' : '播放列表暂时是空的';
-    paintQueueHtml(why
-      ? `<div class="empty"><span class="ico">${ico}</span>${head}
-           <div style="margin-top:7px;font-size:12.5px;color:var(--tx3);line-height:1.55">${why}</div>
-         </div>`
-      : `<div class="empty"><span class="ico">${ico}</span>还没人点歌，搜一首吧</div>`);
+     const canStartRadio = !cooling && r.libCount > 0 && !d.sleep?.hold;
+     const head = '播放列表暂时是空的';
+     paintQueueHtml(why
+       ? `<div class="empty"><span class="ico">${ico}</span>${head}
+            <div style="margin-top:7px;font-size:12.5px;color:var(--tx3);line-height:1.55">${why}</div>
+            ${canStartRadio ? '<button class="radioPlayBtn" id="btnRadioPlay">▶ 随机电台播放</button>' : ''}
+          </div>`
+       : `<div class="empty"><span class="ico">${ico}</span>还没人点歌，搜一首吧${canStartRadio ? '<button class="radioPlayBtn" id="btnRadioPlay">▶ 随机电台播放</button>' : ''}</div>`);
+     const radioBtn = $('btnRadioPlay');
+     if (radioBtn) radioBtn.onclick = async () => {
+       radioBtn.disabled = true;
+       radioBtn.textContent = '正在启动…';
+       try {
+         await post('/api/radio/play', {});
+         toast('随机电台开始播放', 'ok');
+       } catch (e) {
+         toast(e.message, 'err');
+         radioBtn.disabled = false;
+         radioBtn.textContent = '▶ 随机电台播放';
+       }
+     };
   } else {
     paintQueueHtml(d.queue.map((q, i) => {
       const retrying = q.status === 'pending' && q.tries > 0;

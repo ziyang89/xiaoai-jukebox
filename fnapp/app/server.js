@@ -31,7 +31,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.3.10';
+const VERSION = '2.3.12';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -4065,6 +4065,7 @@ function radioAvailable() {
 function radioStatus() {
   return {
     on: state.cfg.autoRadio !== false,
+    waitingForUser: !!state.startupHold,
     paused: state.radioPaused,
     available: radioAvailable(),
     libCount: LIB.size,
@@ -4213,6 +4214,7 @@ function clearSleepHold(reason = '') {
   state.sleepHold = false;
   state.radioPaused = false; // 电台跟着恢复，否则队列空了还是哑的
   state.stopping = false;
+  state.startupHold = false;
   state.notice = null;
   log('info', `⏵ 解除定时关闭的按住${reason ? `（${reason}）` : ''}`);
   setTimeout(() => tick(), 200);
@@ -5558,6 +5560,7 @@ const state = {
   expectedEnd: 0,   // 预估结束时刻（兜底）
   tickBusy: false,
   probeBusy: false, // 诊断推流进行中（此时调度让路）
+  startupHold: true,
   stopping: false,  // 「停止」后的短暂静默期：不许调度器立刻又推流
   lastStop: null,   // 最近一次停止 { by, at, cleared }（全场都能停，页面据此显示"谁停的"）
   obs: null,        // 当前曲目的"播放状态观测"（每次推流重置）
@@ -6481,6 +6484,7 @@ async function tick() {
     return;
   }
   if (state.sleepHold) return; // 已经按定时关过了：不许自动续播，等人点歌 / 点「继续播放」
+  if (state.startupHold) return; // 更新/重启后等待用户操作，不自动起播
   if (state.tickBusy) return;
   if (state.probeBusy) return; // 诊断推流期间不要调度，避免互相干扰
   if (state.stopping) return;  // 管理员刚按了「停止」，这轮别急着续播
@@ -6530,11 +6534,14 @@ async function tick() {
     pruneLiveAudioStreams();
     // 重推确认按音频长连接判定，与状态接口无关，所以必须在查状态之前、每次 tick 都跑
     confirmStallRepush();
+    const observedCurrent = state.current;
     let st = null;
     try {
       st = parseStatus(await ENGINE.status());
+      if (state.current !== observedCurrent) return;
       // 插件每 ~5.7s 会清空一次播放器缓存回 idle/0/0；读一次备用通道把假 idle 补回来
       st = await guardIdleBlip(st, state.current);
+      if (state.current !== observedCurrent) return;
       // 原始读数只作诊断留档：它含 idle 闪烁与上一首的残留值，**不发布给前端**
       state.lastRaw = {
         state: (st.raw && st.raw.state) || '',
@@ -6553,6 +6560,8 @@ async function tick() {
       log('debug', `状态查询失败：${e.message}`);
     }
 
+    // 状态请求期间可能已切歌或停止，旧曲目的结果不能再用于当前播放。
+    if (state.current !== observedCurrent) return;
     if (st) {
       const cur = state.current;
       const measuredSec = cur.duration || 0;
@@ -8083,6 +8092,7 @@ async function handle(req, res) {
       if (!ok) return send(res, 503, { error: `播放未就绪：${state.engineErr}` });
     }
     const item = enqueue(song, b.requester);
+    state.startupHold = false;
     // 有人主动点歌 → 撤掉管理员「停止」之后的静默期（新点歌优先，别让它干等）
     state.stopping = false;
     // 有真人点歌 = 「停止」的意图已经过去了；播完这一轮随机电台可以继续兜底
@@ -8305,7 +8315,11 @@ async function handle(req, res) {
     if (typeof b.on === 'boolean') {
       await saveRuntimeConfig({ autoRadio: b.on });
       state.cfg.autoRadio = b.on; // 立即生效，不必重启
-      if (b.on) state.radioPaused = false;
+      if (b.on) {
+        state.radioPaused = false;
+        state.startupHold = false;
+        setTimeout(() => tick().catch(() => {}), 0);
+      }
       log('info', `随机电台已${b.on ? '开启' : '关闭'}`);
     }
     if (b.skip) {
@@ -8317,6 +8331,24 @@ async function handle(req, res) {
       }
     }
     return send(res, 200, { ok: true, radio: radioStatus() });
+  }
+
+  // 队列空时，任何人可明确点击一次随机电台；不修改管理员持久开关。
+  if (p === '/api/radio/play' && req.method === 'POST') {
+    await readBody(req);
+    if (state.current || state.queue.some((q) => q.status !== 'failed')) {
+      return send(res, 409, { error: '播放列表已有歌曲，请先播放完或清空队列' });
+    }
+    if (!LIB.size) return send(res, 409, { error: 'NAS 曲库还是空的，先添加几首歌曲' });
+    if (state.tickBusy || state.probeBusy || state.stopping || state.sleepHold) {
+      return send(res, 409, { error: '当前播放控制不可用，请稍后再试' });
+    }
+    state.startupHold = false;
+    state.radioPaused = false;
+    state.cfg.autoRadio = true; // 仅本次启动的随机播放，不写入 runtime-config
+    setTimeout(() => tick().catch(() => {}), 0);
+    log('info', '用户手动启动随机电台');
+    return send(res, 200, { ok: true });
   }
 
   /**
