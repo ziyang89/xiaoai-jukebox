@@ -28,8 +28,6 @@ export JB_ALLOWED_MUSIC_DIRS="${TRIM_PKGVAR}/music${TRIM_DATA_ACCESSIBLE_PATHS:+
 
 # 音乐目录的默认值：
 #   ① 网页里保存过目录（config.json 有 musicDir）→ 一律以配置为准，**不要用授权列表覆盖**。
-#      以前这里无条件把「第一段授权目录」当下载目录，导致重启后网页上设的目录被顶掉，
-#      用户看到的就是「默认文件夹变成了授权的第一个文件夹」。
 #   ② 还没保存过（首次安装）→ 才拿第一段授权目录当默认下载目录，其余段当额外扫描目录。
 #   ③ 一个都没授权 → 用应用自带空目录。
 CFG_JSON="${TRIM_PKGETC}/config.json"

@@ -8,11 +8,9 @@ const crypto = require('crypto');
  * 为什么用正则而不是 startsWith('/vol')：`/volume-fake/...` 也有 `/vol` 前缀，
  * 只看前缀等于放行任意伪造路径（飞牛开发者 FAQ 明确点名了这一条）。
  *
- * 两种合法形态（2026-12-12 真机确认）：
+ * 两种合法形态：
  *   /vol1/…、/vol12/…  —— 内置存储池
- *   /vol00/…           —— 外接存储（U 盘 / 移动硬盘），实测挂成
- *                         `/vol00/ADATA SP600/11`，以前 `[1-9]` 把 `00` 挡掉了，
- *                         表现为「已授权但暂不可用：授权目录必须位于实际存储卷内」
+ *   /vol00/…           —— 外接存储（U 盘 / 移动硬盘），如 `/vol00/ADATA SP600/11`
  *   ⚠️ `/vol0/`、`/vol01/`、`/vol000/` 仍然拒绝：不是飞牛会用的形态。
  */
 function isVolumePath(p) {
@@ -55,10 +53,7 @@ function createFilePolicy(roots, { fnos = false } = {}) {
 
 /**
  * 容错版：逐个根目录试，坏掉的跳过并返回原因。
- * 为什么需要它：外接硬盘拔了 / 卷没挂上 / 目录被取消授权时，realpathSync 会抛 ENOENT，
- * 以前 createFilePolicy 一个根目录失败就整体抛错 —— 而启动流程里这个错误没人接，
- * main() 直接 reject，进程退出，用户看到的就是「加了外接硬盘目录后应用起不来」。
- * 启动流程改用这个版本：坏目录记一笔 warn 跳过，应用照常起来，插回去重启就恢复。
+ * 启动流程使用：外接盘拔掉 / 卷没挂上 / 取消授权时，坏目录记一笔 warn 跳过，应用照常起来。
  */
 function createFilePolicySafe(roots, { fnos = false } = {}) {
   const ok = [];

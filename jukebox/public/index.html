@@ -1344,8 +1344,6 @@ function paintVote(vote, online){
   const total = v.votes || 0;
   const need = v.need || 1;
 
-  // 底栏已移除（2026-11-04）：票数只在「正在播放」卡片的投票条上显示
-
   // 正在播放卡片里的投票条
   const txt = $('voteTxt');
   const who = $('voteWho');
@@ -1358,7 +1356,7 @@ function paintVote(vote, online){
     setText(who, '');
   } else {
     const left = Math.max(0, need - total);
-    // 两套措辞宽度差 33px：以前 need<=1 单独一套，在线人数一抖 need 1↔2 → 红色按钮左右横跳 32px
+    // 两套措辞宽度差 33px：need 1↔2 抖动会让按钮左右横跳，不能按 need<=1 切换措辞
     setHtml(txt, left
       ? `切歌还差 <b>${left}</b> 票（${total}/${need}）`
       : `票数已够（${total}/${need}）`);
@@ -1702,9 +1700,8 @@ let LAST = null;
 
 /**
  * 待播放列表只在「内容真的变了」时才重建 DOM。
- * 原因：refresh() 每 2 秒跑一次，原来不管有没有变化都 innerHTML 整块重写 ——
- * 每次重写都会把鼠标悬停的高亮、页面上选中的文字一起抹掉，
- * 于是光标停在哪一行、那一行就每 2 秒闪一下（11-04 用户反馈"会闪动"）。
+ * 原因：refresh() 每 2 秒跑一次，若无变化也 innerHTML 整块重写，
+ * 会抹掉鼠标悬停高亮和选中文字，光标停在哪一行那一行就每 2 秒闪一下。
  */
 let queueHtmlCache = '';
 function paintQueueHtml(html){
@@ -2414,7 +2411,7 @@ $('btnSetupWizard').onclick = () => {
 };
 
 // ---------- 队列控制 ----------
-// 「清空」仅限管理员（2026-11-04 收回）：按钮平时不显示，解锁后才出现，服务端还要再验一次口令。
+// 「清空」仅限管理员：按钮平时不显示，解锁后才出现，服务端还要再验一次口令。
 $('btnClear').onclick = async () => {
   if (!adminReady) { openSetupLogin(); return; }
 
@@ -2704,7 +2701,7 @@ $('btnStop').onclick = async () => {
   }
 };
 
-// ---------- 音量（右上角下拉面板，底栏那条 2026-11-04 已移除） ----------
+// ---------- 音量（右上角下拉面板） ----------
 const vol = $('vol');
 const volPop = $('volPop');
 let volTimer = null;
@@ -3186,7 +3183,7 @@ window.addEventListener('focus', () => live());
   /* ---------- 命令面板 ---------- */
   function isOpen() { return !!(pal && pal.classList.contains('show')); }
 
-  // 曲库面板的展开/收起：原来由 btnLibToggle 自己管，这里改成「切到曲库页」
+  // 曲库面板的展开/收起：切到曲库页时展开
   function setLib(on) {
     var cur = false;
     try { cur = !!libOpen; } catch (e) { return; }

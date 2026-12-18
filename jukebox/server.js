@@ -12,9 +12,8 @@
  *   ⑤ 自动续播       轮询播放状态 + 时长兜底，播完自动切下一首
  *   ⑥ 手机端 H5      /public/index.html
  *
- * 关键设计约束（来自音源实测报告）：
- *   · 在线直链只有约 25 分钟寿命 → 绝不复用直链，只复用已下载的音频文件
- *   · 取链成功率约 62.5% → 单源失败重试 3 次 + 多源降级
+ * 约束：
+ *   · 在线直链寿命短 → 不复用直链，只复用已下载的音频文件
  *   · HTTP 200 ≠ 可用 → 下载后必须用 magic bytes 校验音频真伪
  */
 
@@ -31,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.3.13';
+const VERSION = '2.3.14';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -122,28 +121,13 @@ const DEFAULT_CONFIG = {
   },
 
   /**
-   * 音源：**只有自建 QQ 源**。
+   * 多在线音源调度参数：多家并发搜，谁先给出「能播的完整音频」用谁。
+   *   QQ     自有会员 cookie（最稳，320k）
+   *   酷狗/酷我/咪咕 公开接口（免登录，128k 居多）
+   *   网易云 公开接口（免登录，128k，outer/url 302 取链）
    *
-   * 2026-10-29 起彻底移除了 GD Studio 聚合源（`music-api.gdstudio.xyz`）——
-   * 它整天挂 nginx 503 + Cloudflare Challenge，把它的冷却扩散到整条降级链，
-   * 结果连健康的 QQ 源都被连坐（"点一首没一首"）。既然只有 `qq` 一个源能用，
-   * 就不要再留着"多一层保险"的幻觉：留着只会在每次失败时白烧请求。
-   *
-   * 想再看它是不是活了，用 `node tests/probe-gd.js`（独立探测脚本，不参与点歌链路）。
-   */
-  /**
-   * 多在线音源的调度参数（2026-12-07 加，参照 madrays/trackferry 的思路）
-   * ------------------------------------------------------------
-   * 四家并发搜，谁先拿到「能播的完整音频」用谁：
-   *   QQ  自有会员 cookie（最稳，320k）
-   *   酷狗 公开接口（免登录，128k 居多）
-   *   酷我 公开接口（免登录，320k/128k，会员歌会给 11 秒试听片段）
-   *   咪咕 公开接口（免登录，128k，VIP 歌直接给 cannotCode）
-   *   网易云 公开接口（免登录，128k，outer/url 302 取链；VIP 歌 404/提示音，靠探测拒掉）
-   *
-   * ⚠️ **取到链接不算数，一律先探测再推给音箱**：
-   *    平台会（a）给试听片段（b）给别的曲子的地址（c）给 m4a/flac。
-   *    探测做三件事：拉 128KB 头 → 自己算 MP3 时长 → 时长不足原曲 85% 判片段。
+   * ⚠️ 取到链接不算数，一律先探测再推给音箱：
+   *    拉 128KB 头 → 算 MP3 时长 → 时长不足原曲 85% 判片段。
    */
   online: {
     /** 顺序 = 优先级：第一名在最前，换源时按这个顺序往后试 */
@@ -285,9 +269,7 @@ const DEFAULT_CONFIG = {
   minPlaySec: 12,
   /**
    * 单曲超时兜底：超过"真实时长 + 该秒数"仍未报结束则强制切歌。
-   * 原来 25s，真机表现为"放完了要等半分钟才切"；现在 decideEnd 有「挂钟判尾」这条
-   * 正向规则（真实时长 + 6s），兜底只需要覆盖"位置数据全程不可信"的极端情况，
-   * 因此收到 12s —— 既不会干等，也留够起播缓冲的余量。
+   * 正常情况下由 decideEnd 的「挂钟判尾」处理，这里只兜底位置数据全程不可信的极端情况。
    */
   overtimeGraceSec: 12,
   /** 队列中预下载的曲目数（预热，减少等待） */
@@ -447,8 +429,7 @@ function loadConfig() {
   // 放在最后：环境变量优先级最高（想用 env 顶掉文件里的值就走这里）
   if (process.env.JB_ADMIN_PIN) cfg.adminPin = process.env.JB_ADMIN_PIN;
 
-  // 老配置清洗：GD 时代的 `netease` / `joox` … 已随 GD 一起移除，留着会误导排查。
-  // 2026-12-07 起我们**自己**加了酷狗/酷我/咪咕/网易云四个源，所以只认这五家。
+  // 只认这五个在线音源，配置里的其它值一律丢弃
   const KNOWN_SOURCES = ['qq', 'kugou', 'kuwo', 'migu', 'netease'];
   const pickSources = (v) =>
     (Array.isArray(v) ? v : [])
@@ -591,11 +572,10 @@ function permanentError(msg) {
 }
 
 /**
- * 搜索（**多在线音源**：QQ + 酷狗 + 酷我 + 咪咕 并发）
+ * 搜索（多在线音源并发：QQ + 酷狗 + 酷我 + 咪咕）
  * ------------------------------------------------------------
- * 2026-12-07 之前这里只有 QQ：它的搜索免费且不限次数，所以"直接问它就行"。
- * 但只有一家 = 一次风控就全网搜不到。现在四家并发、各自 3.2 秒超时，
- * 合成一份去重后的列表（同一首歌只显示一条，其它源挂在 `alts` 里备换源）。
+ * 各家并发、各自超时，合成一份去重后的列表
+ * （同一首歌只显示一条，其它源挂在 `alts` 里备换源）。
  *
  * ⚠️ QQ 凭据没配时**跳过 QQ**，而不是让整次搜索抛错 —— 另外三家不需要任何登录。
  */
@@ -618,7 +598,7 @@ async function search(keyword, count = CONFIG.searchCount) {
 /**
  * 取直链（**多源**：先问这首歌原本所属的源，不行再按配置顺序换源）
  * ------------------------------------------------------------
- * 2026-12-07 改成多源之后，这里只负责"派活"：
+ * 这里只负责"派活"：
  *   ① 队列条目自带源内 ID（`source`+`id`）→ 先问这个源，命中就不用再搜一次；
  *   ② 这个源取不到（会员/片段/风控）→ 按 `online.order` 依次换源；
  *   ③ QQ 走它自己那套 `resolveQqOnly()`（含"换同歌手另一版本"），其余源走
@@ -732,25 +712,15 @@ function pickBest(candidates, want) {
 
 // ---------------------------------------------------------------- 多在线音源（酷狗 / 酷我 / 咪咕）
 /**
- * 为什么加这三家（2026-12-07）
- * ------------------------------------------------------------
- * 原来只有 QQ 一家。它音质最好（320k），但有两个硬伤：
- *   ① 会员曲要靠你自己的 cookie，cookie 一过期整条路就断；
- *   ② 一被风控（`blockedLeftSec`）就"点一首没一首"，没有任何兜底。
- *
- * 思路照 madrays/trackferry 抄：**四家并发搜、谁先给出能播的完整音频用谁**。
- * 这三家的公开接口都免登录、免密钥，所以永远有一条路是通的。
- *
- * 但免费接口给的东西不可信，必须探测才能用：
- *   · 酷我 会员歌会给 **11 秒试听片段**，`data.duration` 也老老实实写 11；
- *   · 酷我 某些 rid 用 `br=320kmp3` 会回**另一首歌的 128k 地址**；
- *   · 咪咕 VIP 歌直接 `cannotCode`；酷狗付费歌 `error=需要付费` + 空 url；
- *   · 任一家都可能突然给 m4a/flac（音箱只吃 mp3）。
- * 所以取到链接后一律 `probeAudioUrl()`：拉 128KB 头 → 自己解 MP3 帧算时长 →
- * 时长不足原曲 85%（`minFullShare`）判片段 → 通过才推给音箱。
- *
- * 判死的会记 12 小时（`songDead`），只记**确定性**失败（付费/无版权/片段/非 mp3），
- * 超时和 5xx 不记 —— 那多半是网络抖动，记了会把好源也拖黑。
+ * 多家公开接口并发兜底：QQ 会员曲依赖 cookie、被风控就断，其余几家免登录。
+ * 免费接口给的链接不可信，必须探测才能用：
+ *   · 酷我 会员歌会给 11 秒试听片段，data.duration 也写 11；
+ *   · 酷我 某些 rid 用 br=320kmp3 会回另一首歌的 128k 地址；
+ *   · 咪咕 VIP 歌直接 cannotCode；酷狗付费歌 error=需要付费 + 空 url；
+ *   · 任一家都可能给 m4a/flac（音箱只吃 mp3）。
+ * 所以取到链接后一律 probeAudioUrl()：拉 128KB 头 → 解 MP3 帧算时长 →
+ * 不足原曲 85%（minFullShare）判片段 → 通过才推给音箱。
+ * 判死记 12 小时（songDead），只记确定性失败（付费/无版权/片段/非 mp3）。
  */
 
 const ONLINE_UA =
@@ -969,8 +939,8 @@ async function kuwoResolve(item) {
     }
     const bit = Number(dd.bitrate) || 0;
     const dur = Number(dd.duration) || 0;
-    // ⚠️ 实测（2026-12-07）：某些 rid 走 320k 档会回「bitrate=1 + 11 秒」，
-    //    而且 url 其实是**另一首歌**的 128k 地址。这种档位直接跳过换 128k 再试。
+    // ⚠️ 某些 rid 走 320k 档会回「bitrate=1 + 11 秒」，url 是另一首歌的 128k 地址。
+    //    这种档位直接跳过换 128k 再试。
     if (bit === 1 && dur && dur < 30 && br === '320kmp3') {
       last = `320k 档返回异常（${Math.round(dur)}s）`;
       continue;
@@ -1511,7 +1481,7 @@ function mergeOnline(groups, kw) {
 
 /**
  * 四家并发搜（各自超时，互不连坐），合并去重后按「对不对得上」排序。
- * 一家挂了只影响自己 —— 这是跟以前"整条降级链连坐"最大的区别。
+ * 一家挂了只影响自己。
  */
 async function searchOnline(kw, count) {
   const cfg = onlineCfg();
@@ -1740,11 +1710,7 @@ function qqGate(fn) {
  * 打 musics.fcg（签名）。`allowAnonymous` 决定要不要强制账号。
  * ------------------------------------------------------------
  * 搜索 / 歌手热歌这类**只读公开数据**的接口，请求里本来就不带 Cookie：
- * 实测（2026-12-11）不带 cookie、不登录，连打 8 次全部 code=0、每首都有 album.mid。
- * 所以封面回填、搜歌根本不需要「有效 cookie」，更不需要会员。
- * 以前这里一刀切要求 qqConfigured()，结果没配账号的机器上：
- * 每首歌立即抛「未配置 QQ 音乐账号」→ 连续 6 首失败 → 前端显示「疑似被限流」，
- * 把「没配置」误报成「限流」，白折腾半天。
+ * 不带 cookie、不登录也能正常返回，所以封面回填、搜歌不需要「有效 cookie」。
  * 只有取链（vkey 要 authst / uin）才真的需要账号，那条路走默认（false）。
  */
 async function qqFcg(payload, timeoutMs = 12000, { allowAnonymous = false } = {}) {
@@ -1789,7 +1755,7 @@ async function qqFcg(payload, timeoutMs = 12000, { allowAnonymous = false } = {}
 /**
  * QQ 的 c.y.qq.com 老接口（**免签名**）
  * ------------------------------------------------------------
- * 2026-10-29 实测（`node tests/probe-qq-extra.js`，真机、不猜）：
+ * 免签名接口：
  *   ① `/soso/fcgi-bin/client_search_cp`     搜索 —— 免签名、免 cookie，
  *      返回 songmid / media_mid / interval / albummid / pay.payplay，够我们拼歌单
  *   ② `/splcloud/fcgi-bin/smartbox_new.fcg` 搜索建议 —— 免签名、免 cookie
@@ -1913,8 +1879,7 @@ async function qqSearch(keyword, count = CONFIG.searchCount) {
       signedErr = new Error(`QQ 搜索失败（code ${json.code}）`);
     } else {
       let list = json?.req_1?.data?.body?.song?.list || [];
-      // ⚠️ 2026-11-11：code:0 + 空列表是 QQ 的「温柔限流」，不是这首歌不存在。
-      // 以前直接 return []，用户看到的就是「偶尔搜不到、过一会儿又好了」。
+      // ⚠️ code:0 + 空列表是 QQ 的「温柔限流」，不是这首歌不存在。
       // 650ms 后重问一次；仍空再落到下面的免签名通道（不同域名）。
       if (!list.length) {
         await sleep(650);
@@ -2064,7 +2029,7 @@ async function qqResolve(song) {
  * ------------------------------------------------------------
  * QQ 曲库里**同一首歌常挂多个授权版本**，会员/付费状态是按版本算的：
  * 原版可能 `result=104003`（要绿钻或付费音乐包），但同歌手的另一版（Live / AIR / 重制）
- * 可能是免费直链。实测 2026-10-29：陈奕迅《K歌之王》原版 104003，
+ * 可能是免费直链。例如陈奕迅《K歌之王》原版 104003，
  * 而他的《K歌之王 AIR》正常出 320k 直链。
  *
  * 严格的换版规则（**绝不换翻唱**）：
@@ -2237,7 +2202,7 @@ async function qqSelfTest(keyword = '晴天 周杰伦') {
  * 也就是"昨天还好好的，今天会员歌全都下不了"。手工从浏览器抠 cookie 每次都要折腾，
  * 所以做成扫码：手机 QQ 扫一下，直接换出新的 `qm_keyst`。
  *
- * 🔑 核心发现（2026-10-23 真机验证）：**`qm_keyst` 就是 `p_skey`**。
+ * 🔑 核心发现：**`qm_keyst` 就是 `p_skey`**。
  *    走标准 QQ 网页扫码即可，不必逆向 QQ 音乐自己的登录协议。
  *
  * ⚠️ 最大的坑：`u1` 有**白名单**，只放行 `https://graph.qq.com/oauth2.0/login_jump`。
@@ -2579,10 +2544,8 @@ function mp3DurationSec(b, totalBytes, base) {
 /**
  * flac：读 STREAMINFO 里的总采样数 ÷ 采样率
  * ------------------------------------------------------------
- * ⚠️ 2026-10-29 修：total_samples 是 **36 位**，起始位置在 `b[21]` 的低 4 位，
- * 高 32 位在 `b[22..25]`。老代码写成 `(b[20] & 0x0f) * 2^32 + readUInt32BE(21)`，
- * 整体错位 1 字节 —— `b[20]` 的低 4 位装的是「声道数 + 位深高位」，不是采样数高位。
- * 结果算出来的时长正好放大 1000 倍左右（334s → 334784s）。
+ * ⚠️ total_samples 是 **36 位**，起始位置在 `b[21]` 的低 4 位，高 32 位在 `b[22..25]`。
+ * `b[20]` 的低 4 位装的是「声道数 + 位深高位」，不是采样数高位，别写错位。
  * 曲库一直没有 flac 文件，所以这个 bug 一直没暴露；一旦有 flac 入册，
  * 时长离谱会让 decideEnd() 永远判不到尾部，歌就一直不切。
  *
@@ -2634,10 +2597,8 @@ function probeDurationSec(buf, totalBytes, ext, base) {
 /**
  * 读文件头探测真实时长（秒），失败返回 0
  * ------------------------------------------------------------
- * ⚠️ 2026-11-05 修：原来是"死读 256KB 再找首帧"。曲库批量转码时用 `-c:v copy`
- * 原样搬了 FLAC 的大封面，ID3v2 标签最大 2.7MB（实测 22 首 > 1MB、6 首 > 2MB），
- * 首帧整个落在读取窗口之外 → 129 首时长恒为 0，界面上显示 `--:--`，
- * 连带兜底切歌只能按估算值算。光把窗口放大到 1MB 也只能救回 107 首。
+ * ⚠️ 不能固定死读 256KB 找首帧：转码后的 FLAC 可能带超大封面（ID3v2 标签最大 2.7MB），
+ * 首帧会落在读取窗口之外，时长恒为 0、界面显示 `--:--`。
  * 现在改成两级读取：先读 16KB 拿到标签长度，标签比窗口大就**直接 seek 到标签末尾**
  * 再读 64KB。不管标签多大都能探到，且单曲最坏只读 80KB。
  */
@@ -3670,7 +3631,7 @@ async function serveLocalCover(res, key, allowBackfill = false) {
   if (!rec || !rec.file) return send(res, 404, { error: 'no cover' });
   try { FILE_POLICY.check(rec.file); } catch { return send(res, 403, { error: '文件不在授权目录内' }); }
   const dir = path.join(CONFIG.dataDir, 'covers');
-  // ① 之前抽出来的封面文件（最快）
+  // ① 已抽出的封面文件（最快）
   for (const e of ['jpg', 'png', 'webp', 'gif']) {
     try {
       const buf = await fsp.readFile(path.join(dir, `${key}.${e}`));
@@ -3879,8 +3840,7 @@ function runCoverFill({ limit = 0, gapMs = 2500, force = false } = {}) {
         if (coverFill.done % 20 === 0) saveLibraryIndex();
 
         // 连续 6 首搜不到 → 先停下，别把整个曲库都跑成"没封面"。
-        // ⚠️ 这里以前一律写"疑似被限流"，把「没配置账号」「通道 500」也扣成限流，
-        //    实际排查时反而误导；现在把真实原因（lastErr）带上，没错误才算疑似限流。
+        // ⚠️ 把真实原因（lastErr）带上：没配置账号 / 通道 500 不能被扣成"疑似被限流"。
         if (streakMiss >= 6) {
           const why = coverFill.lastErr ? `最后错误：${coverFill.lastErr}` : 'QQ/网易云都返回空结果（疑似限流）';
           coverFill.abortReason = `连续 ${streakMiss} 首没拿到封面（${why}），已暂停，剩下的下次再补`;
@@ -4149,8 +4109,7 @@ function sleepTimedOut() {
 }
 
 /**
- * 多时段定时（2026-11-04 用户要求：「中午 12 点和下午 18 点各关一次，可以循环」）。
- * ats = ['12:00','18:00']；老数据只有 at，自动当成长度 1 的数组读。
+ * 多时段定时：ats = ['12:00','18:00']；老数据只有 at 时自动当作单元素数组。
  */
 function normalizeAts(list) {
   const out = [];
@@ -4392,7 +4351,6 @@ async function deleteLocal(key) {
  * 而且会在 `rename(tmp → dest)` 上撞车报 `ENOENT: rename .part`。
  *
  * 修法：按 qid 把并发下载合并成**同一个 Promise**，后来者直接复用。
- * （本机实测 2026-10-29 日志里 "开始下载/下载完成" 每首都成对出现，就是这个原因）
  */
 const dlInflight = new Map(); // qid -> Promise
 
@@ -5294,9 +5252,7 @@ function resetPlaybackObservation() {
   state.disp = makeDisplayStatus();
   state.lastStatus = null;
   state.lastRaw = null;
-  // 2026-11-12 收敛：以下全局量过去从不跨曲清理。minaGuard.lastGoodPos / graceUntil
-  // 会把上一首的进度带进新曲（直接参与 guardIdleBlip 补回），expectedEnd 会在切歌后
-  // 继续指向旧曲的兜底时刻。统一在这里清，所有调用点（起播/停止/重推/队列空/切歌）自动生效。
+  // 以下全局量跨曲必须清空：minaGuard 的进度/宽限期、expectedEnd 等不能带到下一首。
   // 注意：cur.stuckRetries / lastStallPushAt / stallPushPendingAt 属于重推状态，故意不清。
   state.expectedEnd = 0;
   state.lastVerdict = null;
@@ -5310,9 +5266,8 @@ function resetPlaybackObservation() {
 }
 
 /**
- * 唯一的超时兜底算法（2026-11-12 收敛）：起播时刻 + 实测时长 + 宽限。
- * 重推会重置 cur.startedAt，公式不变；以前 4 处各写一套，语义随场景漂移。
- * 两个特例仍直接赋值（语义不同，不是「算时长」）：重推确认窗口、重推失败提前兜底。
+ * 唯一的超时兜底算法：起播时刻 + 实测时长 + 宽限。
+ * 重推会重置 cur.startedAt；两个特例直接赋值：重推确认窗口、重推失败提前兜底。
  */
 function expectedEndFor(cur) {
   const dur = Number(cur && cur.duration) || 240;
@@ -5324,23 +5279,15 @@ function expectedEndFor(cur) {
 /**
  * 把接口的**原始状态**平滑成**可以给用户看的进度**。
  * ------------------------------------------------------------------
- * 为什么需要它（2026-10-16 / 10-17 两次真机问题，都是这台设备的假数据造成的）：
+ * 为什么需要它（这台设备的假数据）：
+ *   ① idle 闪烁：播放中大约每 7 秒闪一次 `{state:"idle", position:0, duration:0}`；
+ *   ② 残留值：刚推流时 `position` 是上一首的，而且还会继续往前爬一两秒。
  *
- *   ① idle 闪烁：播放中大约每 7 秒闪一次 `{state:"idle", position:0, duration:0}`。
- *      照单全收 → 进度条掉到 0、时间显示 `--:--`，下一次轮询又弹回 → **来回跳**。
- *   ② 残留值：刚推流时 `position` 是**上一首的**（实测 92.37）。
- *   ③ ⚠️ 最阴的一种：那个残留值**还会继续往前走一两秒**
- *      （实测 190 → 202，是上一首的流还没断干净），然后才切成新流的真实进度（12 → 18 …）。
- *      它"在动"，所以 `sawProgress` 骗得过；又比真值大，所以「只增不减」会把它当基准粘死
- *      → 界面上的时间**卡住不动**（用户 10-17 报的"时间不动了"，实测卡在 211.7 而真值是 78.5）。
- *
- * 四条规则（全部只影响**展示**，不参与"是否播完"的判定 —— 那个用 decideEnd 的原始数据）：
- *   ① **挂钟校准**：进度不可能超过"这首歌已经播了多久"。80 秒前才开始播，就不可能已经播到 3:32。
- *      —— 这是唯一能治住 ③ 的办法（它比 sawProgress 可靠：假值动得再欢也超不过挂钟）。
- *   ② 没亲眼见过进度向前推进（`obs.sawProgress` 为假）之前，任何绝对值都不可信 → 发布 0；
+ * 四条规则（只影响展示，不参与「是否播完」判定 —— 那个用 decideEnd 的原始数据）：
+ *   ① 挂钟校准：进度不可能超过"这首歌已经播了多久"；
+ *   ② 没见过进度向前推进（`obs.sawProgress` 为假）之前，任何绝对值都不可信 → 发布 0；
  *   ③ 整份读数全零（pos≈0 且 dur≈0）时，连续次数没到 `blipHold` 就沿用上一次的进度；
- *   ④ 同一首曲子内进度只增不减，但**必须能自愈**：大幅回退时若看到新基准自己在往上走，
- *      连续两次就认它 —— 保证任何情况下最多卡 2 个轮询，绝不会永久冻结。
+ *   ④ 同一首曲子内进度只增不减，大幅回退若看到新基准往上走，连续两次就认它。
  *
  * @param {object} st    parseStatus() 的结果
  * @param {object} ctx   { key, disp, obs, blipHold, leadSec, elapsedMs }
@@ -5427,18 +5374,7 @@ function smoothDisplayStatus(st, ctx) {
 /**
  * 判定"当前曲目是否该切下一首"。
  * ------------------------------------------------------------
- * 2026-10-16 真机实测拿到的原始状态：
- *
- *   { state:"paused", is_playing:false, position:92.37, duration:319.112, ... }   ← 刚推流时
- *   { state:"paused", is_playing:false, position:92.37,  duration:319.112 }       ← 3 次都不动
- *   { state:"idle",   is_playing:false, position:0,      duration:0       }       ← 播放中也会偶发闪一下
- *   { state:"paused", is_playing:false, position:5.868,  duration:319.112 }       ← 才真正开始播
- *
- * 结论：这台设备的 `is_playing` **恒定 false**（插件播放器与 MiNA 推流解耦），
- * 且刚推流时 `position` 是**上一首的残留值**。
- * 旧逻辑 `is_playing===false && position>0` 在第一次轮询就成立 → 刚点歌就切歌。
- *
- * 所以现在的判定只认**正向证据**：
+ * 状态接口会返回残留的上一首进度、偶发 idle 闪烁，所以判定只认**正向证据**：
  *   ① 必须亲眼看到 position **向前推进**过（sawProgress），否则说明数据是残留/冻结的，一律不采信；
  *   ② 任何自动切歌都要等过 minPlayMs（新推的曲子不可能几秒就播完）；
  *   ③ 只有「进度走到尾部（接口时长或实测时长）」或「确实卡住」才算结束。
@@ -5454,7 +5390,6 @@ function decideEnd(st, ctx) {
     frozenCount: prev.frozenCount || 0,
     idleCount: prev.idleCount || 0,
     // 连续「音箱回报没在播」的轮数（不管接口有没有带回残留的 position/duration）。
-    // 2026-12-18：用于识别「小爱语音停止播放」这类外部停播，见 tick() 里 detectExternalStop 注释。
     notPlayingCount: st.playing === true ? 0 : (prev.notPlayingCount || 0) + 1,
     progPos: prev.progPos || 0, // 亲眼看到的最高进度
     polls: prev.polls || 0,
@@ -5465,7 +5400,7 @@ function decideEnd(st, ctx) {
   const elapsed = ctx.elapsedMs;
   const measured = Number(ctx.measuredSec) || 0;
 
-  // ---- 读数归属校验（2026-11-12 收敛）----
+  // ---- 读数归属校验 ----
   // 本曲才播了 elapsed 秒，进度不可能超过 elapsed + 起播缓冲。推流瞬间引擎会返回
   // 上一首的残留进度（还会往前爬 1~2s），过去它被写进 progPos，把「已播到 85%」的
   // 门槛从起播第 1 秒就顶满 —— 11-12《奔跑》194s 只播 54s 被切就是这么来的。
@@ -5534,14 +5469,8 @@ function decideEnd(st, ctx) {
     // 经 /mina/status 补回或按挂钟续算的读数不是设备实测值，不能套用 4 次的激进阈值
     const frozenLimit = st.playing === true && !st.minaRecovered ? 4 : 20;
     if (obs.frozenCount >= frozenLimit && pos > 5) reasons.push(`连续 ${obs.frozenCount} 次进度不动`);
-    /**
-     * 2026-11-12 收敛：删除「流已停止（连续 idle）」判尾分支。
-     * 它是历次提前切歌的唯一来源（11-12 当天 4 次触发、3 次误切：处处吻 -88s /
-     * 奔跑 -141s / 谪仙 -37s）。根因是它信任 progPos，而推流瞬间引擎返回的上一首
-     * 残留进度会把它顶到 85% 以上；10-29 把 50% 提到 85% 只调分母，治不了。
-     * 歌尾读不到状态由上面的挂钟判尾接住；中段断流交给 maybeRecoverStalled 重推
-     * 或 expectedEnd 超时兜底。idleCount 从此只服务「是否重推」，不再参与「是否播完」。
-     */
+    // 结束判定只认正向证据（进度到尾部 / 卡住不动 / 挂钟判尾）；
+    // 「连续 idle」不参与切歌，idleCount 只用于「是否重推 / 外部停播」。
   }
   return { ended: reasons.length > 0, reason: reasons.join(' + '), obs, pos, dur, measured, elapsedMs: elapsed };
 }
@@ -5716,8 +5645,7 @@ function queueSnapshot() {
     // 给用户看的提示（正在重试 / 最终失败）
     notice: state.notice,
     /**
-     * @deprecated GD 音源已移除（2026-10-29），冷却机制随之删除，此字段恒为 0。
-     * 保留是为了不打断旧前端（它用它判断要不要显示"限流中"横幅）。
+     * @deprecated 兼容旧前端的字段，恒为 0。
      */
     cooldownLeftSec: 0,
     /** 队列里那首歌还要等几秒才会自动重试 */
@@ -5956,8 +5884,7 @@ async function skip(reason = '手动跳过') {
  *   切歌 = 跳过这首，接着播下一首；
  *   停止 = 真的别放了：立刻停声 + 清空队列（否则调度器 2 秒后就又续上了）。
  *
- * 2026-10-21 起任何人都能按（`POST /api/stop`，不需要口令）；
- * 管理员那条 `/api/admin/stop` 仍然保留，语义完全一致，只是带口令、写给脚本/老前端用。
+ * 任何人都能按（`POST /api/stop`，不需要口令）；`/api/admin/stop` 是给脚本用的带口令入口。
  */
 async function stopPlayback(reason = '有人按了停止', opts = {}) {
   const cur = state.current;
@@ -6610,9 +6537,8 @@ async function tick() {
       };
 
       // ---- 小爱语音「停止播放」：音箱端自己停了，不要和它抢控制权 ----
-      // 2026-12-18 用户报：说「小爱同学，停止播放」后音乐确实停了，但过一会又自己响了。
-      // 原因是外部停播和「卡顿」在状态接口上都表现为持续非 playing，老逻辑 24s 后按卡顿
-      // 重推（从 0 再来一遍），或者等到超时兜底切下一首 / 随机电台接上 —— 听感就是语音指令失效。
+      // 外部停播和「卡顿」在状态接口上都表现为持续非 playing：若不处理，24s 后会被按卡顿
+      // 重推，或等到超时兜底自动切下一首 / 随机电台接上。
       // 判据：① 本曲真播过（sawProgress，避免起播失败误判）② 连续 EXTERNAL_STOP_POLLS 轮
       //       playing=false ③ 离曲尾还远（自然播完交给 decideEnd / 超时兜底）。
       // 处理方式与页面上的「停止」一致：清队列 + 按住电台，点一首新歌即可恢复。
@@ -6691,7 +6617,7 @@ async function tick() {
         return;
       }
 
-      // ---- 播放停滞自愈（2026-11-02 加）
+      // ---- 播放停滞自愈
       if (await maybeRecoverStalled(cur, verdict, total)) return;
     }
 
@@ -6712,12 +6638,8 @@ async function tick() {
 /**
  * 播放停滞自愈：连续读不到状态 → 主动重推一次
  * ============================================================
- * 为什么需要（2026-11-02 用户报「播放会卡顿」）：
- *   小爱音箱是**长连接流式**拉流（实测一次 HTTP 连接持续 201 秒 = 整首歌），
- *   连接一旦断掉，声音就停了；而引擎对「真停了」和「读不到」都只回 `idle/0/0`，
- *   我们分不出差别 —— 原来的处理是干等「实测时长 + 12s」超时才切歌，
- *   用户听到的就是"放一半没声了，等半天才换下一首"。
- * 实测证据：16:07 那首 327s 的歌在 84s 处被误判播完，之后 4 分钟连续 64 次 idle。
+ * 长连接一旦断掉声音就停，而引擎对「真停了」和「读不到」都只回 idle/0/0；
+ * 若不重推，只能干等超时切歌。
  *
  * 判定条件（三个同时满足才动手，避免误伤）：
  *   ① 连续 12 次（约 24 秒）全零读数  ② 已经真的播过 5 秒以上（不是起播失败）
@@ -6741,10 +6663,9 @@ const STALL_CONFIRM_MS = 20000;
 let lastStallSkipLogAt = 0;   // 活流拦截的日志节流
 let lastBlindSkipLogAt = 0;   // 状态盲区拦截的日志节流（两条路径互不遮蔽）
 
-// ---------------------------------------------------------------- 假 idle 复核（2026-11-09）
+// ---------------------------------------------------------------- 假 idle 复核
 /**
  * /player/status 是插件的「播放器缓存」，实测每 ~5.7 秒被清空一次，回 idle/0/0。
- * 老代码把这种假 idle 当成「流已停止」，攒够 3 次就提前切歌（11-09《晴天》270s 在 197s 被切掉）。
  * 这里用宽限期兜住假 idle：拿到真实读数后 8s 内再次全零时，按挂钟把进度续上。
  */
 /** 三个阈值可用 env 覆盖，便于端到端测试快跑；生产走默认值 */
@@ -6807,8 +6728,8 @@ async function guardIdleBlip(st, cur) {
   }
   if (!cur || !state.playing) return st;
   const playedMs = Date.now() - (cur.startedAt || Date.now());
-  // 2026-11-12：跨曲清理后 lastGoodPos 会归零，不能再拿它当「是否见过真实读数」的判据
-  // （否则起播后连续全零时永远不 probe）。起播 8s + minaSaysPlaying 的时长约束已经够。
+  // 不能拿 lastGoodPos 当「是否见过真实读数」的判据（跨曲清理后它会归零），
+  // 否则起播后连续全零时永远不 probe。起播 8s 的时长约束已经够。
   if (playedMs < minaCfg('MIN_PLAY_MS', 8000)) return st;
 
   // 刚确认过「假 idle」→ 宽限期内不再打米家云，按挂钟把进度续上。
@@ -6917,11 +6838,9 @@ function rememberDirectFailure(ext, codec) {
 /**
  * 直通播放失败 → 自动降级转 mp3 重推一次
  * ============================================================
- * 为什么需要（2026-12-10 用户报「Colors - Prince.m4a 推进音箱没声音」）：
- *   音箱把整个文件拉完（`/audio/` 连接关闭、字节 100% 送达），但播放位置一动不动。
- *   这不是断流，是**解码不了**：容器能读、编码不支持（m4a 里可能是 ALAC）。
- *   而现有的停滞自愈看到「字节已送达 50% 以上」就判为「状态盲区，不重推」，
- *   于是只能干等到超时兜底 —— 用户听到的就是「推了但没声，最后自己跳走」。
+ * 音箱把整个文件拉完（字节 100% 送达）但播放位置一动不动 → 不是断流，是**解码不了**
+ * （容器能读、编码不支持，如 m4a 里的 ALAC）。停滞自愈看到「已送达 50% 以上」不会重推，
+ * 只能干等到超时兜底，所以这里主动转码重推一次。
  * 判定条件（避免误伤正常播放 / 网络卡顿）：
  *   ① 这首是**直通**推的（转码推的就没必要再转了）
  *   ② 还没降级过（单曲只降级一次）
@@ -7010,7 +6929,6 @@ async function maybeRecoverStalled(cur, verdict, total) {
   if ((obs.idleCount || 0) < limit) return false;
 
   // ① 治本：音频长连接还活着 = 只是引擎读不到状态，不是真断流。
-  //    以前不看这条就重推，playUrl 没有断点续播，等于把歌从 0 再放一遍。
   const live = hasLiveAudioStream(cur.streamKey);
   if (live) {
     if (Date.now() - lastStallSkipLogAt > 30000) {
@@ -7021,12 +6939,8 @@ async function maybeRecoverStalled(cur, verdict, total) {
   }
 
   /**
-   * ② 状态盲区 ≠ 掉线（2026-11-16 修）。
-   * 线上实录：音箱把整首歌拉完就关连接，此时 /player/status 又恰好全零，
-   * 老规则「idle 攒够 + 没有活流」就重推 —— playUrl 没有断点续播，歌从 0 重放，
-   * 用户听到的就是「断一下又重复一遍」（11-16《我们的爱》287s 播到 232s 被拉回 0，
-   * 4 分钟后又来一次，最后超时切歌）。只要这次已经给音箱推过一半以上字节，
-   * 就说明音频早已完整到手，关连接只是收尾 —— 交给挂钟判尾，绝不重推。
+   * ② 状态盲区 ≠ 掉线：音箱把整首歌拉完就关连接，此时 /player/status 又恰好全零。
+   * 只要已经给音箱推过一半以上字节，音频早已到手，关连接只是收尾 —— 绝不重推。
    */
   const pull = lastAudioPullFor(cur.streamKey);
   const delivered = pullDeliveredRatio(pull);
@@ -7039,14 +6953,13 @@ async function maybeRecoverStalled(cur, verdict, total) {
   }
 
   // ③ 重推会 resetPlaybackObservation()，之后 progPos 恒为 0；
-  //    老代码在这里卡死，二次重推永远不触发，只能空等超时（11-05/11-09 实录静音 3~4.5 分钟）。
   //    「已经推过一次」本身就是播过的证据，放行；首次起播失败仍按原门槛拦住。
   if ((obs.progPos || 0) < 5 && !cur.lastStallPushAt) return false;
   /**
    * 曲尾保护：离结束只剩 20 秒时，读不到状态是 L17A 的**常态**（A 面最后几秒常全零），
    * 交给正常结束判定，别在这时候重推。
    * ⚠️ 必须写成"剩余秒数"，不能用 `elapsed >= total - 20` —— 时长很短（或没量出来）时
-   * 那个表达式会变成负数恒成立，导致永远不重推（2026-11-02 测试踩到）。
+   * 那个表达式会变成负数恒成立，导致永远不重推。
    */
   const dur = Number(cur.duration) || Number(total) || 0;
   const playedSec = Math.round((Date.now() - (cur.startedAt || Date.now())) / 1000);
@@ -7067,7 +6980,7 @@ async function maybeRecoverStalled(cur, verdict, total) {
     if (CONFIG.forceVolume) await ENGINE.setVolume(CONFIG.volume).catch(() => {});
     await ENGINE.playUrl(audioUrl(cur.streamKey));
   } catch (e) {
-    // ⑤ 失败要回滚：以前先自增再调用，两次失败就把 2 次额度耗光（11-09《天龙八部之宿敌》实录）
+    // ⑤ 失败要回滚重试额度，否则两次失败就把额度耗光
     cur.stuckRetries = Math.max(0, cur.stuckRetries - 1);
     cur.lastStallPushAt = 0;
     // 别再空等一整首：把兜底提前到 30s，让队列能继续往下走（特例：失败后提前兜底）
@@ -7164,9 +7077,7 @@ async function startPlaying(item) {
 
     /**
      * ⚠️ 推流是异步的，这期间用户可能已经切歌 / 管理员按了停止（`state.current` 换了或清了）。
-     * 老代码在这里直接写 `state.current.progress = 100` —— 一旦被切走就是 null，
-     * 抛 `Cannot set properties of null`，然后被当成"起播失败"处理（随机电台里还会把歌拉黑）。
-     * 更隐蔽的是：继续往下写会把**新曲**的播放观测 / 结束时刻一起污染。
+     * 一旦被切走 / 停止，state.current 可能是 null 或新曲，直接写会抛异常或污染新曲的观测。
      * 所以状态写入前必须确认"我还是当前这首"。
      */
     // 推流期间撞上「定时关闭」：声音已经推上去了，得补一刀停掉（调度器被按住，不会有人来管它）
@@ -7217,10 +7128,8 @@ async function startPlaying(item) {
 /**
  * 起播失败的处理。
  * ------------------------------------------------------------
- * 用户报的「加了歌，队列却还是空的」就出在这里：原先任何失败都会
- * ①把曲目从队列里永久移除 ②只往 history 里塞一条"失败"，
- * 而取链失败恰好是**必然会发生**的常态（网络抖动、会员权益临时不可用、
- * 密集请求就 503 → 60 秒冷却）。结果就是点一首没一首，界面上什么都看不见。
+ * 取链失败是常态（网络抖动、会员临时不可用、密集请求 503）；失败不能直接把曲目
+ * 永久移除，否则就是「点一首没一首」。
  *
  * 现在：限流/网络这类"可恢复"错误 → 曲目**放回队首**，等冷却结束自动重试；
  *       只有重试到上限或明显的永久性错误（下架/无版权）才判定失败。
@@ -7496,12 +7405,10 @@ function pushAudioLog(rec) {
 /**
  * 正在向音箱推流的长连接（rec → ReadStream）。
  * ------------------------------------------------------------------
- * 2026-11-09 排障结论：音箱用一条 HTTP 长连接按播放速率把整首歌拉走
- * （实测一条连接能活 27s / 94s / 167s），连接**没关**就说明音频还在流。
- * 而引擎的 MIoT 状态通道会间歇性读不到设备（回 idle/0/0），这不是断流。
- * 以前把「读不到状态」当成「音频断了」就重推 playUrl —— 那个接口没有
- * 断点续播，重推 = 从 0 开始，用户听到的就是「断一下又从头重复一遍」。
- * 所以重推之前先看这里：只要还有活着的长连接，就绝不重推。
+ * 音箱用 HTTP 长连接按播放速率拉流；连接没关就说明音频还在流。
+ * 引擎的 MIoT 状态通道会间歇性读不到设备（回 idle/0/0），这不是断流。
+ * playUrl 没有断点续播，重推 = 从 0 开始，所以重推之前先看这里：
+ * 只要还有活着的长连接，就绝不重推。
  */
 const liveAudioStreams = new Map();
 
@@ -8663,8 +8570,7 @@ async function handle(req, res) {
   }
 
   /**
-   * 从队列里删掉一首 —— **页面上已经不提供这个按钮了**（2026-10-21 用户要求）。
-   * 接口留着只为排障/脚本用，所以必须带管理员口令，普通人删不了别人的歌。
+   * 从队列里删掉一首 —— 仅保留接口给排障/脚本用，必须带管理员口令。
    */
   if (p === '/api/remove' && req.method === 'POST') {
     const b = await readBody(req);
@@ -8689,9 +8595,8 @@ async function handle(req, res) {
   }
 
   /**
-   * 清空待播队列 —— **仅限管理员**（2026-11-04 用户要求收回）。
-   * 之前谁都能点，一个人手滑就把全场排的歌全清了；现在必须带口令。
-   * 普通人想「别放了」仍可走 /api/stop（那条本来就是全员可用）。
+   * 清空待播队列 —— **仅限管理员**（必须带口令）。
+   * 普通人想「别放了」走 /api/stop（全员可用）。
    */
   if (p === '/api/clear' && req.method === 'POST') {
     const b = await readBody(req);
@@ -9066,7 +8971,7 @@ async function handle(req, res) {
       sleep: sleepSnapshot(),
       /** 最近一次「停止」是谁按的（排障：明明没人点歌为什么安静） */
       stop: state.lastStop ? { by: state.lastStop.by, at: state.lastStop.at, cleared: state.lastStop.cleared } : null,
-      /** 音源侧现状：QQ + 酷狗 + 酷我 + 咪咕（2026-12-07 起） */
+      /** 在线音源侧现状 */
       sources: {
         qq: qqStatus(),
         /** 被熔断的源（凭据被彻底吊销 / 接口整段回不了时熔断 1 小时） */
@@ -9202,8 +9107,7 @@ async function main() {
   state.cfg = CONFIG;
 
   // 目录可能还不存在，先尽量建出来；但建不出来（外接盘没挂上 / 只读 / 无权限）绝不能挡住启动。
-  // 以前这两行是裸的 await：外接硬盘拔掉后 /volN 不存在，mkdir 抛 EROFS/ENOENT，
-  // main() reject、进程退出 —— 飞牛里就是「应用无法启动」，重启也一样。
+  // 这两步失败绝不能挡住启动（外接盘没挂上 / 只读 / 无权限时 mkdir 会抛错）。
   for (const d of [CONFIG.musicDir, CONFIG.dataDir]) {
     try {
       await fsp.mkdir(d, { recursive: true });
@@ -9214,8 +9118,7 @@ async function main() {
   const policyRoots = process.env.JB_ALLOWED_MUSIC_DIRS
     ? process.env.JB_ALLOWED_MUSIC_DIRS.split(path.delimiter).filter(Boolean)
     : [CONFIG.musicDir, ...(CONFIG.extraMusicDirs || [])];
-  // ⚠️ 这里必须容错：外接硬盘拔掉 / 卷没挂上时 realpathSync 会抛 ENOENT，
-  // 以前一个目录失败就整体抛错、main() reject、进程退出 —— 表现就是「加了外接硬盘目录后应用起不来」。
+  // ⚠️ 这里必须容错：外接硬盘拔掉 / 卷没挂上时 realpathSync 会抛 ENOENT。
   const built = createFilePolicySafe(policyRoots, { fnos: process.env.JB_SECURE_FILES === '1' });
   FILE_POLICY = built.policy;
   lastAuthSkips = built.skipped;
