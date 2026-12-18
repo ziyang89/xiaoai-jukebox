@@ -5453,6 +5453,9 @@ function decideEnd(st, ctx) {
     sawProgress: !!prev.sawProgress,
     frozenCount: prev.frozenCount || 0,
     idleCount: prev.idleCount || 0,
+    // 连续「音箱回报没在播」的轮数（不管接口有没有带回残留的 position/duration）。
+    // 2026-12-18：用于识别「小爱语音停止播放」这类外部停播，见 tick() 里 detectExternalStop 注释。
+    notPlayingCount: st.playing === true ? 0 : (prev.notPlayingCount || 0) + 1,
     progPos: prev.progPos || 0, // 亲眼看到的最高进度
     polls: prev.polls || 0,
     lastAdvanceMs: prev.lastAdvanceMs || 0, // 最后一次"进度真的往前走了"的挂钟时刻
@@ -6606,6 +6609,32 @@ async function tick() {
         at: Date.now(),
       };
 
+      // ---- 小爱语音「停止播放」：音箱端自己停了，不要和它抢控制权 ----
+      // 2026-12-18 用户报：说「小爱同学，停止播放」后音乐确实停了，但过一会又自己响了。
+      // 原因是外部停播和「卡顿」在状态接口上都表现为持续非 playing，老逻辑 24s 后按卡顿
+      // 重推（从 0 再来一遍），或者等到超时兜底切下一首 / 随机电台接上 —— 听感就是语音指令失效。
+      // 判据：① 本曲真播过（sawProgress，避免起播失败误判）② 连续 EXTERNAL_STOP_POLLS 轮
+      //       playing=false ③ 离曲尾还远（自然播完交给 decideEnd / 超时兜底）。
+      // 处理方式与页面上的「停止」一致：清队列 + 按住电台，点一首新歌即可恢复。
+      const stopTotalSec = measuredSec || Number(verdict.dur) || 0;
+      const stopElapsedSec = Math.max(0, (Date.now() - (cur.startedAt || Date.now())) / 1000);
+      if (
+        !st.playing &&
+        verdict.obs.sawProgress &&
+        (verdict.obs.notPlayingCount || 0) >= EXTERNAL_STOP_POLLS &&
+        stopTotalSec > EXTERNAL_STOP_TAIL_SEC * 2 &&
+        stopElapsedSec < stopTotalSec - EXTERNAL_STOP_TAIL_SEC
+      ) {
+        const rawStatus = st.raw && st.raw.status;
+        log(
+          'info',
+          `⏹ 检测到小爱音箱被外部停止（语音「停止播放」）：《${cur.name}》连续 ${verdict.obs.notPlayingCount} 轮非播放状态（status=${rawStatus}，播到 ${Math.round(stopElapsedSec)}s / ${Math.round(stopTotalSec)}s）→ 按「停止」处理，不再重推或自动续播`
+        );
+        await stopPlayback('小爱音箱被语音停止', { by: '小爱语音' });
+        sysChat('⏹ 小爱音箱被语音停掉了，全场静音（再点一首歌即可继续）');
+        return;
+      }
+
       // ---- 发布给前端的进度：走平滑器，避免"残留值 + idle 闪烁"把进度条拽得来回跳
       const sm = smoothDisplayStatus(st, {
         key: cur.qid || cur.name,
@@ -6696,6 +6725,15 @@ async function tick() {
  * 同一首歌最多重推 2 次，防止设备真离线时无限重试。
  */
 const STALL_MAX_RETRIES = 2;
+/**
+ * 音箱「自己停了」判定：连续这么多轮读到 playing=false 且本曲真播过，就当成外部停播
+ * （小爱语音「停止播放」/ 在音箱上按键暂停），而不是卡顿。按 2s 轮询约 10 秒。
+ * 必须明显小于 stallIdlePolls（12 轮 = 24s，卡顿重推的阈值），否则会先被重推抢走。
+ * L17A 的假 idle 只闪一跳，5 轮不会误伤。
+ */
+const EXTERNAL_STOP_POLLS = 5;
+/** 离曲尾不到这么多秒时不算外部停播 —— 那多半是正常播完，交给 decideEnd / 超时兜底。 */
+const EXTERNAL_STOP_TAIL_SEC = 10;
 /** 重推后 60s 内不再重推，防止「推一次 → 状态没恢复 → 马上又推」把一首歌切成好几段。 */
 const STALL_REPUSH_COOLDOWN_MS = 60000;
 /** 重推发出后，给它 20s 等音箱重新来拉流；等不到就判失败，别空转一整首。 */
