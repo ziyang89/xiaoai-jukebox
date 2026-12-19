@@ -5,7 +5,7 @@
 
 [![Node](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/license-CC%20BY--NC--SA%204.0-lightgrey)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.3.14-orange)](CHANGELOG.md)
 
 <p align="center">
@@ -335,5 +335,10 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 许可
 
-[MIT](LICENSE)。各在线音乐平台、小爱音箱的相关权利归各自厂商所有；
-本项目只做局域网内的个人使用，**不要用于商业用途，也不要拿来批量抓取**。
+本项目采用 [CC BY-NC-SA 4.0（署名-非商业性使用-相同方式共享 4.0 国际）](LICENSE) 许可：
+
+- **署名**：转载、分发或修改时保留作者署名（ziyang89）与项目链接，并说明是否做了修改；
+- **非商业性使用**：不得用于商业目的（含付费部署、随硬件或服务售卖等）；
+- **相同方式共享**：基于本项目的修改版必须以同一许可协议发布。
+
+各在线音乐平台、小爱音箱的相关权利归各自厂商所有；本项目只做局域网内的个人使用，**不要拿来批量抓取**。
