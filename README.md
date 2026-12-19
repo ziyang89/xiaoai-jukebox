@@ -146,14 +146,6 @@ JB_CONFIG=./config.json node server.js
 
 首次启动会弹框让你填一次点歌台地址（示例 `http://192.168.1.100:58092/tv`），填完记住；之后长按遥控器「确定」可改。详见 [`tv-app/README.md`](tv-app/README.md)。
 
-### 从旧版本升级（重要）
-
-2026-12-08 起**不再依赖 songloft / xiaomusic**，引擎改为直连小米官方接口。升级时注意三件事：
-
-1. 旧的 `engine.type` / `engine.base` / `engine.prefix` 字段会被直接忽略，不用手动删；
-2. ⚠️ 但 `engine.username` / `engine.password` 这两个键名**沿用**，旧值（播放引擎的 admin 账号）会被当成**小米账号** —— 升级后第一次打开必然登录失败，**必须走一遍向导重填**；
-3. songloft 容器可以停掉甚至卸载，点歌台不再找它。
-
 ### 装完自己验一遍
 
 ```bash
