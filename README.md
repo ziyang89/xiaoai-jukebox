@@ -71,21 +71,15 @@
 
 引擎在进程内直连小米官方接口，不依赖任何第三方播放服务。2026-12-08 起去掉了 songloft/xiaomusic 依赖。
 
-## 适合 / 不适合
-
-**适合**：一个固定空间 + 一台小爱音箱 + 一群人长期共用（办公室、家）；有 NAS 或常开小机器，愿意花半小时折腾一次；想要"点歌无门槛、切歌有秩序"的氛围。
-
-**不适合**：酒吧 / 门店 / 活动场地这类**陌生人环境**——没有账号体系，谁进内网谁都能点；想直接暴露到公网给朋友用；完全不想碰命令行的人（至少要能跑一条 `docker run`）。
-
 ## 安装
 
-只有一次：**拿到代码 → 起一个容器（或装一个飞牛应用）→ 网页上登录一次小米账号**。全程约 10 分钟，不需要任何第三方服务。
+一次性的事：装应用 → 登录小米账号 → 设管理员口令，约 10 分钟。
 
 ### 准备清单
 
 | 需要什么 | 说明 |
 |---|---|
-| 一台 7×24 开着的机器 | NAS、软路由、旧笔记本、迷你主机都行。三选一：装 Docker、用 Node.js 22 裸跑、或者飞牛 fnOS 直接装 `.fpk`（见「方式 C」） |
+| 一台 7×24 开着的机器 | **推荐飞牛 fnOS 直接装 `.fpk`**；也可以 Docker 或 Node.js 22 裸跑 |
 | 一台小爱音箱 | 米家里能正常播放。Sound Pro / L17A 实测最稳，其它型号见「已知限制」 |
 | 一个**小米账号** | 就是米家 App 登录的那个。音箱必须在这个账号下 |
 | 一个固定内网 IP | 建议路由器里做 DHCP 保留，否则重启换 IP 后音箱就拉不到音频了 |
@@ -93,73 +87,39 @@
 
 > 只需要一个端口：**58092**。音箱要能访问到它（同一局域网，或已做端口映射）。
 
-### 第 1 步：下载点歌台
+### 第 1 步：安装（推荐飞牛 fnOS）
 
-```bash
-git clone https://github.com/ziyang89/xiaoai-jukebox.git
-cd xiaoai-jukebox
-```
-
-不想用 git：仓库页面点 **Code → Download ZIP**，解压一样能用。
-
-### 第 2 步：启动
-
-三种方式任选一种：**A** Docker Compose、**B** 直接裸跑 Node、**C** 飞牛应用中心装 `.fpk`（不碰命令行，步骤见下「方式 C」）。
-
-**方式 A：docker compose（推荐）**
-
-```bash
-cp .env.example .env
-```
-
-打开 `.env`，只改这一行（其余保持默认）：
-
-```ini
-# 你机器的内网 IP —— 音箱必须能访问到这个地址
-JB_PUBLIC_BASE=http://192.168.1.100:58092
-```
-
-```bash
-docker compose up -d          # 首次会构建镜像，一两分钟
-docker compose logs -f        # 看到 listening on 58092 就起来了
-```
-
-> 小米账号**不写在 `.env` 里**：那等于明文进版本库、进 `docker inspect`。第 3 步在网页上填一次就够，凭据落在数据卷里。
-> 一定要预置也可以，用 `JB_MI_USER` / `JB_MI_PASS` / `JB_MI_DEVICE`。
-
-**方式 B：直接裸跑 Node（零依赖，不用装任何包）**
-
-```bash
-cd jukebox
-cp config.example.json config.json    # 改 publicBase；账号留给网页向导填
-JB_CONFIG=./config.json node server.js
-```
-
-> 开机自启：Docker 已写 `restart: always`；裸跑就用 systemd、群晖「任务计划」、fnOS「开机启动」挂一条 `node server.js`。
-
-**数据放哪**：`data/music` 存音频文件（给几十 GB 够用很久），`data/jukebox` 存昵称/聊天/曲库索引/凭据/小米登录态——**要备份的就是这个目录**。
-
-**方式 C：飞牛 fnOS 原生应用（不用 Docker）**
-
-飞牛应用中心里点几下就装完，不碰命令行。**前提是应用中心里已经有 `Node.js v22`**（应用商店搜「Node.js」装上），否则安装时会提示缺依赖。
+应用中心里点几下就装完，前提是已装 `Node.js v22`（应用商店搜「Node.js」）。
 
 1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.3.14.fpk`
 2. 飞牛 Web 界面 → **应用中心** → 右上角「本地安装」→ 选这个 `.fpk`
 3. 向导里确认依赖（`Node.js v22`）→ 选存储卷（一般 `vol1`）→ 装完
-4. 桌面会出现「小爱点歌台」图标，**先别急着点开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
-5. 再打开应用，和第 3、4 步一样走向导：登录小米账号 → 选音箱 → 设管理员口令
+4. **先别急着打开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
+5. 打开应用，和第 2、3 步一样走向导：登录小米账号 → 选音箱 → 设管理员口令
 
-**三个最容易踩的**
+数据在 `@appdata/XiaoaiJukebox`（运行时）与 `@appconf/XiaoaiJukebox/config.json`（配置），升级不覆盖；备份这两个目录即可。与 Docker 版并存时记得改端口（默认都是 58092），且不要同时控制同一台音箱。
 
-| 坑 | 表现 | 怎么处理 |
-|---|---|---|
-| 和 Docker 版使用相同端口 | 应用起不来 / 端口被占用 | 停掉其中一版，或调整 Docker 映射端口和服务地址；避免两版同时控制同一音箱 |
-| 没授权音乐目录 | 能开、能登录，但**搜不到本地歌** | 回方式 C 第 4 条授权；未授权时它只用自己的空 `music/` 目录占位 |
-| 从 Docker 版迁过来 | 队列、昵称、登录态不会自动搬 | 曲库改指向原来那个卷；运行时数据手工拷：把旧 `data/jukebox/*` 复制到飞牛数据目录 `@appdata/XiaoaiJukebox` |
+**其它安装方式**
 
-数据在哪：运行时数据（队列、曲库索引、小米登录态）在 `@appdata/XiaoaiJukebox`，配置在 `@appconf/XiaoaiJukebox/config.json`，**应用中心升级不会覆盖**。要备份就备份这两个目录。包内部的构建、签名、环境变量映射见 [`fnapp/README.md`](fnapp/README.md)。
+Docker Compose：
 
-### 第 3 步：网页上登录小米账号（只有第一次）
+```bash
+cp .env.example .env            # 只改 JB_PUBLIC_BASE 为内网 IP
+docker compose up -d
+```
+
+裸跑 Node（零依赖）：
+
+```bash
+cd jukebox
+cp config.example.json config.json    # 改 publicBase；账号留给向导填
+JB_CONFIG=./config.json node server.js
+```
+
+> 数据在 `data/music`（音频）和 `data/jukebox`（昵称/聊天/索引/凭据），备份后者即可。
+> 小米账号不要写进 `.env` 或配置文件，下一步在网页上填一次就够。
+
+### 第 2 步：网页上登录小米账号（只有第一次）
 
 浏览器打开 `http://<内网IP>:58092`。引擎还没配时，页面会自动跳 **初始化向导**（顶栏 ⚙ 里随时能重进）：
 
@@ -172,7 +132,7 @@ JB_CONFIG=./config.json node server.js
 > 账号密码只发给服务端，**不回传页面**、不进日志；落在 `<数据目录>/runtime-config.json`，容器重建不丢。
 > 换账号 / 换音箱：⚙ → 「重新配置」重走一遍。
 
-### 第 4 步：设管理员口令
+### 第 3 步：设管理员口令
 
 顶栏 **⚙** → **🔒 解锁管理员** → 设置口令。管理操作包括直接切歌、昵称占用管理、曲库管理和随机电台开关。普通点歌、投票、点赞、按停止，**都不需要口令**。
 
