@@ -103,14 +103,41 @@
 
 **其它安装方式**
 
-Docker Compose：
+**方式 B：Docker Compose**
+
+需要 Docker 与 compose 插件；仓库自带 `docker-compose.yml`，映射 58092，数据默认落在 `./data`。
+
+1. 复制配置，改 `JB_PUBLIC_BASE` 为**音箱能访问到的内网地址**（其余可保持默认）：
 
 ```bash
-cp .env.example .env            # 只改 JB_PUBLIC_BASE 为内网 IP
-docker compose up -d
+cp .env.example .env
 ```
 
-裸跑 Node（零依赖）：
+```ini
+JB_PUBLIC_BASE=http://192.168.1.100:58092
+```
+
+2. 启动并看日志：
+
+```bash
+docker compose up -d          # 首次会构建镜像，一两分钟
+docker compose logs -f        # 出现 listening on 58092 即启动完成
+```
+
+3. 打开 `http://<内网IP>:58092`，按第 2、3 步登录小米账号、设管理员口令。
+
+常用操作：
+
+```bash
+docker compose restart        # 重启
+docker compose down           # 停止（数据保留）
+git pull && docker compose up -d --build   # 升级
+```
+
+数据在 `./data/music`（音频）与 `./data/jukebox`（昵称/聊天/索引/凭据/登录态），要备份的是后者；换路径改 `.env` 的 `MUSIC_DIR` / `DATA_DIR`。
+小米账号别写进 `.env`（等于明文进 `docker inspect` 和备份），向导里填一次就够；确实要预置再用 `JB_MI_USER` / `JB_MI_PASS` / `JB_MI_DEVICE`。
+
+**方式 C：裸跑 Node（零依赖）**
 
 ```bash
 cd jukebox
@@ -118,8 +145,7 @@ cp config.example.json config.json    # 改 publicBase；账号留给向导填
 JB_CONFIG=./config.json node server.js
 ```
 
-> 数据在 `data/music`（音频）和 `data/jukebox`（昵称/聊天/索引/凭据），备份后者即可。
-> 小米账号不要写进 `.env` 或配置文件，下一步在网页上填一次就够。
+> 开机自启：用 systemd、群晖「任务计划」或 fnOS「开机启动」挂一条 `node server.js`。
 
 ### 第 2 步：网页上登录小米账号（只有第一次）
 
