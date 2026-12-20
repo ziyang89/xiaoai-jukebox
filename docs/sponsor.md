@@ -2,7 +2,7 @@
 
 如果这个项目帮到了你，可以请作者喝杯咖啡 ☕
 
-<img src="sponsor.png" alt="微信赞赏码" width="280">
+<img src="sponsor.png" alt="微信赞赏码" width="360">
 
 微信扫码即可，金额随意。
 
