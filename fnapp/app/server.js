@@ -9365,7 +9365,9 @@ async function main() {
     });
   });
 
-  server.listen(CONFIG.port, '0.0.0.0', () => {
+  // 不指定 host：Node 会在支持 IPv6 时绑 `::`（双栈，IPv4 也能连）。
+  // 以前写死 0.0.0.0，域名只有 AAAA 记录时外网 IPv6 会直接 connection refused。
+  server.listen(CONFIG.port, () => {
     log('info', `小爱点歌台 v${VERSION} 已启动`);
     log('info', `  本机访问：http://127.0.0.1:${CONFIG.port}`);
     log('info', `  音箱拉流：${publicBase()}/audio/<文件名>`);
