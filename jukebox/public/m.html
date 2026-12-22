@@ -260,7 +260,12 @@ function raw(base, path, opts){
   if (opts.body){ init.body = JSON.stringify(opts.body); init.headers = {'Content-Type':'application/json'}; }
   return timed(fetch(base + path, init), opts.timeout || 12000).then(function(r){
     return r.json().catch(function(){ return {}; }).then(function(d){
-      if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+      if (!r.ok) {
+        if (r.status === 401 && d && d.needLogin) {
+          location.href = '/?next=' + encodeURIComponent(location.pathname + location.search);
+        }
+        throw new Error(d.error || ('HTTP ' + r.status));
+      }
       return d;
     });
   });

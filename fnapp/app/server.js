@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.3.19';
+const VERSION = '2.4.0';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -5911,6 +5911,150 @@ button{margin-top:12px;width:100%;height:44px;border:0;border-radius:10px;backgr
 }
 
 
+// ---------------------------------------------------------------- 账号与会话
+
+function usersFile() {
+  return path.join(CONFIG.dataDir, 'users.json');
+}
+
+let USERS = null;
+function usersDb() {
+  if (USERS) return USERS;
+  try {
+    const d = JSON.parse(fs.readFileSync(usersFile(), 'utf8'));
+    USERS = d && typeof d === 'object' ? d : { version: 1, users: {} };
+  } catch {
+    USERS = { version: 1, users: {} };
+  }
+  if (!USERS.users || typeof USERS.users !== 'object') USERS.users = {};
+  return USERS;
+}
+
+function saveUsers() {
+  try {
+    fs.mkdirSync(CONFIG.dataDir, { recursive: true });
+    fs.writeFileSync(usersFile(), JSON.stringify(usersDb(), null, 1), 'utf8');
+    return true;
+  } catch (e) {
+    log('warn', `账号表写入失败：${e.message}`);
+    return false;
+  }
+}
+
+function userOf(nickRaw) {
+  const n = normNick(nickRaw);
+  if (!n) return null;
+  return usersDb().users[n] || null;
+}
+
+/** 注册：昵称唯一、密码 ≥6 位；密码只存 sha256(salt::pass) */
+function registerUser(nickRaw, passRaw) {
+  const nick = normNick(nickRaw);
+  const pass = String(passRaw == null ? '' : passRaw);
+  const maxLen = Math.max(4, Number(CONFIG.nickMaxLen) || 12);
+  if (!nick || nick.length < 2) throw new Error('昵称至少 2 个字');
+  if (nick.length > maxLen) throw new Error(`昵称最多 ${maxLen} 个字`);
+  if (pass.length < 6) throw new Error('密码至少 6 位');
+  if (pass.length > 64) throw new Error('密码最多 64 位');
+  if (userOf(nick)) {
+    const e = new Error('这个昵称已经被注册了，换一个或直接登录');
+    e.taken = true;
+    throw e;
+  }
+  const salt = crypto.randomBytes(12).toString('hex');
+  usersDb().users[nick] = {
+    salt,
+    hash: hashPin(pass, salt),
+    algo: 'sha256(salt::pass)',
+    createdAt: Date.now(),
+    lastLoginAt: 0,
+    disabled: false,
+  };
+  saveUsers();
+  return nick;
+}
+
+function verifyUser(nickRaw, passRaw) {
+  const rec = userOf(nickRaw);
+  if (!rec) return { ok: false, error: '账号不存在，先注册一个' };
+  if (rec.disabled) return { ok: false, error: '这个账号已被管理员停用' };
+  const pass = String(passRaw == null ? '' : passRaw);
+  if (!pass || !safeEqual(hashPin(pass, rec.salt), rec.hash)) return { ok: false, error: '密码不对' };
+  rec.lastLoginAt = Date.now();
+  saveUsers();
+  return { ok: true, nick: normNick(nickRaw) };
+}
+
+let _sessSecret = null;
+function sessionSecret() {
+  if (_sessSecret) return _sessSecret;
+  const f = path.join(CONFIG.dataDir, 'session.key');
+  try {
+    _sessSecret = fs.readFileSync(f, 'utf8').trim();
+  } catch {
+    _sessSecret = '';
+  }
+  if (!_sessSecret || _sessSecret.length < 32) {
+    _sessSecret = crypto.randomBytes(32).toString('hex');
+    try {
+      fs.mkdirSync(CONFIG.dataDir, { recursive: true });
+      fs.writeFileSync(f, _sessSecret, { mode: 0o600 });
+    } catch { /* 写不进去就只活这一次进程 */ }
+  }
+  return _sessSecret;
+}
+
+const SESSION_TTL = 365 * 24 * 3600 * 1000;
+
+/** 无状态会话：nick.exp.hmac（密钥落盘，重启不掉登录） */
+function signSession(nick) {
+  const exp = Date.now() + SESSION_TTL;
+  const payload = `${Buffer.from(nick, 'utf8').toString('base64url')}.${exp}`;
+  const sig = crypto.createHmac('sha256', sessionSecret()).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function readSession(req) {
+  const raw = parseCookies(req.headers.cookie).jb_sess || '';
+  if (!raw) return '';
+  const parts = raw.split('.');
+  if (parts.length !== 3) return '';
+  const [b64, exp, sig] = parts;
+  const payload = `${b64}.${exp}`;
+  const want = crypto.createHmac('sha256', sessionSecret()).update(payload).digest('base64url');
+  if (!safeEqual(sig, want)) return '';
+  if (!(Number(exp) > Date.now())) return '';
+  let nick = '';
+  try {
+    nick = Buffer.from(b64, 'base64url').toString('utf8');
+  } catch {
+    return '';
+  }
+  const rec = userOf(nick);
+  if (!rec || rec.disabled) return '';
+  return nick;
+}
+
+function sessionCookie(req, nick) {
+  const secure = /^https$/i.test(String(req.headers['x-forwarded-proto'] || ''));
+  return `jb_sess=${encodeURIComponent(signSession(nick))}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure ? '; Secure' : ''}`;
+}
+
+function deviceCookie(req, key) {
+  const secure = /^https$/i.test(String(req.headers['x-forwarded-proto'] || ''));
+  return `jb_dev=${encodeURIComponent(key)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure ? '; Secure' : ''}`;
+}
+
+function htmlPage(res, body, status) {
+  res.writeHead(status || 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
+function safeNext(v) {
+  const s = String(v || '/');
+  return /^\/(?!\/)/.test(s) ? s : '/';
+}
+
 // ---------------------------------------------------------------- 访问鉴权
 
 function accessKey() {
@@ -5937,23 +6081,35 @@ function escHtml(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function loginPage(next, error) {
-  const n = escHtml(next || '/');
+function loginPage(next, error, tab) {
+  const n = escHtml(safeNext(next));
+  const isReg = tab === 'reg';
+  const action = isReg ? '/api/auth/register' : '/api/auth/login';
+  const head = isReg ? '注册账号' : '登录';
+  const tip = isReg
+    ? '给自己起个昵称，设个密码。之后用同一昵称登录，点歌和发言都记在你名下。'
+    : '用昵称和密码登录。第一次来请先注册。';
+  const sw = isReg
+    ? `<a href="/?tab=login&next=${encodeURIComponent(safeNext(next))}">已有账号？去登录</a>`
+    : `<a href="/?tab=reg&next=${encodeURIComponent(safeNext(next))}">第一次来？注册一个</a>`;
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>小爱点歌台 · 访问口令</title>
+<title>小爱点歌台 · ${head}</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d14;color:#e6e9f5;font:15px/1.6 system-ui}
 form{width:min(360px,88vw);padding:26px 24px;border-radius:18px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
 h1{margin:0 0 6px;font-size:20px}p{margin:0 0 16px;color:#9aa3bd;font-size:13px}
 label{display:block;margin:12px 0 6px;font-size:12px;color:#9aa3bd}
 input{width:100%;box-sizing:border-box;height:44px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#11141f;color:#fff;font-size:16px}
-button{margin-top:18px;width:100%;height:44px;border:0;border-radius:10px;background:#5eead4;color:#06231f;font-weight:700;font-size:15px}
-.err{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:rgba(248,113,113,.12);color:#fca5a5;font-size:12px}</style>
-<form method="get" action="/api/auth/login"><input type="hidden" name="next" value="${n}">
-<h1>小爱点歌台</h1><p>需要访问口令。扫码进来的链接会自动带上；管理员可用管理员口令进入后查看访问口令。</p>
-<label>访问口令</label><input name="k" autofocus autocomplete="current-password" placeholder="访问口令">
-<label>管理员口令（可选）</label><input name="pin" type="password" autocomplete="current-password" placeholder="管理员口令">
+button{margin-top:18px;width:100%;height:44px;border:0;border-radius:10px;background:#5eead4;color:#06231f;font-weight:700;font-size:15px;cursor:pointer}
+.err{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:rgba(248,113,113,.12);color:#fca5a5;font-size:12px}
+.alt{margin-top:14px;text-align:center;font-size:12.5px}.alt a{color:#5eead4;text-decoration:none}</style>
+<form method="post" action="${action}"><input type="hidden" name="next" value="${n}">
+<h1>小爱点歌台</h1><p>${escHtml(tip)}</p>
+<label>昵称</label><input name="nick" autofocus maxlength="12" autocomplete="username" placeholder="昵称">
+<label>密码</label><input name="pass" type="password" maxlength="64" autocomplete="${isReg ? 'new-password' : 'current-password'}" placeholder="${isReg ? '至少 6 位' : '密码'}">
+${isReg ? '<label>确认密码</label><input name="pass2" type="password" maxlength="64" autocomplete="new-password" placeholder="再输一次">' : ''}
 ${error ? `<div class="err">${escHtml(error)}</div>` : ''}
-<button type="submit">进入</button></form>`;
+<button type="submit">${head}</button>
+<div class="alt">${sw}</div></form>`;
 }
 
 /**
@@ -5961,37 +6117,43 @@ ${error ? `<div class="err">${escHtml(error)}</div>` : ''}
  * 首次安装（还没设管理员口令）放行，否则设置向导会被锁死。
  */
 function authGate(req, res, u) {
+  const p = u.pathname;
+  if (p === '/api/health') return true;
+  if (p.startsWith('/api/admin/')) return true;   // 管理员口令在各接口里校验
+  if (p.startsWith('/api/auth/')) return true;
+  if (p.startsWith('/audio/')) return true;       // 音箱按 URL 拉流，没有 Cookie
+  if (/\.(?:css|js|png|jpe?g|svg|ico|webp|apk|woff2?)$/i.test(p)) return true;
+
+  // 设备口令（电视端）：?k=设备口令 → 种 Cookie 后跳干净地址
   const key = accessKey();
-  if (!key || !adminConfigured()) return true;
-  if (u.pathname === '/api/health' || u.pathname.startsWith('/api/admin/') || u.pathname === '/api/auth/login' || u.pathname.startsWith('/audio/')) return true;
-  // 局域网（私有地址）直接放行：自己人用，不弹口令页。
-  // 公网来源仍要访问口令；外网关闭时更前面已被 wanSourceGate 挡住。
-  const ip = clientIp(req);
-  if (ip && isPrivateAddr(ip)) return true;
   const q = u.searchParams.get('k') || '';
-  if (q && safeEqual(q, key)) {
+  if (key && q && safeEqual(q, key)) {
     const rest = new URLSearchParams(u.searchParams);
     rest.delete('k');
     const qs = rest.toString();
     res.writeHead(302, {
-      'Set-Cookie': authCookieHeader(req, key),
-      Location: u.pathname + (qs ? `?${qs}` : ''),
+      'Set-Cookie': deviceCookie(req, key),
+      Location: p + (qs ? `?${qs}` : ''),
       'Cache-Control': 'no-store',
     });
     res.end();
     return false;
   }
-  if (authCookieOk(req)) return true;
-  if (u.pathname.startsWith('/api/')) {
-    send(res, 401, { error: '需要访问口令', needAuth: true });
+  const cookies = parseCookies(req.headers.cookie);
+  if (key && cookies.jb_dev && safeEqual(cookies.jb_dev, key)) return true;
+
+  const nick = readSession(req);
+  if (nick) {
+    req.jbUser = nick;
+    return true;
+  }
+
+  if (p.startsWith('/api/')) {
+    send(res, 401, { error: '请先登录', needLogin: true });
     return false;
   }
-  // 静态资源放行，登录页不需要额外依赖
-  if (/\.(?:css|js|png|jpe?g|svg|ico|json|webp|apk|woff2?)$/i.test(u.pathname)) return true;
-  const next = u.pathname + (u.searchParams.toString() ? `?${u.searchParams.toString()}` : '');
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(loginPage(next));
-  return false;
+  const next = p + (u.searchParams.toString() ? `?${u.searchParams.toString()}` : '');
+  return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg'));
 }
 
 function pickLanIp() {
@@ -6334,14 +6496,20 @@ function sysChat(text) {
  * 注意：**只认"服务端认过的昵称"** —— 你不能靠 heartbeat 里自己填个名字
  * 就冒充聊天室里的人（否则"投票过半"的分母就被灌水了）。
  */
-function touchClient(clientId, nick) {
+function touchClient(clientId, nick, trust) {
   if (!clientId) return null;
   let c = state.clients.get(clientId);
   if (!c) {
-    c = { nick: '', lastSeen: 0, joinedAt: Date.now() };
+    c = { nick: '', lastSeen: 0, joinedAt: Date.now(), account: '' };
     state.clients.set(clientId, c);
   }
   c.lastSeen = Date.now();
+  if (nick && trust) {
+    // 已登录账号：昵称由会话决定，不受昵称占用表影响（同一账号多设备也不打架）
+    c.account = nick;
+    c.nick = nick;
+    return c;
+  }
   if (nick && nickHolder(nick) === clientId) {
     c.nick = nick;
     touchNick(nick, clientId); // 露面即给昵称续期
@@ -6352,7 +6520,9 @@ function touchClient(clientId, nick) {
 /** 该 clientId 当前"合法持有"的昵称（没占名 / 被抢走都返回 ''） */
 function validNickOf(clientId) {
   const c = state.clients.get(clientId);
-  if (!c || !c.nick) return '';
+  if (!c) return '';
+  if (c.account) return c.account; // 登录账号：昵称固定
+  if (!c.nick) return '';
   return nickHolder(c.nick) === clientId ? c.nick : '';
 }
 
@@ -6363,9 +6533,9 @@ function onlineClients() {
   const out = [];
   for (const [id, c] of state.clients) {
     if (now - c.lastSeen > win) continue;
-    if (!c.nick) continue;
-    if (nickHolder(c.nick) !== id) continue;
-    out.push({ clientId: id, nick: c.nick, joinedAt: c.joinedAt, lastSeen: c.lastSeen });
+    if (!c.nick && !c.account) continue;
+    if (!c.account && nickHolder(c.nick) !== id) continue;
+    out.push({ clientId: id, nick: c.account || c.nick, joinedAt: c.joinedAt, lastSeen: c.lastSeen });
   }
   out.sort((a, b) => a.joinedAt - b.joinedAt);
   return out;
@@ -7649,6 +7819,12 @@ function readBody(req, limit = 1024 * 1024) {
       try {
         resolve(JSON.parse(raw));
       } catch {
+        // 登录/注册页是原生表单提交（application/x-www-form-urlencoded）
+        if (/^[^=&\s]+=[^&]*(?:&[^=&\s]+=[^&]*)*$/.test(raw.trim())) {
+          const o = {};
+          for (const [k, v] of new URLSearchParams(raw)) o[k] = v;
+          return resolve(o);
+        }
         reject(new Error('请求体不是合法 JSON'));
       }
     });
@@ -8043,20 +8219,53 @@ async function handle(req, res) {
     });
   }
 
-  // ---- 访问口令登录（扫码 ?k= 由 authGate 处理；这里是登录页表单）
-  if (p === '/api/auth/login' && req.method === 'GET') {
-    let next = u.searchParams.get('next') || '/';
-    if (!/^\/(?!\/)/.test(next)) next = '/';
-    const k = u.searchParams.get('k') || '';
-    const pin = u.searchParams.get('pin') || '';
-    const key = accessKey();
-    const ok = (k && key && safeEqual(k, key)) || (wanEnabled() && k && safeEqual(k, wanKey())) || (pin && verifyAdminPin(pin));
-    if (ok) {
-      res.writeHead(302, { 'Set-Cookie': authCookieHeader(req, key), Location: next, 'Cache-Control': 'no-store' });
+  // ---- 账号：注册 / 登录 / 登出 / 我是谁
+  if (p === '/api/auth/register' && req.method === 'POST') {
+    const b = await readBody(req);
+    const wantsHtml = /text\/html/i.test(String(req.headers.accept || ''));
+    const next = safeNext(b.next);
+    if (String(b.pass2 == null ? b.pass : b.pass2) !== String(b.pass || '')) {
+      if (wantsHtml) return htmlPage(res, loginPage(next, '两次输入的密码不一致', 'reg'));
+      return send(res, 400, { error: '两次输入的密码不一致' });
+    }
+    try {
+      const nick = registerUser(b.nick, b.pass);
+      log('info', `新账号注册：${nick}`);
+      if (wantsHtml) {
+        res.writeHead(302, { 'Set-Cookie': sessionCookie(req, nick), Location: next, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return send(res, 200, { ok: true, nick }, { 'Set-Cookie': sessionCookie(req, nick) });
+    } catch (e) {
+      if (wantsHtml) return htmlPage(res, loginPage(next, e.message, 'reg'));
+      return send(res, e.taken ? 409 : 400, { error: e.message, taken: !!e.taken });
+    }
+  }
+
+  if (p === '/api/auth/login' && req.method === 'POST') {
+    const b = await readBody(req);
+    const wantsHtml = /text\/html/i.test(String(req.headers.accept || ''));
+    const next = safeNext(b.next);
+    const r = verifyUser(b.nick, b.pass);
+    if (!r.ok) {
+      if (wantsHtml) return htmlPage(res, loginPage(next, r.error, 'login'));
+      return send(res, 401, { error: r.error });
+    }
+    log('info', `账号登录：${r.nick}`);
+    if (wantsHtml) {
+      res.writeHead(302, { 'Set-Cookie': sessionCookie(req, r.nick), Location: next, 'Cache-Control': 'no-store' });
       return res.end();
     }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    return res.end(loginPage(next, '口令不对，请重试'));
+    return send(res, 200, { ok: true, nick: r.nick }, { 'Set-Cookie': sessionCookie(req, r.nick) });
+  }
+
+  if (p === '/api/auth/logout' && req.method === 'POST') {
+    return send(res, 200, { ok: true }, { 'Set-Cookie': 'jb_sess=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly' });
+  }
+
+  if (p === '/api/me' && req.method === 'GET') {
+    const nick = readSession(req);
+    return send(res, 200, { ok: true, loggedIn: !!nick, nick });
   }
 
   if (p === '/api/state' && req.method === 'GET') {
@@ -8355,7 +8564,7 @@ async function handle(req, res) {
       const ok = await initEngine();
       if (!ok) return send(res, 503, { error: `播放未就绪：${state.engineErr}` });
     }
-    const item = enqueue(song, b.requester);
+    const item = enqueue(song, req.jbUser || b.requester);
     state.startupHold = false;
     // 有人主动点歌 → 撤掉管理员「停止」之后的静默期（新点歌优先，别让它干等）
     state.stopping = false;
@@ -8383,8 +8592,8 @@ async function handle(req, res) {
   if ((p === '/api/skip' || p === '/api/vote/skip') && req.method === 'POST') {
     const b = await readBody(req);
     const clientId = String(b.clientId || '').trim();
-    const nick = validNickOf(clientId);
-    if (clientId) touchClient(clientId, nick);
+    const nick = req.jbUser || validNickOf(clientId);
+    if (clientId) touchClient(clientId, nick, !!req.jbUser);
     // 管理员解锁后点切歌 = 立即切（和「停止」一样属于管理权限）
     const isAdmin = adminConfigured() && verifyAdminPin(b.pin);
     const r = await requestSkip(clientId, {
@@ -8398,10 +8607,11 @@ async function handle(req, res) {
   if (p === '/api/live' && (req.method === 'POST' || req.method === 'GET')) {
     const b = req.method === 'POST' ? await readBody(req) : {};
     const clientId = String(b.clientId || u.searchParams.get('clientId') || '').trim();
-    const nick = normNick(b.nick || u.searchParams.get('nick'));
+    const sessNick = req.jbUser || '';
+    const nick = sessNick || normNick(b.nick || u.searchParams.get('nick'));
     const rawSince = b.since != null ? b.since : u.searchParams.get('since');
     const since = Number(rawSince) || 0;
-    if (clientId) touchClient(clientId, nick);
+    if (clientId) touchClient(clientId, nick, !!sessNick);
     // screenshot- 前缀的 clientId 用于自动化截图/演示，自动 claim 昵称，跳过弹窗
     if (clientId && nick && clientId.startsWith('screenshot-')) {
       const holder = nickHolder(nick);
@@ -8415,7 +8625,7 @@ async function handle(req, res) {
       : state.chat.msgs.slice(-Math.min(limit, 50));
 
     const me = clientId ? state.clients.get(clientId) : null;
-    const mineNick = !!(me && me.nick && nickHolder(me.nick) === clientId);
+    const mineNick = !!(me && (me.account || (me.nick && nickHolder(me.nick) === clientId)));
     return send(res, 200, {
       ok: true,
       serverTime: Date.now(),
@@ -8446,8 +8656,8 @@ async function handle(req, res) {
     const clientId = String(b.clientId || '').trim();
     const text = String(b.text || '').trim();
     if (!clientId) return send(res, 400, { error: '缺少客户端标识（刷新页面重试）' });
-    const myNick = validNickOf(clientId);
-    if (!myNick) return send(res, 403, { error: '请先设置昵称再发言', needNick: true });
+    const myNick = req.jbUser || validNickOf(clientId);
+    if (!myNick) return send(res, 403, { error: '请先登录再发言', needNick: true, needLogin: true });
     if (!text) return send(res, 400, { error: '说点什么吧' });
     const maxLen = Math.max(20, Number(CONFIG.chatMaxLen) || 300);
     if (text.length > maxLen) return send(res, 400, { error: `一条最多 ${maxLen} 个字` });
@@ -8455,7 +8665,7 @@ async function handle(req, res) {
     const last = state.lastChatAt.get(clientId) || 0;
     if (gap && Date.now() - last < gap) return send(res, 429, { error: '说得太快了，喘口气再发' });
     state.lastChatAt.set(clientId, Date.now());
-    touchClient(clientId, myNick);
+    touchClient(clientId, myNick, !!req.jbUser);
     const msg = pushChat('msg', { clientId, nick: myNick, text });
     return send(res, 200, { ok: true, msg, seq: state.chat.seq });
   }
@@ -8464,23 +8674,23 @@ async function handle(req, res) {
   if (p === '/api/nick/claim' && req.method === 'POST') {
     const b = await readBody(req);
     const clientId = String(b.clientId || '').trim();
-    const firstTime = !validNickOf(clientId);
-    const r = claimNick(clientId, b.nick);
-    if (!r.ok) return send(res, r.taken ? 409 : 400, r);
-    if (firstTime) log('info', `「${r.nick}」进入聊天室（在线 ${onlineCount()} 人）`);
+    // 昵称现在由账号决定，不再接受"自助登记"
+    if (!req.jbUser) return send(res, 401, { error: '请先登录', needLogin: true });
+    const me = touchClient(clientId, req.jbUser, true);
     return send(res, 200, {
       ok: true,
-      nick: r.nick,
+      nick: req.jbUser,
       online: onlineCount(),
       need: voteNeed(),
       users: onlineClients().map((x) => ({ clientId: x.clientId, nick: x.nick, isMe: x.clientId === clientId })),
+      me: me ? { clientId, nick: req.jbUser, nickOk: true } : null,
     });
   }
 
   if (p === '/api/nick/check' && req.method === 'GET') {
     const nick = normNick(u.searchParams.get('nick'));
     const clientId = u.searchParams.get('clientId') || '';
-    const taken = nickTaken(nick, clientId);
+    const taken = !!userOf(nick) || nickTaken(nick, clientId);
     return send(res, 200, {
       nick,
       valid: !!nick && nick.length <= Math.max(4, Number(CONFIG.nickMaxLen) || 12),
@@ -8557,6 +8767,53 @@ async function handle(req, res) {
     const b = await readBody(req);
     if (!requireAdmin(req, res, b)) return;
     return send(res, 200, { ok: true }, { 'Set-Cookie': authCookieHeader(req, accessKey()) });
+  }
+
+  /**
+   * 管理员：用户管理。
+   * body { pin, action } —— 缺省 = 列出全部账号
+   *   action: delete | disable | enable | reset
+   *   reset 会返回一个临时密码（只显示这一次）
+   */
+  if (p === '/api/admin/users' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+    const db = usersDb();
+    const nick = normNick(b.nick);
+    const u = nick ? db.users[nick] : null;
+    if (b.action && b.action !== 'list') {
+      if (!u) return send(res, 404, { error: '账号不存在' });
+      if (b.action === 'delete') {
+        delete db.users[nick];
+        saveUsers();
+        log('info', `管理员删除了账号：${nick}`);
+        return send(res, 200, { ok: true, nick });
+      }
+      if (b.action === 'disable' || b.action === 'enable') {
+        u.disabled = b.action === 'disable';
+        saveUsers();
+        log('info', `管理员${u.disabled ? '停用' : '启用'}了账号：${nick}`);
+        return send(res, 200, { ok: true, nick, disabled: u.disabled });
+      }
+      if (b.action === 'reset') {
+        const pass = crypto.randomBytes(4).toString('hex');
+        const salt = crypto.randomBytes(12).toString('hex');
+        u.salt = salt;
+        u.hash = hashPin(pass, salt);
+        saveUsers();
+        log('info', `管理员重置了账号密码：${nick}`);
+        return send(res, 200, { ok: true, nick, password: pass });
+      }
+      return send(res, 400, { error: '不认识的操作' });
+    }
+    const list = Object.entries(db.users).map(([n, it]) => ({
+      nick: n,
+      createdAt: Number(it.createdAt) || 0,
+      lastLoginAt: Number(it.lastLoginAt) || 0,
+      disabled: !!it.disabled,
+    }));
+    list.sort((a2, b2) => b2.lastLoginAt - a2.lastLoginAt);
+    return send(res, 200, { ok: true, users: list, count: list.length });
   }
 
   /**
@@ -8970,9 +9227,9 @@ async function handle(req, res) {
     const qid = String(b.qid || '').trim();
     if (!qid) return send(res, 400, { error: '缺少 qid' });
     if (!clientId) return send(res, 400, { error: '缺少 clientId（浏览器里刷新一下页面）' });
-    // 只认服务端认过的昵称：不能让一个人开几个标签页刷票
-    const nick = validNickOf(clientId);
-    if (!nick) return send(res, 403, { error: '先在聊天室起个昵称，才能给歌点赞' });
+    // 只认服务端认过的身份：不能让一个人开几个标签页刷票
+    const nick = req.jbUser || validNickOf(clientId);
+    if (!nick) return send(res, 403, { error: '先登录，才能给歌点赞', needLogin: true });
     const r = toggleQueueTop(qid, clientId);
     if (!r.ok) return send(res, r.status || 400, { error: r.error });
     if (r.moved) sysChat(`👍《${state.queue[r.index] ? state.queue[r.index].name : ''}》凑够 ${r.need} 个赞，往前挪了一位`);
@@ -9001,7 +9258,7 @@ async function handle(req, res) {
   if (p === '/api/stop' && req.method === 'POST') {
     const b = await readBody(req);
     const clientId = String(b.clientId || '').trim();
-    const by = (clientId && validNickOf(clientId)) || '';
+    const by = req.jbUser || (clientId && validNickOf(clientId)) || '';
     const r = await stopPlayback(by ? `${by} 按了停止` : '有人按了停止', { by });
     // 本来就没在放、队列也空 → 不刷屏（那种情况多半是误点）
     if (r.stopped || r.cleared) sysChat(by ? `⏹ ${by} 按了停止，全场静音` : '⏹ 有人按了停止，全场静音');

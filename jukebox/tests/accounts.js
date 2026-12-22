@@ -1,0 +1,60 @@
+'use strict';
+/**
+ * 回归测试：账号体系（昵称 + 密码登录）
+ * ------------------------------------------------------------
+ * 上架要求「业务接口必须有身份验证」。这套实现：
+ *   ① users.json 存昵称与 sha256(salt::pass)，密码不落明文
+ *   ② 登录后种 HMAC 会话 Cookie（jb_sess），重启不掉登录
+ *   ③ authGate 未登录一律 401 / 登录页，昵称不再靠自助登记
+ *   ④ 电视端用「设备口令」（?k= → jb_dev），管理操作仍要管理员口令
+ *
+ * 用法：node tests/accounts.js
+ */
+const fs = require('fs');
+const path = require('path');
+
+const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: !!ok, detail: detail || '' });
+  console.log(`${ok ? '  ✅' : '  ❌'} ${name}${detail ? '  — ' + detail : ''}`);
+}
+
+console.log('\n[1] 账号存储');
+check('users.json 路径', /function usersFile\(\)/.test(src) && /users\.json/.test(src));
+check('密码只存哈希', /hash: hashPin\(pass, salt\)/.test(src));
+check('昵称唯一', /这个昵称已经被注册了/.test(src));
+check('密码至少 6 位', /密码至少 6 位/.test(src));
+check('停用账号拒绝登录', /这个账号已被管理员停用/.test(src));
+
+console.log('\n[2] 会话');
+check('HMAC 签名会话', /createHmac\('sha256', sessionSecret\(\)\)/.test(src));
+check('密钥落盘', /session\.key/.test(src));
+check('校验过期时间', /Number\(exp\) > Date\.now\(\)/.test(src));
+check('停用后旧会话失效', /const rec = userOf\(nick\);\s*\n\s*if \(!rec \|\| rec\.disabled\) return '';/.test(src));
+check('Cookie HttpOnly', /HttpOnly/.test(src));
+
+console.log('\n[3] 门禁');
+check('未登录 API 返回 needLogin', /请先登录', needLogin: true/.test(src));
+check('未登录页面给登录/注册页', /loginPage\(next, '', u\.searchParams\.get\('tab'\) === 'reg'\)/.test(src));
+check('注册/登录接口放行', /p\.startsWith\('\/api\/auth\/'\)\) return true;/.test(src));
+check('管理员接口自行校验口令', /p\.startsWith\('\/api\/admin\/'\)\) return true;/.test(src));
+check('音箱拉流放行', /p\.startsWith\('\/audio\/'\)\) return true;/.test(src));
+check('电视设备口令 → jb_dev', /jb_dev=\$\{encodeURIComponent\(key\)\}/.test(src));
+
+console.log('\n[4] 身份不再靠昵称登记');
+check('昵称登记需要登录', /昵称现在由账号决定，不再接受"自助登记"/.test(src));
+check('聊天用会话昵称', /const myNick = req\.jbUser \|\| validNickOf\(clientId\);/.test(src));
+check('点歌人用会话昵称', /enqueue\(song, req\.jbUser \|\| b\.requester\)/.test(src));
+check('点赞用会话昵称', /const nick = req\.jbUser \|\| validNickOf\(clientId\);/.test(src));
+check('validNickOf 优先账号', /if \(c\.account\) return c\.account;/.test(src));
+
+console.log('\n[5] 管理员用户管理');
+check('用户列表接口', /p === '\/api\/admin\/users'/.test(src));
+check('重置密码返回临时口令', /password: pass/.test(src));
+check('删除账号', /delete db\.users\[nick\]/.test(src));
+check('停用/启用', /u\.disabled = b\.action === 'disable'/.test(src));
+
+const bad = results.filter((r) => !r.ok);
+console.log(`\n${bad.length ? '❌' : '✅'} ${results.length - bad.length}/${results.length} 通过`);
+if (bad.length) process.exitCode = 1;

@@ -557,6 +557,12 @@
   .settings-card .offrow{gap:8px}.settings-card .offrow .sw{height:34px;padding:0 9px;border-radius:10px;font-size:11px}.settings-card .offrow .sw input{width:14px;height:14px}.settings-card #srcRows{display:flex;flex-wrap:wrap;align-items:center;gap:8px!important}.settings-card #srcRows .btn{height:34px}.settings-card #srcSave{height:34px;min-height:34px;padding:0 13px;margin:0 0 0 2px;align-self:center;white-space:nowrap}
   .libdirs{margin:0!important;display:grid;gap:9px}.libdir-item{display:grid;grid-template-columns:130px minmax(0,1fr) auto;align-items:center;gap:10px;padding:0!important;border:0!important;background:none!important}.dir-path{grid-column:2;grid-row:1;height:38px;display:flex;align-items:center;min-width:0;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.2);font-size:11px}.dir-label{grid-column:1;grid-row:1;font-size:11px;color:var(--tx2)}.dir-del{grid-column:3;grid-row:1;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--tx2)}
   .settings-card #libDirs>div:last-child{grid-column:2;margin:0!important}.settings-card #libDirAdd{display:flex;gap:8px;margin-top:10px}.settings-card #libDirAdd input{flex:1;min-width:0;height:38px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:12px}
+  .usr-list{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+  .usr-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:12.5px}
+  .usr-row .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .usr-row .t{color:var(--tx3);font-size:11.5px;white-space:nowrap}
+  .usr-row.off .n{color:var(--tx3);text-decoration:line-through}
+  .usr-row button{height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:11.5px;cursor:pointer;color:var(--tx2)}
   .wan-line{gap:10px}.wan-line .label{flex:0 0 auto;white-space:nowrap}.wan-line input{flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px}
   .wan-qr{display:flex;align-items:center;gap:14px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.02)}
   .wan-qr img{width:132px;height:132px;border-radius:8px;background:#fff;flex:0 0 auto}
@@ -785,7 +791,7 @@
     <div class="online" id="onlineBox" title="聊天室在线人数">💬 <b id="onlineN">0</b><span class="lbl"> 人在线</span></div>
     <div class="me">
       <span class="nick" id="meNick">—</span>
-      <button id="btnRename" title="改昵称">✏️</button>
+      <button id="btnRename" title="退出登录">⏏️</button>
     </div>
     <div class="volwrap">
       <button class="btn ghost sm volbtn" id="btnVol" title="音量（点一下下拉调整）" aria-haspopup="true" aria-expanded="false">
@@ -1026,11 +1032,18 @@
         </div>
       </section>
       <section class="settings-card wide">
-        <h3 class="settings-title"><span class="settings-icon">🔑</span>访问口令</h3>
-        <p class="hint">局域网访问不需要口令，打开即用；只有公网 / 反代访问才需要。换口令后外网旧链接和已登录的访客都会失效。管理员口令仍用于修改设置。</p>
-        <div class="settings-row wan-line"><span class="label">访问口令：</span><code id="accKey" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="accCopy" type="button">复制</button><button class="btn ghost sm" id="accRotate" type="button">换一个</button></div>
+        <h3 class="settings-title"><span class="settings-icon">🔑</span>设备口令（电视端）</h3>
+        <p class="hint">电视、投影这类不好输账号密码的设备用这个口令打开 <code>/tv</code>：把下面的「电视端链接」在电视浏览器里打开一次即可。网页和手机请用昵称 + 密码登录。换口令后电视需要重新打开链接。</p>
+        <div class="settings-row wan-line"><span class="label">设备口令：</span><code id="accKey" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="accCopy" type="button">复制</button><button class="btn ghost sm" id="accRotate" type="button">换一个</button></div>
         <div class="settings-row wan-line"><span class="label">电视端链接：</span><code id="accTv" style="font-size:12px;color:var(--tx2);word-break:break-all">—</code><button class="btn ghost sm" id="accCopyTv" type="button">复制</button></div>
         <div class="msg" id="accMsg"></div>
+      </section>
+      <section class="settings-card wide">
+        <h3 class="settings-title"><span class="settings-icon">👥</span>账号</h3>
+        <p class="hint">访问点歌台需要昵称和密码，第一次来先注册；点歌、发言、投票都记在账号名下。忘记密码可在这里重置，临时密码只显示一次。</p>
+        <div class="settings-row wan-line"><span class="label">已注册：</span><code id="usrCount" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="usrLoad" type="button">刷新</button></div>
+        <div id="usrList" class="usr-list"></div>
+        <div class="msg" id="usrMsg"></div>
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="wan-toggle"><span class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></span><span class="wan-state" id="wanState">已关闭</span></label></h3>
@@ -1190,7 +1203,13 @@ async function api(path, opt){
   const r = await fetch(path, opt);
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json().catch(() => ({})) : await r.text();
-  if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
+  if (!r.ok) {
+    // 会话过期/未登录：直接回登录页，别让人对着报错发呆
+    if (r.status === 401 && data && data.needLogin) {
+      location.href = '/?next=' + encodeURIComponent(location.pathname + location.search);
+    }
+    throw new Error((data && data.error) || ('HTTP ' + r.status));
+  }
   return data;
 }
 function post(path, body){
@@ -1250,7 +1269,11 @@ $('gateNick').addEventListener('input', () => {
   }, 380);
 });
 $('gateNick').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('gateGo').click(); });
-$('btnRename').onclick = () => openGate(myNick ? 'rename' : 'first');
+$('btnRename').onclick = async () => {
+  if (!confirm('退出当前账号？退出后要重新输入密码才能点歌。')) return;
+  try { await post('/api/auth/logout', {}); } catch (e) { /* 尽力而为 */ }
+  location.reload();
+};
 
 $('gateGo').onclick = async () => {
   const v = $('gateNick').value.trim();
@@ -2347,7 +2370,7 @@ $('btnSetup').onclick = () => {
   if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
   paintAdmin();
   refreshAdminStatus().then(() => paintAdmin());
-  if (adminReady) { loadSetupDirs(); loadAccess(); loadWan(); }
+  if (adminReady) { loadSetupDirs(); loadAccess(); loadUsers(); loadWan(); }
 };
 $('btnSetupClose').onclick = closeSetup;
 $('adminCardLogin').onclick = async () => {
@@ -2377,6 +2400,7 @@ $('adminCardLogin').onclick = async () => {
     if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
     await loadSetupDirs();
     await loadAccess();
+    await loadUsers();
     await loadWan();
   } catch (err) { msg.textContent = err.message || (needSetup ? '设置失败' : '管理员验证失败'); }
   finally { btn.disabled = false; }
@@ -2403,6 +2427,40 @@ async function loadSetupDirs(){
     renderAuthorizedDirs(dirs);
   } catch (e) { toast('读取曲库目录失败：' + e.message, 'err'); }
 }
+// ---------- 设置：账号管理 ----------
+async function loadUsers(){
+  if (!adminReady) return;
+  try { renderUsers(await post('/api/admin/users', { pin: adminPin })); }
+  catch (e) { $('usrMsg').textContent = e.message || '读取账号失败'; }
+}
+function renderUsers(r){
+  $('usrCount').textContent = ((r && r.count) || 0) + ' 个';
+  const box = $('usrList');
+  const list = (r && r.users) || [];
+  if (!list.length) { box.innerHTML = '<div style="color:var(--tx3);font-size:12px">还没有账号，打开首页注册第一个</div>'; return; }
+  box.innerHTML = list.map(u => `<div class="usr-row${u.disabled ? ' off' : ''}">
+    <span class="n">${esc(u.nick)}</span>
+    <span class="t">${u.lastLoginAt ? '上次登录 ' + fmtClock(u.lastLoginAt) : '从未登录'}</span>
+    <button data-act="reset" data-nick="${esc(u.nick)}">重置密码</button>
+    <button data-act="${u.disabled ? 'enable' : 'disable'}" data-nick="${esc(u.nick)}">${u.disabled ? '启用' : '停用'}</button>
+    <button data-act="delete" data-nick="${esc(u.nick)}">删除</button>
+  </div>`).join('');
+  box.querySelectorAll('button[data-act]').forEach(b => { b.onclick = () => userAct(b.dataset.act, b.dataset.nick); });
+}
+async function userAct(act, nick){
+  if (!adminReady) return;
+  const label = { reset: '重置密码', disable: '停用', enable: '启用', delete: '删除' }[act] || act;
+  if (!confirm(`${label}「${nick}」？`)) return;
+  try {
+    const r = await post('/api/admin/users', { pin: adminPin, action: act, nick });
+    $('usrMsg').textContent = (act === 'reset' && r.password)
+      ? `「${r.nick}」的新密码：${r.password}（只显示这一次，请立刻告诉对方）`
+      : `${label}成功`;
+    loadUsers();
+  } catch (e) { $('usrMsg').textContent = e.message || '操作失败'; }
+}
+$('usrLoad').onclick = loadUsers;
+
 // ---------- 设置：访问口令 ----------
 let accessState = null;
 async function loadAccess(){
@@ -3351,9 +3409,21 @@ paintSingers();
 // ---------- 初始化 ----------
 paintAdmin();
 paintMe();
-refresh();
-live();
-setInterval(() => { refresh(); live(); }, 2000);
+(async () => {
+  // 昵称由登录账号决定：拿到会话昵称就不再弹昵称门
+  try {
+    const r = await api('/api/me');
+    if (r && r.loggedIn && r.nick) {
+      myNick = r.nick;
+      localStorage.setItem(NICK_KEY, r.nick);
+      nickOk = true;
+      paintMe();
+    }
+  } catch (e) { /* 没登录就走服务端登录页，不会到这一步 */ }
+  refresh();
+  live();
+  setInterval(() => { refresh(); live(); }, 2000);
+})();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh(); live(); } });
 // 页面被切到后台久了，回来立刻补一次心跳（免得别人以为你走了）
 window.addEventListener('focus', () => live());
