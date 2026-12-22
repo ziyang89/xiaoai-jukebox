@@ -588,35 +588,7 @@
   .source-admin-panel .msg{margin-top:8px;font-size:12px;color:var(--tx2)}
   .settings-foot{padding:0 20px 18px;color:var(--tx3);font-size:11px}
   @media(max-width:760px){.sheet{padding:0}.sheet .sbox{height:100%;max-height:100%;border-radius:0;border-left:0;border-right:0}.sheet-head{height:64px;padding:0 17px}.settings-grid{grid-template-columns:1fr;padding:12px;gap:10px}.settings-card.wide{grid-column:auto}.settings-card.admin-card{grid-column:auto;grid-row:auto}.settings-card{padding:15px}.settings-foot{padding:0 14px 16px}.libdir-item{grid-template-columns:1fr auto;gap:5px}.dir-label{grid-column:1/-1}.dir-path{grid-column:1;grid-row:2}.dir-del{grid-column:2;grid-row:2}.settings-card #libDirs>div:last-child{grid-column:1/-1}.setup-login-box{padding:22px}}
-  /* ================= 弹层（昵称门 / 管理员 / 定时关闭） ================= */
-  .gate{
-    position:fixed;inset:0;z-index:90;display:none;align-items:center;justify-content:center;padding:24px;
-    background:rgba(3,4,9,.86);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
-  }
-  .gate.show{display:flex}
-  @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.975)}to{opacity:1;transform:none}}
-  .gbox{
-    width:min(400px,100%);border-radius:28px;background:#0b0e19;border:1px solid var(--line2);
-    box-shadow:0 60px 140px -30px rgba(0,0,0,.95);padding:28px 26px 24px;text-align:center;animation:pop .2s ease-out;
-  }
-  .gico{
-    width:60px;height:60px;margin:0 auto 14px;border-radius:20px;display:grid;place-items:center;font-size:28px;
-    background:linear-gradient(140deg,var(--amb1),var(--amb2));box-shadow:0 14px 40px -12px var(--amb1);
-  }
-  .gbox h3{margin:0 0 8px;font-size:19px;font-weight:800}
-  .gbox p{margin:0 0 16px;font-size:13px;color:var(--tx2);line-height:1.65}
-  .gbox input{
-    width:100%;height:48px;padding:0 16px;border-radius:15px;border:1px solid var(--line);
-    background:rgba(255,255,255,.05);font-size:16px;text-align:center;font-weight:600;letter-spacing:.5px;
-  }
-  .gbox input:focus{outline:none;border-color:rgba(94,234,212,.6);box-shadow:0 0 0 4px rgba(94,234,212,.14)}
-  .gmsg{min-height:18px;margin:9px 0 12px;font-size:12.5px;color:var(--err)}
-  .gmsg.ok{color:var(--ok)}
-  .gbox .btn{width:100%;height:48px;font-size:15px;border-radius:15px;
-    background:linear-gradient(135deg,var(--pri),#5b3fe0);border-color:transparent;color:#fff;
-    box-shadow:0 12px 34px -12px var(--pri)}
-  .gbox .btn:hover{background:linear-gradient(135deg,#8b6dff,#6b4ff0);box-shadow:0 16px 40px -12px var(--pri)}
-
+  /* ================= 弹层（定时关闭 / 风险确认） ================= */
   .modal{
     position:fixed;inset:0;z-index:85;display:none;align-items:center;justify-content:center;padding:24px 18px;
     background:rgba(3,4,9,.82);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);
@@ -942,18 +914,6 @@
 </div>
 
 <!-- ============ 管理员设置 ============ -->
-<!-- 昵称门：新进来必须先起个唯一昵称 -->
-<div class="gate" id="nickGate">
-  <div class="gbox">
-    <div class="gico">🎵</div>
-    <h3 id="gateTitle">先给自己起个昵称</h3>
-    <p id="gateDesc">聊天室里要靠昵称认人，所以昵称不能重复 —— 被别人用了就得换一个。</p>
-    <input id="gateNick" maxlength="12" placeholder="1-12 个字" autocomplete="off">
-    <div class="gmsg" id="gateMsg"></div>
-    <button class="btn" id="gateGo">进入点歌台</button>
-  </div>
-</div>
-
 <div class="sheet" id="setupCard">
   <div class="sbox">
     <header class="sheet-head"><h2>设置 <span class="brand">小爱点歌台</span></h2><button class="x" id="btnSetupClose" type="button" title="关闭">✕</button></header>
@@ -1155,15 +1115,6 @@ function nick(){ return myNick || ''; }
 
 // ---------- 工具 ----------
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-/** 秒 → "7 天" / "12 小时" / "30 分钟"（昵称占用的自动释放文案用） */
-function ttlText(sec){
-  sec = Math.max(0, Math.round(sec || 0));
-  if (!sec) return '永不过期';
-  if (sec >= 86400) return `${Math.round(sec / 86400)} 天`;
-  if (sec >= 3600) return `${Math.round(sec / 3600)} 小时`;
-  if (sec >= 60) return `${Math.round(sec / 60)} 分钟`;
-  return `${sec} 秒`;
-}
 function fmtTime(sec){
   sec = Math.max(0, Math.round(sec || 0));
   const m = Math.floor(sec / 60), s = sec % 60;
@@ -1210,96 +1161,14 @@ function post(path, body){
   return api(path, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {}) });
 }
 
-// ---------- 昵称门 ----------
-let gateOpen = false;
-
-/** reason: 'first' 首次进入 | 'rename' 主动改名 | 'lost' 昵称被服务端判定失效 */
-function openGate(reason){
-  gateOpen = true;
-  $('gateTitle').textContent = reason === 'rename' ? '换个昵称' : '先给自己起个昵称';
-  const ttlSec = (LAST && LAST.nickTtlSec) || 0;
-  const ttlTip = ttlSec ? ` 名字被别人占着也别急 —— 原主人 ${ttlText(ttlSec)}没出现就会自动释放。` : '';
-  $('gateDesc').innerHTML = reason === 'first'
-    ? '聊天室里要靠昵称认人，所以昵称不能重复 —— 被别人用了就得换一个。' + ttlTip
-    : (reason === 'lost'
-      ? '这个昵称在服务端已经不属于你了（可能被别人占了，或原主人太久没用被回收了），重新起一个吧。'
-      : '改完昵称，聊天室里的记录和投票都会跟着新名字走。');
-  $('gateNick').value = reason === 'rename' ? (myNick || '') : '';
-  $('gateMsg').textContent = '';
-  $('gateMsg').className = 'gmsg';
-  $('nickGate').classList.add('show');
-  setTimeout(() => { try { $('gateNick').focus(); $('gateNick').select(); } catch(e){} }, 80);
-}
-function closeGate(){
-  gateOpen = false;
-  $('nickGate').classList.remove('show');
-}
-
-let checkTimer = null;
-let nickChecked = '';   // 上一次服务端确认可用的昵称
-$('gateNick').addEventListener('input', () => {
-  const v = $('gateNick').value.trim();
-  const msg = $('gateMsg');
-  msg.className = 'gmsg';
-  if (!v) { msg.textContent = ''; clearTimeout(checkTimer); return; }
-  if (v === nickChecked) { msg.textContent = '✅ 这个名字可以用'; msg.className = 'gmsg ok'; return; }
-  clearTimeout(checkTimer);
-  checkTimer = setTimeout(async () => {
-    try {
-      const r = await api('/api/nick/check?nick=' + encodeURIComponent(v) + '&clientId=' + encodeURIComponent(CID));
-      if ($('gateNick').value.trim() !== v) return; // 用户又改了
-      if (!r.valid) { msg.textContent = `昵称最多 ${r.maxLen} 个字`; return; }
-      if (r.taken) {
-        // 被别人占着 —— 如果那个名字快到期了，顺便说一句，省得白等
-        msg.textContent = r.releasesInSec > 0
-          ? `❌ 这个名字有人用了（原主人 ${ttlText(r.releasesInSec)}内没出现就会自动释放）`
-          : '❌ 这个名字已经有人用了';
-        return;
-      }
-      nickChecked = v;
-      msg.textContent = '✅ 这个名字可以用';
-      msg.className = 'gmsg ok';
-    } catch(e){ /* 查重失败不拦着提交，服务端还会再判一次 */ }
-  }, 380);
-});
-$('gateNick').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('gateGo').click(); });
 $('btnRename').onclick = async () => {
   if (!confirm('退出当前账号？退出后要重新输入密码才能点歌。')) return;
   try { await post('/api/auth/logout', {}); } catch (e) { /* 尽力而为 */ }
   location.reload();
 };
 
-$('gateGo').onclick = async () => {
-  const v = $('gateNick').value.trim();
-  const msg = $('gateMsg');
-  const btn = $('gateGo');
-  if (!v) { msg.textContent = '昵称不能为空'; msg.className = 'gmsg'; return; }
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spin"></span>';
-  msg.className = 'gmsg';
-  msg.textContent = '';
-  try {
-    const r = await post('/api/nick/claim', { clientId: CID, nick: v });
-    myNick = r.nick;
-    localStorage.setItem(NICK_KEY, myNick);
-    nickOk = true;
-    paintMe();
-    closeGate();
-    toast(`欢迎，${myNick}`, 'ok');
-    live();
-    refresh();
-  } catch (e) {
-    msg.className = 'gmsg';
-    msg.textContent = '❌ ' + e.message;
-    if (/有人用|已经/.test(e.message)) nickChecked = '';
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '进入点歌台';
-  }
-};
-
 function paintMe(){
-  setText($('meNick'), nickOk ? myNick : (myNick ? myNick + '（未确认）' : '—'));
+  setText($('meNick'), myNick || '—');
 }
 
 // ---------- 聊天室 ----------
@@ -1355,16 +1224,8 @@ function renderChatUsers(){
 }
 
 async function live(){
-  // 还没起昵称 → 不心跳（不然会以"无昵称"混进在线列表）
-  if (gateOpen) return;
   try {
-    const r = await post('/api/live', { clientId: CID, nick: myNick, since: chatSince });
-    if (r.needNick) {
-      nickOk = false;
-      paintMe();
-      openGate(myNick ? 'lost' : 'first');
-      return;
-    }
+    const r = await post('/api/live', { clientId: CID, since: chatSince });
     nickOk = true;
     paintMe();
 
@@ -1398,7 +1259,7 @@ async function sendChat(){
   const inp = $('chatInput');
   const text = inp.value.trim();
   if (!text) return;
-  if (!nickOk) { openGate('first'); return; }
+  if (!nickOk) return;
   inp.value = '';
   try {
     await post('/api/chat/send', { clientId: CID, text });
@@ -1449,7 +1310,7 @@ function paintVote(vote, online){
 function voteNeedIsOne(n){ return n <= 1; }
 
 async function doSkip(){
-  if (!nickOk) { openGate('first'); return; }
+  if (!nickOk) return;
   const btn = $('btnVoteSkip');
   btn.disabled = true;
   try {
@@ -1752,7 +1613,7 @@ function metaBlock(name, artistHtml, tagsHtml, extraHtml) {
 }
 
 async function enqueue(song, btn){
-  if (!nickOk) { openGate('first'); return; }
+  if (!nickOk) return;
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
   try {
     const r = await post('/api/enqueue', { song, requester: myNick });
@@ -1984,7 +1845,7 @@ async function refresh(){
     // 内容没变时 paintQueueHtml 不会重建 DOM，这里的重复绑定是幂等的（同一个节点重新赋 onclick）
     $('queue').querySelectorAll('[data-top]').forEach(b => {
       b.onclick = async () => {
-        if (!nickOk) { openGate('first'); return; }
+        if (!nickOk) return;
         b.disabled = true;
         try {
           const r = await post('/api/top', { qid: b.dataset.top, clientId: CID });
@@ -3352,15 +3213,13 @@ window.addEventListener('focus', () => live());
 
 <script>
 /* 交互增强（2026-12-04）：只加两个全局快捷键，不碰主逻辑。
-   / 或 Ctrl/Cmd+K → 聚焦点歌搜索框（正在输入框里打字时不抢焦点；昵称门没进完也不抢） */
+   / 或 Ctrl/Cmd+K → 聚焦点歌搜索框（正在输入框里打字时不抢焦点） */
 (function () {
   document.addEventListener('keydown', function (e) {
     var hit = e.key === '/' || ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K'));
     if (!hit) return;
     var t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-    var gate = document.getElementById('nickGate');
-    if (gate && gate.classList.contains('show')) return;
     e.preventDefault();
     if (window.openPalette) { window.openPalette('song'); return; }
     var q = document.getElementById('q');

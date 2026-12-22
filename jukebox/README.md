@@ -11,7 +11,7 @@ cp config.example.json config.json
 JB_CONFIG=./config.json node server.js
 ```
 
-浏览器打开 `http://NAS_IP:58092`，按向导连接小爱音箱，再设置管理员口令。
+浏览器打开 `http://NAS_IP:58092`，先注册一个账号（第一个注册的账号自动是管理员），再按向导连接小爱音箱。
 
 ## 数据与备份
 
@@ -24,7 +24,7 @@ JB_CONFIG=./config.json node server.js
 
 ## 曲库与播放
 
-扫描优先读取音频标签，没有标签时按文件名推断歌名和歌手。本地文件通过索引点播；删除和重新扫描等管理操作需要管理员口令。
+扫描优先读取音频标签，没有标签时按文件名推断歌名和歌手。本地文件通过索引点播；删除和重新扫描等管理操作只有管理员账号能调用。
 
 应用按音箱兼容性选择原样播放或转码。默认允许 MP3、FLAC 直通；其他格式依赖 ffmpeg。可使用 `JB_DIRECT_FORMATS` 和 `JB_TRANSCODE_CACHE_MB` 调整兼容格式及缓存上限。
 

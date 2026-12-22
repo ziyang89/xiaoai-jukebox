@@ -2,6 +2,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
 
+## [2.6.0] - 2026-12-22
+
+### 变更
+
+- **移除「设置昵称」弹窗**（`#nickGate`）与整套昵称占用系统（`nicks.json`、昵称 TTL、`/api/nick/claim`、`/api/nick/check`、`/api/admin/nicks`、`/api/admin/nick/release`）：昵称现在完全由登录账号决定。
+- `/api/live` 不再接受客户端自报昵称；`needNick` 固定为 `false`，`me.nick` 取自登录账号。
+- 手机页去掉自动领取昵称（`ensureNick` 改为读取当前账号 `/api/me`）。
+- 清理已废弃的管理员口令相关代码（`admin.json` 读写、`verifyAdminPin`、`setAdminPin`、旧 `jb_auth` 访问口令 Cookie）；`/api/state` 里 `adminSource` 固定 `account`。
+- `/api/skip` 的管理员直切改为按登录账号角色判定。
+- 删除 3 个已失效的测试（`nick-ttl.js`、`chat-vote.js`、`admin-setup.js`），同步更新文档与配置说明。
+
 ## [2.5.0] - 2026-12-22
 
 ### 变更

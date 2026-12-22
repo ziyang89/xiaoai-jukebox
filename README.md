@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/license-CC%20BY--SA%204.0-lightgrey)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.5.0-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.6.0-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -31,7 +31,7 @@
 | 点歌打榜 | 按本地播放次数排歌手 Top 30，点头像直接点热歌 |
 | 随机电台 | 队列播空后从曲库续播，优先避开近期曲目 |
 | 定时关闭 | 15/30/60/90 分钟或指定时间，可每日重复；到点停声、**不清队列** |
-| 聊天室 / 昵称 | 系统播报 + 自由聊天；首次设唯一昵称，闲置 7 天释放 |
+| 聊天室 | 系统播报 + 自由聊天；发言用登录账号的昵称 |
 | 多端入口 | 手机点歌页、电视大屏 `/tv`、Android TV APK |
 | 外网访问（可选） | 设置里填自己的 DDNS/反代地址，生成带访问口令的外网二维码；关闭时只监听局域网地址，公网来源一律拒绝 |
 | 账号登录 | 昵称 + 密码注册登录，点歌/发言/投票都记在账号名下；未登录只能看到登录页；**第一个注册的账号自动成为管理员**，其余为普通用户；电视端用设备口令 |
@@ -109,7 +109,7 @@
 
 不想用商店，也可以本地安装 `.fpk`：
 
-1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.5.0.fpk`
+1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.6.0.fpk`
 2. 飞牛 Web 界面 → **应用中心** → **左下角「本地安装」** → 选这个 `.fpk`
 3. 向导里确认依赖（`Node.js v22`）→ 选存储卷（一般 `vol1`）→ 装完
 4. **先别急着打开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
@@ -328,7 +328,7 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.5.0（2026-12-22）**：管理权限改为跟着账号走 —— 第一个注册的账号自动成为管理员，其余为普通用户；设置里不再需要解锁管理员口令。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.6.0（2026-12-22）**：彻底移除旧的「设置昵称」弹窗与昵称占用系统（身份统一走账号），清理管理员口令遗留代码与过时测试。
 
 ## 许可
 

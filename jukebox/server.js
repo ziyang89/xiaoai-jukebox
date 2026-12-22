@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -94,7 +94,7 @@ const DEFAULT_CONFIG = {
    * 音箱拉流仍然走 publicBase（局域网），不受这里影响。
    */
   wan: { enabled: null, base: '', key: '', riskAck: false },
-  /** 访客访问口令：扫码/浏览器首次访问用；管理员口令仍用于改设置 */
+  /** 设备口令（电视端）：/tv?k= 打开一次即记住 */
   access: { key: '' },
   /** 音频落地目录（网络音频下载到这里，也扫描这里已有的本地音乐） */
   musicDir: path.join(ROOT, 'music'),
@@ -300,7 +300,6 @@ const DEFAULT_CONFIG = {
    * 绝不留明文、也绝不下发给前端。
    * 设置后，"停止播放"这类影响全场的操作必须凭它才能执行。
    */
-  adminPin: '',
 
   // ---------------- 聊天室 / 在线人数 / 投票切歌 ----------------
 
@@ -308,17 +307,6 @@ const DEFAULT_CONFIG = {
   chatMaxMessages: 200,
   /** 昵称最大长度 */
   nickMaxLen: 12,
-  /**
-   * 昵称占用多久没人用就自动释放（秒）。默认 7 天。
-   *
-   * 为什么需要它：clientId 存在浏览器 localStorage 里 —— 一旦清了浏览器数据、
-   * 换手机或换浏览器，那个人就换了新 clientId，**旧昵称会永久锁死**（家庭场景
-   * 比如「妈妈」换台设备就再也用不了这个名字）。
-   * 有了 TTL，只要昵称原主人在这个期限内出现过（心跳/发言/点歌都算），占用就续期；
-   * 超过期限没人用 → 视为弃用，别人可以认领。
-   * 设为 0 = 永不过期（退回旧行为）。
-   */
-  nickTtlSec: 7 * 86400,
   /** 多少毫秒没心跳就当这个人离开了聊天室 */
   onlineWindowMs: 20000,
   /** 单条聊天消息最大长度 */
@@ -402,8 +390,6 @@ function loadConfig() {
   if (process.env.JB_LIBRARY_INDEX) cfg.libraryIndexFile = process.env.JB_LIBRARY_INDEX;
   if (process.env.JB_CHAT_MAX) cfg.chatMaxMessages = Number(process.env.JB_CHAT_MAX);
   if (process.env.JB_NICK_MAX) cfg.nickMaxLen = Number(process.env.JB_NICK_MAX);
-  if (process.env.JB_NICK_TTL_SEC != null && process.env.JB_NICK_TTL_SEC !== '')
-    cfg.nickTtlSec = Number(process.env.JB_NICK_TTL_SEC);
   if (process.env.JB_ONLINE_WINDOW_MS) cfg.onlineWindowMs = Number(process.env.JB_ONLINE_WINDOW_MS);
   if (process.env.JB_SKIP_VOTE) cfg.skipVoteEnabled = !/^(0|false|no|off)$/i.test(process.env.JB_SKIP_VOTE);
   // 下班倒计时（右栏展示用）：JB_COMMUTE_OFF=1 关掉这张卡，时间都是 HH:MM
@@ -443,7 +429,6 @@ function loadConfig() {
     }
   }
   // 放在最后：环境变量优先级最高（想用 env 顶掉文件里的值就走这里）
-  if (process.env.JB_ADMIN_PIN) cfg.adminPin = process.env.JB_ADMIN_PIN;
 
   // 只认这五个在线音源，配置里的其它值一律丢弃
   const KNOWN_SOURCES = ['qq', 'kugou', 'kuwo', 'migu', 'netease'];
@@ -5564,12 +5549,6 @@ const state = {
   chat: { seq: 0, msgs: [] },
   /** clientId → { nick, lastSeen, joinedAt }（在线判定靠 lastSeen 心跳，不靠连接） */
   clients: new Map(),
-  /**
-   * nick → { clientId, lastSeen }（昵称唯一性：一个昵称只能被一个人占着）
-   * lastSeen = 原主人最后一次出现的时刻，用来判断占用是否已过期。
-   * 读取一律走 nickHolder()，别直接 .get() —— 那里会处理 TTL。
-   */
-  nickOwner: new Map(),
   /** 最近一次发言时间：clientId → ms（用于限流防刷屏） */
   lastChatAt: new Map(),
   /** 切歌投票：只针对"当前这一首"，歌一换就作废 */
@@ -5667,10 +5646,9 @@ function queueSnapshot() {
         qqReady: qqConfigured(),
       };
     })(),
-    /** 管理员口令是否已设置（前端据此决定"引导设置"还是"输入口令"）。
-     *  只给布尔值与来源，绝不下发口令本身。 */
-    adminConfigured: adminConfigured(),
-    adminSource: adminSource(),
+    /** 管理权限由账号决定（第一个注册的账号是管理员） */
+    adminConfigured: true,
+    adminSource: 'account',
     publicBase: publicBase(),
     /** 二维码专用地址（电视端点歌码），为空表示跟随 publicBase */
     qrBase: String(state.cfg.qrBase || '').replace(/\/+$/, ''),
@@ -5700,10 +5678,6 @@ function queueSnapshot() {
     chatSeq: state.chat.seq,
     /** 投票切歌开关（关掉就等于"点了就切"） */
     voteEnabled: state.cfg.skipVoteEnabled !== false,
-    /** 昵称占用有效期（秒，0 = 永不过期）；超过这个期限没出现就自动释放给别人用 */
-    nickTtlSec: nickTtlSecCfg(),
-    /** 当前被占的昵称数（不含已过期的） */
-    nickCount: activeNickCount(),
     /**
      * 进度条防抖阈值：状态接口的全零读数连续出现几次才认账。
      * 真机那台会每 7 秒闪一次 idle（position/duration 全 0），照单全收进度条就来回跳。
@@ -6088,22 +6062,6 @@ function accessKey() {
   return String((state.cfg && state.cfg.access && state.cfg.access.key) || '');
 }
 
-function authCookieHeader(req, key) {
-  const secure = /^https$/i.test(String(req.headers['x-forwarded-proto'] || ''));
-  return `jb_auth=${encodeURIComponent(key)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure ? '; Secure' : ''}`;
-}
-
-/** Cookie 有效：本站访问口令，或外网口令（外网二维码登录后也算） */
-function authCookieOk(req) {
-  const c = parseCookies(req.headers.cookie);
-  const key = accessKey();
-  if (key && c.jb_auth && safeEqual(c.jb_auth, key)) return true;
-  if (wanEnabled() && c.jb_wan && safeEqual(c.jb_wan, wanKey())) return true;
-  const hp = req.headers['x-admin-pin'];
-  if (hp && verifyAdminPin(hp)) return true;
-  return false;
-}
-
 function escHtml(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -6412,7 +6370,6 @@ async function stopPlayback(reason = '有人按了停止', opts = {}) {
 //   · "聊天室里的人" = 在线 **且** 已设昵称的人。投票切歌的分母就是它。
 
 const chatFile = () => path.join(CONFIG.dataDir, 'chat.json');
-const nicksFile = () => path.join(CONFIG.dataDir, 'nicks.json');
 
 function chatLimit() {
   return Math.max(20, Number(CONFIG.chatMaxMessages) || 200);
@@ -6440,58 +6397,13 @@ function flushChat() {
   }
 }
 
-let nickSaveTimer = null;
-function saveNicksSoon() {
-  clearTimeout(nickSaveTimer);
-  nickSaveTimer = setTimeout(flushNicks, 400);
-}
-function flushNicks() {
-  clearTimeout(nickSaveTimer);
-  try {
-    fs.mkdirSync(CONFIG.dataDir, { recursive: true });
-    // 落盘时顺手剔掉已过期的，别让文件无限长大
-    const ttl = nickTtlMs();
-    const now = Date.now();
-    const nicks = {};
-    for (const [nick, it] of state.nickOwner) {
-      if (ttl && now - Number(it.lastSeen || 0) > ttl) continue;
-      nicks[nick] = { clientId: it.clientId, lastSeen: Number(it.lastSeen) || now };
-    }
-    fs.writeFileSync(nicksFile(), JSON.stringify({ version: 2, nicks }, null, 0), 'utf8');
-  } catch (e) {
-    log('warn', `昵称表写入失败：${e.message}`);
-  }
-}
-
-/** 启动时读回聊天记录与昵称占用表（重启不丢） */
+/** 启动时读回聊天记录（重启不丢） */
 async function restoreChat() {
   try {
     const d = JSON.parse(await fsp.readFile(chatFile(), 'utf8'));
     state.chat.msgs = Array.isArray(d.msgs) ? d.msgs.slice(-chatLimit()) : [];
     state.chat.seq = Number(d.seq) || (state.chat.msgs.length ? state.chat.msgs[state.chat.msgs.length - 1].id : 0);
     if (state.chat.msgs.length) log('info', `恢复聊天记录：${state.chat.msgs.length} 条`);
-  } catch {
-    /* 首次运行无文件 */
-  }
-  try {
-    const d = JSON.parse(await fsp.readFile(nicksFile(), 'utf8'));
-    const now = Date.now();
-    let dropped = 0;
-    for (const [nick, v] of Object.entries(d.nicks || {})) {
-      // v1 存的是裸 clientId 字符串；v2 存 {clientId,lastSeen}
-      const item =
-        typeof v === 'string'
-          ? { clientId: v, lastSeen: now } // 旧格式：当作"刚刚还在用"，给满一个 TTL（宁可保守，别误抢）
-          : { clientId: String((v && v.clientId) || ''), lastSeen: Number(v && v.lastSeen) || now };
-      if (!item.clientId) continue;
-      if (nickExpired(item)) {
-        dropped++;
-        continue;
-      }
-      state.nickOwner.set(nick, item);
-    }
-    if (dropped) log('info', `启动时丢弃 ${dropped} 个已过期的昵称占用`);
-    if (state.nickOwner.size) log('info', `恢复昵称占用：${[...state.nickOwner.keys()].join('、')}`);
   } catch {
     /* 首次运行无文件 */
   }
@@ -6522,46 +6434,33 @@ function sysChat(text) {
  * 注意：**只认"服务端认过的昵称"** —— 你不能靠 heartbeat 里自己填个名字
  * 就冒充聊天室里的人（否则"投票过半"的分母就被灌水了）。
  */
-function touchClient(clientId, nick, trust) {
+function touchClient(clientId, nick) {
   if (!clientId) return null;
   let c = state.clients.get(clientId);
   if (!c) {
-    c = { nick: '', lastSeen: 0, joinedAt: Date.now(), account: '' };
+    c = { account: '', lastSeen: 0, joinedAt: Date.now() };
     state.clients.set(clientId, c);
   }
   c.lastSeen = Date.now();
-  if (nick && trust) {
-    // 已登录账号：昵称由会话决定，不受昵称占用表影响（同一账号多设备也不打架）
-    c.account = nick;
-    c.nick = nick;
-    return c;
-  }
-  if (nick && nickHolder(nick) === clientId) {
-    c.nick = nick;
-    touchNick(nick, clientId); // 露面即给昵称续期
-  }
+  if (nick) c.account = nick;  // 账号昵称由会话注入，客户端自己传的不作数
   return c;
 }
 
-/** 该 clientId 当前"合法持有"的昵称（没占名 / 被抢走都返回 ''） */
+/** 该 clientId 对应的账号昵称（没登录/还没有心跳过 → ''） */
 function validNickOf(clientId) {
   const c = state.clients.get(clientId);
-  if (!c) return '';
-  if (c.account) return c.account; // 登录账号：昵称固定
-  if (!c.nick) return '';
-  return nickHolder(c.nick) === clientId ? c.nick : '';
+  return (c && c.account) || '';
 }
 
-/** 在线且已设昵称的人 = "聊天室里的人"（昵称还得仍然归他） */
+/** 在线的人 = "聊天室里的人"（只算登录账号，心跳在窗口内） */
 function onlineClients() {
   const now = Date.now();
   const win = onlineWindow();
   const out = [];
   for (const [id, c] of state.clients) {
     if (now - c.lastSeen > win) continue;
-    if (!c.nick && !c.account) continue;
-    if (!c.account && nickHolder(c.nick) !== id) continue;
-    out.push({ clientId: id, nick: c.account || c.nick, joinedAt: c.joinedAt, lastSeen: c.lastSeen });
+    if (!c.account) continue;
+    out.push({ clientId: id, nick: c.account, joinedAt: c.joinedAt, lastSeen: c.lastSeen });
   }
   out.sort((a, b) => a.joinedAt - b.joinedAt);
   return out;
@@ -6585,143 +6484,10 @@ function gcClients() {
       state.lastChatAt.delete(id);
     }
   }
-  // 昵称不在这里释放：人可能只是关了页过会儿再回来。
-  // 只清内存中的在线记录；昵称归属由 nickTtlSec 单独判过期（见 dropExpiredNicks）。
-  dropExpiredNicks();
-}
-
-// ---------------------------------------------------------------- 昵称占用（带 TTL）
-
-/** 配置里的原始 TTL 秒数（规范化：非法/负数 → 0 = 永不过期） */
-function nickTtlSecCfg() {
-  const s = Number(CONFIG.nickTtlSec);
-  return Number.isFinite(s) && s > 0 ? Math.round(s) : 0;
-}
-
-/** 昵称占用的有效期（毫秒）；0 = 永不过期 */
-function nickTtlMs() {
-  return nickTtlSecCfg() * 1000;
-}
-
-/** TTL 的人类可读写法（日志用） */
-function nickTtlText() {
-  const s = nickTtlSecCfg();
-  if (!s) return '永不过期';
-  return s >= 86400 ? `${Math.round(s / 86400)} 天` : `${s} 秒`;
-}
-
-/** 这条占用记录是否已过期（超过 TTL 没人用过） */
-function nickExpired(item) {
-  const ttl = nickTtlMs();
-  if (!ttl) return false;
-  return Date.now() - Number((item && item.lastSeen) || 0) > ttl;
-}
-
-/** 距离被释放还有多久（秒）；0 = 永不过期，负数 = 已过期 */
-function nickExpiresInSec(nick, clientId) {
-  const ttl = nickTtlMs();
-  if (!ttl) return 0;
-  const it = state.nickOwner.get(nick);
-  if (!it) return 0;
-  if (clientId && it.clientId !== clientId) return 0;
-  return Math.round((Number(it.lastSeen || 0) + ttl - Date.now()) / 1000);
-}
-
-/** 当前有效（未过期）的昵称占用数 */
-function activeNickCount() {
-  let n = 0;
-  for (const nick of state.nickOwner.keys()) if (nickHolder(nick)) n++;
-  return n;
-}
-
-/**
- * 昵称当前归谁 —— `''` 表示没人占，或原主人已超过 TTL 没出现（可被认领）。
- * 所有判断归属的地方都必须走这里：直接读 Map 会拿到已经过期的占用。
- */
-function nickHolder(nick) {
-  const it = state.nickOwner.get(nick);
-  if (!it) return '';
-  if (nickExpired(it)) return '';
-  return it.clientId;
-}
-
-/** 原主人露面了 → 续期（心跳/发言/点歌都会经过这里） */
-function touchNick(nick, clientId) {
-  const it = state.nickOwner.get(nick);
-  if (!it || it.clientId !== clientId) return;
-  const now = Date.now();
-  it.lastSeen = now;
-  // 内存里每次心跳都刷新；但没必要每 2 秒就写一次盘 —— 距上次落盘不足 10 分钟就先攒着
-  if (now - Number(it.savedAt || 0) >= 600000) {
-    it.savedAt = now;
-    saveNicksSoon();
-  }
-}
-
-/** 清掉所有已过期的占用（由 gcClients 顺手调用，避免表越涨越大） */
-function dropExpiredNicks() {
-  const ttl = nickTtlMs();
-  if (!ttl) return 0;
-  const now = Date.now();
-  let n = 0;
-  for (const [nick, it] of state.nickOwner) {
-    if (now - Number(it.lastSeen || 0) > ttl) {
-      state.nickOwner.delete(nick);
-      n++;
-    }
-  }
-  if (n) {
-    log('info', `昵称占用过期回收：${n} 个（超过 ${nickTtlText()}没出现）`);
-    saveNicksSoon();
-  }
-  return n;
 }
 
 function normNick(raw) {
   return String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
-}
-
-/**
- * 占昵称。严格唯一：别人用过（哪怕离线）就不能重复用，
- * 除非是他自己（同一 clientId 回来接着用）。
- */
-function claimNick(clientId, rawNick) {
-  clientId = String(clientId || '').trim();
-  if (!clientId) return { ok: false, error: '缺少客户端标识（刷新页面重试）' };
-  const nick = normNick(rawNick);
-  if (!nick) return { ok: false, error: '昵称不能为空' };
-  const max = Math.max(4, Number(CONFIG.nickMaxLen) || 12);
-  if (nick.length > max) return { ok: false, error: `昵称最多 ${max} 个字` };
-
-  // nickHolder 已处理 TTL：原主人超过期限没出现 → 视为没人占，可以被别人认领
-  const owner = nickHolder(nick);
-  if (owner && owner !== clientId) {
-    // screenshot- 前缀的自动化客户端强制顶掉占用，避免弹窗干扰截图
-    if (clientId.startsWith('screenshot-')) {
-      state.nickOwner.delete(nick);
-    } else {
-      return { ok: false, taken: true, error: `昵称「${nick}」已经有人用了，换一个吧` };
-    }
-  }
-
-  // 同一个人换昵称 → 把旧昵称释放掉，否则他会一直占着两个名字
-  const c = state.clients.get(clientId);
-  const old = c && c.nick;
-  if (old && old !== nick && nickHolder(old) === clientId) state.nickOwner.delete(old);
-
-  const now = Date.now();
-  state.nickOwner.set(nick, { clientId, lastSeen: now, savedAt: now });
-  touchClient(clientId, nick);
-  saveNicksSoon();
-  return { ok: true, nick };
-}
-
-/** 该昵称是否已被"别人"占用（前端输入时实时提示用） */
-function nickTaken(rawNick, clientId) {
-  const nick = normNick(rawNick);
-  if (!nick) return false;
-  const owner = nickHolder(nick);
-  return !!owner && owner !== String(clientId || '');
 }
 
 // ---------------------------------------------------------------- 切歌投票
@@ -6820,23 +6586,7 @@ async function requestSkip(clientId, opt = {}) {
   return { ok: true, mode: 'vote', switched: false, ...snap };
 }
 
-// ---------------------------------------------------------------- 管理员口令
-// 只存 sha256(salt::pin)，不存明文；口令也绝不下发给前端。
-// 优先用环境变量 JB_ADMIN_PIN（容器里配了就以它为准，页面上不给改）。
-
-function adminFile() {
-  return path.join(CONFIG.dataDir, 'admin.json');
-}
-
-function readAdminRecord() {
-  try {
-    const j = JSON.parse(fs.readFileSync(adminFile(), 'utf8'));
-    if (j && j.salt && j.hash) return j;
-  } catch {
-    /* 没设置过 / 文件坏了都当"没设置" */
-  }
-  return null;
-}
+// ---------------------------------------------------------------- 口令哈希
 
 function hashPin(pin, salt) {
   return crypto.createHash('sha256').update(`${salt}::${pin}`).digest('hex');
@@ -6848,32 +6598,6 @@ function safeEqual(a, b) {
   const bb = Buffer.from(String(b));
   if (ba.length !== bb.length) return false;
   return crypto.timingSafeEqual(ba, bb);
-}
-
-function adminSource() {
-  if (CONFIG.adminPin) return 'env';
-  return readAdminRecord() ? 'file' : 'none';
-}
-
-function adminConfigured() {
-  return adminSource() !== 'none';
-}
-
-function verifyAdminPin(pin) {
-  const p = String(pin == null ? '' : pin);
-  if (!p) return false;
-  if (CONFIG.adminPin) return safeEqual(p, CONFIG.adminPin);
-  const rec = readAdminRecord();
-  if (!rec) return false;
-  return safeEqual(hashPin(p, rec.salt), rec.hash);
-}
-
-function setAdminPin(pin) {
-  const salt = crypto.randomBytes(12).toString('hex');
-  const rec = { salt, hash: hashPin(pin, salt), algo: 'sha256(salt::pin)', updatedAt: Date.now() };
-  fs.mkdirSync(path.dirname(adminFile()), { recursive: true });
-  fs.writeFileSync(adminFile(), JSON.stringify(rec, null, 1), 'utf8');
-  return rec;
 }
 
 /** 管理员动作的准入检查：看登录账号的角色（首个注册的账号是管理员） */
@@ -8620,9 +8344,9 @@ async function handle(req, res) {
     const b = await readBody(req);
     const clientId = String(b.clientId || '').trim();
     const nick = req.jbUser || validNickOf(clientId);
-    if (clientId) touchClient(clientId, nick, !!req.jbUser);
-    // 管理员解锁后点切歌 = 立即切（和「停止」一样属于管理权限）
-    const isAdmin = adminConfigured() && verifyAdminPin(b.pin);
+    if (clientId) touchClient(clientId, nick);
+    // 管理员点切歌 = 立即切（和「停止」一样属于管理权限）
+    const isAdmin = !!req.jbUser && isAdminNick(req.jbUser);
     const r = await requestSkip(clientId, {
       force: isAdmin,
       by: isAdmin ? (nick ? `管理员 ${nick}` : '管理员') : '',
@@ -8634,16 +8358,9 @@ async function handle(req, res) {
   if (p === '/api/live' && (req.method === 'POST' || req.method === 'GET')) {
     const b = req.method === 'POST' ? await readBody(req) : {};
     const clientId = String(b.clientId || u.searchParams.get('clientId') || '').trim();
-    const sessNick = req.jbUser || '';
-    const nick = sessNick || normNick(b.nick || u.searchParams.get('nick'));
     const rawSince = b.since != null ? b.since : u.searchParams.get('since');
     const since = Number(rawSince) || 0;
-    if (clientId) touchClient(clientId, nick, !!sessNick);
-    // screenshot- 前缀的 clientId 用于自动化截图/演示，自动 claim 昵称，跳过弹窗
-    if (clientId && nick && clientId.startsWith('screenshot-')) {
-      const holder = nickHolder(nick);
-      if (!holder || holder === clientId) claimNick(clientId, nick);
-    }
+    if (clientId) touchClient(clientId, req.jbUser || '');
     gcClients();
 
     const limit = Math.max(1, Math.min(200, Number(b.limit) || 120));
@@ -8652,7 +8369,6 @@ async function handle(req, res) {
       : state.chat.msgs.slice(-Math.min(limit, 50));
 
     const me = clientId ? state.clients.get(clientId) : null;
-    const mineNick = !!(me && (me.account || (me.nick && nickHolder(me.nick) === clientId)));
     return send(res, 200, {
       ok: true,
       serverTime: Date.now(),
@@ -8662,9 +8378,8 @@ async function handle(req, res) {
       need: voteNeed(),
       vote: voteSnapshot(),
       users: onlineClients().map((x) => ({ clientId: x.clientId, nick: x.nick, isMe: x.clientId === clientId })),
-      me: me ? { clientId, nick: me.nick || '', nickOk: mineNick } : null,
-      /** 前端据此决定要不要弹"先设昵称"的门（含"昵称被别人抢了"的情况） */
-      needNick: !mineNick,
+      me: me ? { clientId, nick: me.account || '', nickOk: !!me.account } : null,
+      needNick: false,
       windowMs: onlineWindow(),
     });
   }
@@ -8692,42 +8407,9 @@ async function handle(req, res) {
     const last = state.lastChatAt.get(clientId) || 0;
     if (gap && Date.now() - last < gap) return send(res, 429, { error: '说得太快了，喘口气再发' });
     state.lastChatAt.set(clientId, Date.now());
-    touchClient(clientId, myNick, !!req.jbUser);
+    touchClient(clientId, myNick);
     const msg = pushChat('msg', { clientId, nick: myNick, text });
     return send(res, 200, { ok: true, msg, seq: state.chat.seq });
-  }
-
-  // ---- 昵称：占用 / 查重（唯一性由服务端裁定，前端只是提示）
-  if (p === '/api/nick/claim' && req.method === 'POST') {
-    const b = await readBody(req);
-    const clientId = String(b.clientId || '').trim();
-    // 昵称现在由账号决定，不再接受"自助登记"
-    if (!req.jbUser) return send(res, 401, { error: '请先登录', needLogin: true });
-    const me = touchClient(clientId, req.jbUser, true);
-    return send(res, 200, {
-      ok: true,
-      nick: req.jbUser,
-      online: onlineCount(),
-      need: voteNeed(),
-      users: onlineClients().map((x) => ({ clientId: x.clientId, nick: x.nick, isMe: x.clientId === clientId })),
-      me: me ? { clientId, nick: req.jbUser, nickOk: true } : null,
-    });
-  }
-
-  if (p === '/api/nick/check' && req.method === 'GET') {
-    const nick = normNick(u.searchParams.get('nick'));
-    const clientId = u.searchParams.get('clientId') || '';
-    const taken = !!userOf(nick) || nickTaken(nick, clientId);
-    return send(res, 200, {
-      nick,
-      valid: !!nick && nick.length <= Math.max(4, Number(CONFIG.nickMaxLen) || 12),
-      maxLen: Math.max(4, Number(CONFIG.nickMaxLen) || 12),
-      taken,
-      /** 被别人占着的话：还有多少秒自动释放（0 = 永不过期） */
-      releasesInSec: taken ? Math.max(0, nickExpiresInSec(nick, '')) : 0,
-      /** 占用有效期（秒，0 = 永不过期）—— 前端文案用 */
-      ttlSec: nickTtlSecCfg(),
-    });
   }
 
   // ---- 管理员：口令状态 / 设置 / 停止播放（停止必须管理员）
@@ -8846,9 +8528,9 @@ async function handle(req, res) {
       const key = newWanKey();
       await saveRuntimeConfig({ access: { key } });
       state.cfg.access = { key };
-      log('info', '访客访问口令已更换');
+      log('info', '设备口令已更换');
     }
-    return send(res, 200, { ok: true, key: accessKey() }, { 'Set-Cookie': authCookieHeader(req, accessKey()) });
+    return send(res, 200, { ok: true, key: accessKey() });
   }
 
   /**
@@ -9184,50 +8866,6 @@ async function handle(req, res) {
       log('warn', `网易云扫码轮询失败：${e.message}`);
       return send(res, 502, { state: 'error', error: e.message });
     }
-  }
-
-  // 管理员：看当前昵称被谁占着
-  if (p === '/api/admin/nicks' && req.method === 'POST') {
-    const b = await readBody(req);
-    if (!requireAdmin(req, res, b)) return;
-    const now = Date.now();
-    const nicks = [];
-    for (const [nick, it] of state.nickOwner) {
-      if (!nickHolder(nick)) continue; // 已过期的就不用列了
-      const c = state.clients.get(it.clientId);
-      nicks.push({
-        nick,
-        online: !!c && now - c.lastSeen <= onlineWindow(),
-        idleDays: Math.floor((now - Number(it.lastSeen || 0)) / 86400000),
-        releasesInSec: Math.max(0, nickExpiresInSec(nick, '')),
-      });
-    }
-    nicks.sort((x, y) => y.idleDays - x.idleDays);
-    return send(res, 200, {
-      ok: true,
-      ttlSec: nickTtlSecCfg(),
-      nicks,
-    });
-  }
-
-  /**
-   * 管理员：立刻释放某个昵称。
-   * TTL 到期本来就会自动释放，但那要等满一个周期；
-   * 家里人换了手机/清了浏览器数据想马上拿回旧名字，就用这个口子。
-   */
-  if (p === '/api/admin/nick/release' && req.method === 'POST') {
-    const b = await readBody(req);
-    if (!requireAdmin(req, res, b)) return;
-    const nick = normNick(b.nick);
-    if (!nick) return send(res, 400, { error: '要释放哪个昵称？' });
-    if (!state.nickOwner.has(nick)) return send(res, 404, { error: `「${nick}」现在没人占用` });
-    state.nickOwner.delete(nick);
-    // 还挂在这个名字上的人一并摘掉 → 他下次心跳就会被告知要重新起名
-    for (const c of state.clients.values()) if (c.nick === nick) c.nick = '';
-    saveNicksSoon();
-    log('info', `管理员释放了昵称「${nick}」`);
-    sysChat(`🔓 管理员释放了昵称「${nick}」，现在谁都可以用`);
-    return send(res, 200, { ok: true, nick, nickCount: activeNickCount() });
   }
 
   /**
@@ -9988,7 +9626,6 @@ async function main() {
     persist();
     flushLibraryIndex();
     flushChat();
-    flushNicks();
     clearInterval(schedulerTimer);
     clearInterval(gcTimer);
     clearInterval(netTimer);
@@ -10044,10 +9681,6 @@ module.exports = {
   normNick,
   votePassed,
   voteNeed,
-  // 昵称占用 TTL
-  nickTtlMs,
-  nickExpired,
-  nickExpiresInSec,
   // 音源熔断（接口下线的源不要反复重试烧配额）
   isSourceDead,
   markSourceDead,

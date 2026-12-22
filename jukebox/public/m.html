@@ -279,32 +279,22 @@ function api(path, opts){
 }
 function post(path, body){ return api(path, { body: body }); }
 
-/* ---------- 身份：自动生成昵称，扫码即用，不弹输入框 ---------- */
-var CID_KEY = 'jb_m_client_id', NICK_KEY = 'jb_m_nick';
+/* ---------- 身份：用登录账号的昵称 ---------- */
+var CID_KEY = 'jb_m_client_id';
 function rnd(n){ var s = '', a = 'abcdefghijklmnopqrstuvwxyz0123456789';
   for (var i=0;i<n;i++) s += a.charAt(Math.floor(Math.random()*a.length)); return s; }
 var CID = localStorage.getItem(CID_KEY);
 if (!CID){ CID = 'm' + Date.now().toString(36) + rnd(6); localStorage.setItem(CID_KEY, CID); }
-var NICK = localStorage.getItem(NICK_KEY) || '';
-/* 从另一个域名跳过来时继承身份，昵称不会变成新的客人 */
-var _cid = qs('cid'), _nick = qs('nick');
+var NICK = '';
+/* 从另一个域名跳过来时沿用原来的 clientId（身份仍以登录账号为准） */
+var _cid = qs('cid');
 if (_cid){ CID = _cid; localStorage.setItem(CID_KEY, CID); }
-if (_nick){ NICK = _nick; localStorage.setItem(NICK_KEY, NICK); }
-if (_cid || _nick){ try{ history.replaceState(null, '', location.pathname + location.hash); }catch(e){} }
+if (_cid){ try{ history.replaceState(null, '', location.pathname + location.hash); }catch(e){} }
 function ensureNick(){
-  var tries = NICK ? [NICK] : [];
-  while (tries.length < 6) tries.push('客人' + Math.floor(1000 + Math.random()*9000));
-  return tries.reduce(function(chain, n){
-    return chain.then(function(done){
-      if (done) return true;
-      return post('/api/nick/claim', { clientId: CID, nick: n }).then(function(r){
-        NICK = r.nick; localStorage.setItem(NICK_KEY, NICK); setText('who', NICK); return true;
-      }, function(e){
-        if (/已经有人|昵称|HTTP 4/.test(e.message)) return false;  /* 撞名 → 换一个 */
-        throw e;                                                    /* 网络问题 → 交给定时重试 */
-      });
-    });
-  }, Promise.resolve(false)).catch(function(){ return false; });
+  return api('/api/me').then(function(r){
+    if (r && r.loggedIn && r.nick){ NICK = r.nick; setText('who', NICK); return true; }
+    return false;
+  }).catch(function(){ return false; });
 }
 
 /* ---------- 搜索 ---------- */
@@ -518,7 +508,6 @@ $('net').addEventListener('click', function(){
 probeLan(true).then(function(){
   ensureNick().then(function(){ loadState(); });
   setInterval(loadState, 4000);
-  setInterval(function(){ if (NICK) post('/api/nick/claim', { clientId: CID, nick: NICK }).catch(function(){}); }, 20000);
   setInterval(function(){ if (!lanPage()) probeLan(true); }, 45000);  /* 回家/出门自动切回 */
 });
 })();

@@ -43,11 +43,11 @@ check('音箱拉流放行', /p\.startsWith\('\/audio\/'\)\) return true;/.test(s
 check('电视设备口令 → jb_dev', /jb_dev=\$\{encodeURIComponent\(key\)\}/.test(src));
 
 console.log('\n[4] 身份不再靠昵称登记');
-check('昵称登记需要登录', /昵称现在由账号决定，不再接受"自助登记"/.test(src));
+check('旧昵称自助接口已删除', !/\/api\/nick\/(claim|check)/.test(src));
 check('聊天用会话昵称', /const myNick = req\.jbUser \|\| validNickOf\(clientId\);/.test(src));
 check('点歌人用会话昵称', /enqueue\(song, req\.jbUser \|\| b\.requester\)/.test(src));
 check('点赞用会话昵称', /const nick = req\.jbUser \|\| validNickOf\(clientId\);/.test(src));
-check('validNickOf 优先账号', /if \(c\.account\) return c\.account;/.test(src));
+check('validNickOf 只认账号', /return \(c && c\.account\) \|\| '';/.test(src));
 
 console.log('\n[5] 管理员用户管理');
 check('用户列表接口', /p === '\/api\/admin\/users'/.test(src));
