@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/license-CC%20BY--SA%204.0-lightgrey)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.4.0-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.4.1-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -109,7 +109,7 @@
 
 不想用商店，也可以本地安装 `.fpk`：
 
-1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.4.0.fpk`
+1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.4.1.fpk`
 2. 飞牛 Web 界面 → **应用中心** → **左下角「本地安装」** → 选这个 `.fpk`
 3. 向导里确认依赖（`Node.js v22`）→ 选存储卷（一般 `vol1`）→ 装完
 4. **先别急着打开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
@@ -322,7 +322,7 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.4.0（2026-12-22）**：新增账号体系 —— 昵称 + 密码注册登录，未登录只能看到登录页；管理员可在设置里管理账号（停用/删除/重置密码）；电视端改用设备口令。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.4.1（2026-12-22）**：修复注册入口点进去仍是登录表单的问题；账号体系（昵称 + 密码注册登录、管理员可管理账号、电视端设备口令）见 2.4.0。
 
 ## 许可
 

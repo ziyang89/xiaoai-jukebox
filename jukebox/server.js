@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -6153,7 +6153,7 @@ function authGate(req, res, u) {
     return false;
   }
   const next = p + (u.searchParams.toString() ? `?${u.searchParams.toString()}` : '');
-  return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg'));
+  return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg' ? 'reg' : ''));
 }
 
 function pickLanIp() {
