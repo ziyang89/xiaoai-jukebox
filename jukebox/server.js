@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.6.6';
+const VERSION = '2.6.7';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -8585,7 +8585,8 @@ async function handle(req, res) {
         log('info', '外网访问口令已更换');
       } else if (typeof b.base === 'string') {
         const base = normalizeWanBase(b.base);
-        if (base && !w.riskAck && !b.ackRisk) {
+        // 每次开启都要用户确认安全风险（不再只确认一次）
+        if (base && !b.ackRisk) {
           return send(res, 400, { error: '请先确认安全风险', needRiskAck: true });
         }
         w = base

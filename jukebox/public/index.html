@@ -2293,7 +2293,6 @@ $('accRotate').onclick = async () => {
 
 // ---------- 设置：外网访问 ----------
 let wanState = null;
-let wanRiskAck = false;
 let wanRiskResolve = null;
 function wanSay(text, ok){
   const el = $('wanMsg'); if (!el) return;
@@ -2306,7 +2305,6 @@ function renderWan(r){
   const lan = (LAST && LAST.publicBase) || '';
   $('wanLan').textContent = lan || '—';
   $('wanBase').value = r.base || '';
-  wanRiskAck = !!r.riskAck;
   const on = !!r.enabled;
   $('wanOn').checked = on;
   $('wanState').textContent = on ? '已开启' : '已关闭';
@@ -2358,11 +2356,9 @@ $('wanRiskGo').onclick = () => { if ($('wanRiskOk').checked) wanRiskClose(true);
 $('wanOn').onchange = async () => {
   if (!adminReady) { $('wanOn').checked = false; openSetupLogin(); return; }
   if ($('wanOn').checked) {
-    if (!wanRiskAck) {
-      const ok = await wanRiskAsk();
-      if (!ok) { $('wanOn').checked = false; return; }
-      wanRiskAck = true; // 本次已确认；真正写服务端在保存/开启时
-    }
+    // 每次开启外网访问都弹安全风险警告，用户确认后才继续
+    const ok = await wanRiskAsk();
+    if (!ok) { $('wanOn').checked = false; return; }
     const remembered = ($('wanBase').value || '').trim();
     if (remembered) {
       try {
