@@ -7839,6 +7839,11 @@ async function handle(req, res) {
   // ---- 二维码（TV 端扫码点歌）
   if (p === '/api/qr.svg' && req.method === 'GET') {
     let text = (u.searchParams.get('text') || '').trim();
+    const wantWan = u.searchParams.get('wan') === '1';
+    if (wantWan) {
+      if (!wanBase() || !wanKey()) return send(res, 404, { error: '外网访问未开启' });
+      text = `${wanBase()}/m?k=${wanKey()}`;
+    }
     if (!text) return send(res, 400, { error: 'missing text' });
     if (text.length > 512) text = text.slice(0, 512);
     const ecRaw = (u.searchParams.get('ec') || 'M').toUpperCase();
@@ -7851,7 +7856,8 @@ async function handle(req, res) {
     }
     return send(res, 200, svg, {
       'Content-Type': 'image/svg+xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=86400',
+      // 外网二维码里带口令，换口令后不能继续吃旧缓存
+      'Cache-Control': wantWan ? 'no-store' : 'public, max-age=86400',
     });
   }
 

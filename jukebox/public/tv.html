@@ -376,17 +376,22 @@
 
   /* ---------------- 二维码 ---------------- */
   var qrText = '';
-  function setQr(baseUrl) {
+  function setQr(baseUrl, mode) {
     // 优先用服务端算好的 publicBase（手机真正能访问的地址）；
     // 没配或配成了本机回环时，退回本页面自己的 origin —— 电视上打开的就是 NAS 的局域网 IP。
+    // 外网访问开启后（mode='wan'），二维码换成外网入口（服务端会带上访问口令）。
+    mode = mode === 'wan' ? 'wan' : 'lan';
     var b = String(baseUrl || '').replace(/\/+$/, '');
     if (!b || /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(b)) {
       b = location.protocol + '//' + location.host;
     }
     var url = b + '/m';
-    if (url === qrText) return;
-    qrText = url;
-    $('qr').src = '/api/qr.svg?text=' + encodeURIComponent(url) + '&ec=M';
+    var sig = mode + '|' + url;
+    if (sig === qrText) return;
+    qrText = sig;
+    $('qr').src = mode === 'wan'
+      ? '/api/qr.svg?wan=1&ec=M'
+      : '/api/qr.svg?text=' + encodeURIComponent(url) + '&ec=M';
     $('qrUrl').textContent = url.replace(/^https?:\/\//, '');
   }
 
@@ -653,7 +658,9 @@
     var q = (d && d.queue) || [];
     checkNewRequests(q);
     renderQueue(q, d && d.queueTopNeed);
-    setQr(d && (d.qrBase || d.publicBase));
+    // 外网访问开启后，电视上的二维码直接换成外网入口
+    var wanQr = !!(d && d.wanEnabled && d.wanBase);
+    setQr(wanQr ? d.wanBase : (d && (d.qrBase || d.publicBase)), wanQr ? 'wan' : 'lan');
     renderNow(d && d.current, d && d.status);
   }
 
