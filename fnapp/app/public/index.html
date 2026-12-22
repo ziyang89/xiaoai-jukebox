@@ -686,6 +686,9 @@
   .modal .slpreset button{flex:1;padding:10px 0;font-size:13px;font-weight:600;border-radius:11px;
     background:rgba(255,255,255,.08);color:var(--tx);border:0}
   .modal .slpreset button:hover{background:rgba(124,92,255,.38);box-shadow:0 0 16px -4px rgba(124,92,255,.8)}
+  .modal .wan-risk-list{margin:0 0 14px;padding-left:18px;font-size:12.5px;color:var(--tx2);line-height:1.75}
+  .modal .wan-risk-list li{margin:0 0 4px}
+  .modal #wanRiskGo:disabled{opacity:.4;cursor:not-allowed}
   .modal .slchk{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;color:var(--tx2);cursor:pointer}
   .modal .slchk input{width:16px;height:16px;min-width:16px;margin:0;padding:0;accent-color:var(--acc)}
   .modal .row button:disabled{opacity:.42;cursor:default;transform:none}
@@ -1082,6 +1085,24 @@
       <button class="ghost" id="slResume">继续播放</button>
       <button class="ghost" id="slCancel">取消定时</button>
       <button class="ghost" id="slClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="wanRisk">
+  <div class="box">
+    <h3>⚠️ 开启外网访问有风险</h3>
+    <p>开启后整个点歌台会暴露到公网，只有一道访问口令：</p>
+    <ul class="wan-risk-list">
+      <li>拿到口令的人可点歌、切歌、停止、看聊天室；</li>
+      <li>HTTP 明文传输，口令可能被窃听；</li>
+      <li>弱口令容易被公网扫描撞开。</li>
+    </ul>
+    <p>建议只给自己或信任的人用，尽量配合 HTTPS / 反代鉴权 / VPN，不用时及时关闭。</p>
+    <label class="slchk"><input type="checkbox" id="wanRiskOk">我已了解风险，仍要开启</label>
+    <div class="row">
+      <button class="ghost" id="wanRiskCancel" type="button">取消</button>
+      <button class="pri" id="wanRiskGo" type="button" disabled>确认开启</button>
     </div>
   </div>
 </div>
@@ -2375,6 +2396,8 @@ async function loadSetupDirs(){
 }
 // ---------- 设置：外网访问 ----------
 let wanState = null;
+let wanRiskAck = false;
+let wanRiskResolve = null;
 function wanSay(text, ok){
   const el = $('wanMsg'); if (!el) return;
   el.textContent = text || '';
@@ -2386,6 +2409,7 @@ function renderWan(r){
   const lan = (LAST && LAST.publicBase) || '';
   $('wanLan').textContent = lan || '—';
   $('wanBase').value = r.base || '';
+  wanRiskAck = !!r.riskAck;
   const on = !!r.enabled;
   $('wanOn').checked = on;
   $('wanState').textContent = on ? '已开启' : '已关闭';
@@ -2418,9 +2442,38 @@ function wanCopy(text, label){
     ta.remove();
   }
 }
+function wanRiskAsk(){
+  return new Promise((resolve) => {
+    wanRiskResolve = resolve;
+    $('wanRiskOk').checked = false;
+    $('wanRiskGo').disabled = true;
+    $('wanRisk').classList.add('show');
+  });
+}
+function wanRiskClose(ok){
+  $('wanRisk').classList.remove('show');
+  const fn = wanRiskResolve; wanRiskResolve = null;
+  if (fn) fn(ok);
+}
+$('wanRiskOk').onchange = () => { $('wanRiskGo').disabled = !$('wanRiskOk').checked; };
+$('wanRiskCancel').onclick = () => wanRiskClose(false);
+$('wanRiskGo').onclick = () => { if ($('wanRiskOk').checked) wanRiskClose(true); };
 $('wanOn').onchange = async () => {
   if (!adminReady) { $('wanOn').checked = false; openSetupLogin(); return; }
   if ($('wanOn').checked) {
+    if (!wanRiskAck) {
+      const ok = await wanRiskAsk();
+      if (!ok) { $('wanOn').checked = false; return; }
+      wanRiskAck = true; // 本次已确认；真正写服务端在保存/开启时
+    }
+    const remembered = ($('wanBase').value || '').trim();
+    if (remembered) {
+      try {
+        renderWan(await post('/api/admin/wan', { pin: adminPin, base: remembered, ackRisk: true }));
+        wanSay('已开启外网访问', true);
+      } catch (e) { wanSay(e.message || '开启失败'); }
+      return;
+    }
     $('wanFields').style.display = '';
     $('wanState').textContent = '待保存';
     wanSay('填写外网地址（含端口）后点「保存并开启」', true);
@@ -2449,7 +2502,7 @@ $('wanSave').onclick = async () => {
   if (!base) { wanSay('请填写外网地址（含端口），例如 http://nas.example.com:58092'); return; }
   wanSay('保存中…', true);
   try {
-    const r = await post('/api/admin/wan', { pin: adminPin, base });
+    const r = await post('/api/admin/wan', { pin: adminPin, base, ackRisk: true });
     renderWan(r);
     wanSay(r.base ? '已保存。外网首页：' + r.base + '/' : '已停用外网访问', true);
   } catch (e) { wanSay(e.message || '保存失败'); }

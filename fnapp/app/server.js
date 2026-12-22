@@ -93,7 +93,7 @@ const DEFAULT_CONFIG = {
    * 只填 `scheme://host[:port]`，不要带路径；用于生成外网二维码与页面里的外网入口。
    * 音箱拉流仍然走 publicBase（局域网），不受这里影响。
    */
-  wan: { enabled: null, base: '', key: '' },
+  wan: { enabled: null, base: '', key: '', riskAck: false },
   /** 音频落地目录（网络音频下载到这里，也扫描这里已有的本地音乐） */
   musicDir: path.join(ROOT, 'music'),
   /**
@@ -8403,19 +8403,22 @@ async function handle(req, res) {
     try {
       let w = { ...((state.cfg && state.cfg.wan) || {}) };
       if (b.disable) {
-        w = { enabled: false, base: w.base || '', key: '' };
+        w = { enabled: false, base: w.base || '', key: '', riskAck: !!w.riskAck };
         await saveWanCfg(w);
         log('info', '外网访问已停用（地址保留）');
       } else if (b.rotate) {
         if (!wanEnabled()) return send(res, 400, { error: '先填写并开启外网访问' });
-        w = { enabled: true, base: w.base, key: newWanKey() };
+        w = { enabled: true, base: w.base, key: newWanKey(), riskAck: true };
         await saveWanCfg(w);
         log('info', '外网访问口令已更换');
       } else if (typeof b.base === 'string') {
         const base = normalizeWanBase(b.base);
+        if (base && !w.riskAck && !b.ackRisk) {
+          return send(res, 400, { error: '请先确认安全风险', needRiskAck: true });
+        }
         w = base
-          ? { enabled: true, base, key: w.key || newWanKey() }
-          : { enabled: false, base: w.base || '', key: '' };
+          ? { enabled: true, base, key: w.key || newWanKey(), riskAck: true }
+          : { enabled: false, base: w.base || '', key: '', riskAck: !!w.riskAck };
         await saveWanCfg(w);
         log('info', base ? `外网访问已开启：${base}` : '外网访问已停用（地址保留）');
       }
@@ -8426,6 +8429,7 @@ async function handle(req, res) {
         enabled,
         base: w.base || '',
         key: enabled ? w.key : '',
+        riskAck: !!w.riskAck,
         url: enabled ? `${w.base}/` : '',
         mobileUrl: enabled ? `${w.base}/m` : '',
       });
