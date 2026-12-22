@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/license-CC%20BY--SA%204.0-lightgrey)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.6.1-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.6.2-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -109,7 +109,7 @@
 
 不想用商店，也可以本地安装 `.fpk`：
 
-1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.6.1.fpk`
+1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.6.2.fpk`
 2. 飞牛 Web 界面 → **应用中心** → **左下角「本地安装」** → 选这个 `.fpk`
 3. 向导里确认依赖（`Node.js v22`）→ 选存储卷（一般 `vol1`）→ 装完
 4. **先别急着打开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
@@ -200,6 +200,8 @@ JB_CONFIG=./config.json node server.js
 ### 第 5 步：给电视配设备口令
 
 设置 → **🔑 设备口令（电视端）**，复制「电视端链接」（形如 `http://192.168.5.11:58092/tv?k=xxxx`），在电视浏览器里打开一次。之后电视就记住了，不用每次输。换口令后电视要重新打开一次链接。
+
+> 设备口令是**只读看板令牌**：只能打开 `/tv` 页面、读 `/api/state` 与封面/二维码；点歌、聊天、停止、调音量、改设置等一律要账号登录，拿着它干不了写操作。
 
 ### 📺 电视大屏 APK
 
@@ -328,7 +330,7 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.6.1（2026-12-22）**：设置界面只对管理员开放（普通账号点 ⚙ 只提示无权进入）。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.6.2（2026-12-22）**：设备口令收紧为电视看板只读令牌（只能看 `/tv`，写接口与首页都要账号登录）。
 
 ## 许可
 

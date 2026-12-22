@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.6.1';
+const VERSION = '2.6.2';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -6128,7 +6128,20 @@ function authGate(req, res, u) {
     return false;
   }
   const cookies = parseCookies(req.headers.cookie);
-  if (key && cookies.jb_dev && safeEqual(cookies.jb_dev, key)) return true;
+  if (key && cookies.jb_dev && safeEqual(cookies.jb_dev, key)) {
+    // 设备口令 = 电视看板只读令牌：只放行看板页面 + 它用到的读接口
+    const ro = req.method === 'GET' || req.method === 'HEAD';
+    const allow = p === '/tv' || p === '/tv.html' || p === '/api/state'
+      || p === '/api/cover' || p === '/api/qr.svg' || p === '/api/health';
+    if (ro && allow) return true;
+    if (p.startsWith('/api/')) {
+      send(res, 403, { error: '设备口令只能查看电视看板（只读）', needLogin: true });
+      return false;
+    }
+    // 其它页面（比如首页）：按未登录处理，引导用账号登录
+    const next = p + (u.searchParams.toString() ? `?${u.searchParams.toString()}` : '');
+    return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg' ? 'reg' : ''));
+  }
 
   if (nickNow) return true;
 

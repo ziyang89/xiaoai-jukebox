@@ -63,6 +63,11 @@ check('管理接口不再免登录', !/p\.startsWith\('\/api\/admin\/'\)\) retur
 check('老数据自动补管理员', /function migrateUsers\(\)/.test(src));
 check('旧 setup 接口已废弃', /send\(res, 410, \{ error: '管理权限由账号决定/.test(src));
 
+console.log('\n[7] 设备口令只读');
+check('设备口令只读白名单', /设备口令 = 电视看板只读令牌/.test(src) && /p === '\/tv' \|\| p === '\/tv\.html'/.test(src));
+check('只读含 state/cover/qr', /p === '\/api\/state'|\/api\/cover/.test(src) && /\/api\/qr\.svg/.test(src));
+check('写接口被拒 needLogin', /设备口令只能查看电视看板（只读）/.test(src));
+
 const bad = results.filter((r) => !r.ok);
 console.log(`\n${bad.length ? '❌' : '✅'} ${results.length - bad.length}/${results.length} 通过`);
 if (bad.length) process.exitCode = 1;

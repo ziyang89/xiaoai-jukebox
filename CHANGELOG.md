@@ -2,6 +2,13 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
 
+## [2.6.2] - 2026-12-22
+
+### 安全
+
+- **设备口令改为只读看板令牌**：`jb_dev` 只放行 `GET /tv`、`/api/state`、`/api/cover`、`/api/qr.svg`（以及健康检查/静态资源）；点歌、聊天、停止、音量、定时、设置等写接口一律 403 `needLogin`，首页按未登录引导账号登录。
+- 新增回归断言（`tests/accounts.js`）。
+
 ## [2.6.1] - 2026-12-22
 
 ### 变更
