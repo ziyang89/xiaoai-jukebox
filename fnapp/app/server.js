@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.3.17';
+const VERSION = '2.3.18';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -5784,7 +5784,66 @@ function hostIsPrivate(host) {
   return false;
 }
 
-/** 请求是否来自外网：以 Host 为准（反代后面也能判断），不看 remoteAddress */
+/** 客户端地址：默认只信 socket 对端，反代场景需显式 JB_TRUST_PROXY=1 才读 XFF */
+function clientIp(req) {
+  if (process.env.JB_TRUST_PROXY === '1') {
+    const xf = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (xf) return xf.replace(/^::ffff:/i, '');
+    const xr = req.headers['x-real-ip'];
+    if (xr) return String(xr).trim().replace(/^::ffff:/i, '');
+  }
+  const a = req.socket && req.socket.remoteAddress;
+  return String(a || '').replace(/^::ffff:/i, '');
+}
+
+/** 是否内网/本机地址（含 IPv6 ULA、链路本地、Tailscale CGNAT） */
+function isPrivateAddr(raw) {
+  const ip = String(raw || '').replace(/^\[|\]$/g, '').replace(/^::ffff:/i, '').toLowerCase();
+  if (!ip) return false;
+  if (ip === '::1' || ip === 'localhost') return true;
+  if (/^127\./.test(ip) || /^10\./.test(ip) || /^192\.168\./.test(ip)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
+  if (/^169\.254\./.test(ip)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)) return true; // Tailscale / CGNAT
+  if (/^fe80:/i.test(ip) || /^f[cd][0-9a-f]{2}:/i.test(ip)) return true;
+  return false;
+}
+
+function wanClosedPage() {
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>外网访问未开启</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d14;color:#e6e9f5;font:15px/1.7 system-ui}
+div{width:min(380px,88vw);padding:26px 24px;border-radius:18px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+h1{margin:0 0 10px;font-size:19px}p{margin:0;color:#9aa3bd;font-size:13px}</style>
+<div><h1>外网访问未开启</h1><p>服务目前只对局域网开放。请在同一个局域网内访问，或让管理员在「设置 → 外网访问」里打开开关。</p></div>`;
+}
+
+let _publicDenyLogAt = 0;
+
+/**
+ * 公网来源门禁：外网访问关闭时，公网 IP 一律拒绝。
+ * 端口仍监听局域网地址（手机/电视/音箱要用），但公网侧没有任何可用入口 ——
+ * 即使有 DMZ / 端口映射，进来也会被这里挡住。
+ */
+function wanSourceGate(req, res, u) {
+  if (wanEnabled()) return true;
+  const ip = clientIp(req);
+  if (!ip || isPrivateAddr(ip)) return true;
+  const now = Date.now();
+  if (now - _publicDenyLogAt > 60000) {
+    _publicDenyLogAt = now;
+    log('warn', `拒绝公网访问（外网访问未开启）：${ip} → ${u.pathname}`);
+  }
+  if (u.pathname.startsWith('/api/')) {
+    send(res, 403, { error: '外网访问未开启，请在局域网内访问', wanClosed: true });
+    return false;
+  }
+  res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(wanClosedPage());
+  return false;
+}
+
+/** 请求是否来自外网：以 Host 为准（反代后面也能判断），Host 不可信时用来源地址兜底 */
 function isWanRequest(req) {
   if (!wanEnabled()) return false;
   const raw = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
@@ -5794,6 +5853,8 @@ function isWanRequest(req) {
   if (wanHost && host.toLowerCase() === wanHost.toLowerCase()) return true;
   const lanHost = (() => { try { return new URL(publicBase()).hostname; } catch { return ''; } })();
   if (lanHost && host.toLowerCase() === lanHost.toLowerCase()) return false;
+  const ip = clientIp(req);
+  if (ip && !isPrivateAddr(ip)) return true; // 公网来源：Host 随便写也算外网，必须验口令
   return !hostIsPrivate(host);
 }
 
@@ -7880,6 +7941,7 @@ function qrSvg(text, ec = 'M', quiet = 4) {
 
 async function handle(req, res) {
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (!wanSourceGate(req, res, u)) return;
   if (!wanGate(req, res, u)) return;
   if (!authGate(req, res, u)) return;
   if (process.env.JB_SECURE_FILES === '1' && u.pathname.startsWith('/api/diag')) {
@@ -9418,6 +9480,56 @@ let neteaseLoginAt = 0;
 
 let requestHandler = null;
 let IPV6_SERVER = null;
+let PRIMARY_SERVER = null;
+const LAN_SERVERS = new Map(); // host -> server（IPv4，只绑局域网地址）
+
+/** 本机所有可用的 IPv4 局域网地址（排除回环、169.254 自动地址） */
+function lanV4Addrs() {
+  const out = [];
+  try {
+    for (const list of Object.values(os.networkInterfaces())) {
+      for (const ni of list || []) {
+        if (ni.family !== 'IPv4' || ni.internal) continue;
+        if (/^169\.254\./.test(ni.address)) continue;
+        if (!out.includes(ni.address)) out.push(ni.address);
+      }
+    }
+  } catch { /* 读不到网卡就回落 */ }
+  return out;
+}
+
+function listenOn(host) {
+  const srv = http.createServer(requestHandler);
+  srv.on('error', (e) => log('warn', `监听 ${host}:${CONFIG.port} 失败：${e.message}`));
+  srv.listen({ port: CONFIG.port, host }, () => log('info', `已监听 ${host}:${CONFIG.port}`));
+  return srv;
+}
+
+/**
+ * IPv4 只监听「本机回环 + 局域网网卡地址」，不绑 0.0.0.0。
+ * 外网访问关闭时，公网侧连监听都没有；局域网手机/电视/音箱照常。
+ * 一块局域网地址都没有（极端环境）才回落到 0.0.0.0。
+ */
+function syncLanListeners() {
+  if (!requestHandler || !CONFIG) return;
+  const addrs = lanV4Addrs();
+  const targets = ['127.0.0.1', ...(addrs.length ? addrs : ['0.0.0.0'])];
+  for (const h of targets) {
+    if (LAN_SERVERS.has(h)) continue;
+    const srv = listenOn(h);
+    LAN_SERVERS.set(h, srv);
+    if (!PRIMARY_SERVER) PRIMARY_SERVER = srv;
+  }
+  // 网卡地址没了（拔网线/换 IP/回落切换）就停掉对应监听
+  for (const [h, srv] of [...LAN_SERVERS]) {
+    if (targets.includes(h)) continue;
+    try { srv.close(); } catch { /* ignore */ }
+    LAN_SERVERS.delete(h);
+  }
+  if (PRIMARY_SERVER && ![...LAN_SERVERS.values()].includes(PRIMARY_SERVER)) {
+    PRIMARY_SERVER = LAN_SERVERS.values().next().value || null;
+  }
+}
 
 /** 外网访问开启时才监听 IPv6；关闭时立即关掉，避免公网 IPv6 直连 58092 */
 function syncIpv6Listener() {
@@ -9561,19 +9673,25 @@ async function main() {
       if (!res.headersSent) send(res, 500, { error: e.message });
     });
   };
-  const server = http.createServer(requestHandler);
-
-  // IPv4 始终监听（局域网/音箱拉流）。
-  // IPv6 只在「外网访问开启」时才监听：很多 NAS 有公网 IPv6，
-  // 默认双栈会让 58092 直接被互联网访问，即使外网开关是关的。
-  server.listen(CONFIG.port, '0.0.0.0', () => {
-    log('info', `小爱点歌台 v${VERSION} 已启动`);
-    log('info', `  本机访问：http://127.0.0.1:${CONFIG.port}`);
-    log('info', `  音箱拉流：${publicBase()}/audio/<文件名>`);
-    log('info', `  曲库目录：${CONFIG.musicDir}`);
-    log('info', `  播放引擎：小米直连（Mina）账号 ${CONFIG.engine.username || '(未配置)'}`);
-    syncIpv6Listener();
-  });
+  // 监听策略：IPv4 只绑本机回环 + 局域网网卡地址（不绑 0.0.0.0），
+  // IPv6 只在「外网访问开启」时才监听 —— 公网侧默认零入口，局域网照常可用。
+  syncLanListeners();
+  const firstSrv = PRIMARY_SERVER;
+  if (firstSrv) {
+    const announce = () => {
+      log('info', `小爱点歌台 v${VERSION} 已启动`);
+      log('info', `  本机访问：http://127.0.0.1:${CONFIG.port}`);
+      log('info', `  局域网访问：${publicBase()}`);
+      log('info', `  音箱拉流：${publicBase()}/audio/<文件名>`);
+      log('info', `  曲库目录：${CONFIG.musicDir}`);
+      log('info', `  播放引擎：小米直连（Mina）账号 ${CONFIG.engine.username || '(未配置)'}`);
+      syncIpv6Listener();
+    };
+    if (firstSrv.listening) announce(); else firstSrv.once('listening', announce);
+  }
+  // 网卡热插拔 / 换 IP：定期补监听（IPv6 只在外网开启时才补）
+  const netTimer = setInterval(syncLanListeners, 30000);
+  netTimer.unref && netTimer.unref();
 
   initEngine().then(() => {
     startScheduler();
@@ -9592,12 +9710,13 @@ async function main() {
     flushNicks();
     clearInterval(schedulerTimer);
     clearInterval(gcTimer);
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 1500);
+    clearInterval(netTimer);
+    for (const srv of LAN_SERVERS.values()) { try { srv.close(); } catch { /* ignore */ } }
+    if (IPV6_SERVER) { try { IPV6_SERVER.close(); } catch { /* ignore */ } }
+    setTimeout(() => process.exit(0), 300);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
-  if (IPV6_SERVER) { try { IPV6_SERVER.close(); } catch { /* ignore */ } }
 }
 
 if (require.main === module) {
@@ -9613,6 +9732,7 @@ module.exports = {
   // 外网访问：地址规范化与内外网判定（纯函数，单测用）
   normalizeWanBase,
   hostIsPrivate,
+  isPrivateAddr,
   // 直连小米引擎（协议实现 + 型号判定，单测用）
   // 推流比例：区分「状态读不到」与「确实没推出去」
   pullDeliveredRatio,

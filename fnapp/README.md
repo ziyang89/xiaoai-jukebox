@@ -8,7 +8,7 @@
 
 ### 方式一：直接用预构建的 .fpk
 
-1. 从 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载已签名的 `XiaoaiJukebox-2.3.17.fpk`（或从源码构建，见下方）
+1. 从 [GitHub Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载已签名的 `XiaoaiJukebox-2.3.18.fpk`（或从源码构建，见下方）
 2. 打开飞牛 Web 界面 → **应用中心** → 右上角「本地安装」→ 选择 `.fpk` 文件
 3. 安装向导中确认依赖（`Node.js v22` 已安装则直接下一步）
 4. 选存储卷（vol1）→ 完成安装
@@ -34,7 +34,7 @@ fnpack build
 
 ## 首次配置
 
-当前版本为 **2.3.17**。独立端口增加访问口令鉴权（扫码自动登录）；IPv6 仅在外网访问开启时监听；安装向导增加 IPv6 风险提示。保留外网访问、停止播放修复、启动静音、随机电台、多音乐目录与格式自适应。
+当前版本为 **2.3.18**。默认只监听本机与局域网地址（不绑 `0.0.0.0`），公网来源一律拒绝；外网访问开启后才监听 IPv6 并放行公网来源。保留访问口令鉴权、停止播放修复、启动静音、随机电台、多音乐目录与格式自适应。
 
 飞牛应用通过 `trim.file.getSharedAccessibleFolders` 获取应用已授权目录。请先在应用中心的应用设置中授权音乐文件夹；授权后回到点歌台刷新页面，应用会刷新目录列表，无需重启。网页中输入路径不能扩大系统授权范围。
 
