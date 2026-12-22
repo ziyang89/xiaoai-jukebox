@@ -1021,10 +1021,11 @@
         </div>
       </section>
       <section class="settings-card wide">
-        <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问</h3>
-        <p class="hint">先在路由器/反代把域名指到本机 <b>58092</b>，再填下面的地址。外网打开需要访问口令，二维码已自动带上。</p>
+        <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></label></h3>
+        <p class="hint">外网访问默认关闭。先在路由器/防火墙把 <b>58092 端口</b>转发到本机（或用反代指到 58092 端口），再打开开关、填地址。外网打开需要访问口令，二维码已自动带上。</p>
         <div class="settings-row"><span class="label">局域网</span><div class="right"><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div></div>
-        <div class="settings-row"><span class="label">外网地址</span><div class="right" style="flex:1;justify-content:flex-end"><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px"><button class="btn sm" id="wanSave" type="button">保存</button></div></div>
+        <div id="wanFields" style="display:none">
+        <div class="settings-row"><span class="label">外网地址（含端口）</span><div class="right" style="flex:1;justify-content:flex-end"><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px"><button class="btn sm" id="wanSave" type="button">保存并开启</button></div></div>
         <div class="msg" id="wanMsg"></div>
         <div id="wanBox" style="display:none">
           <div class="wan-qr">
@@ -1042,6 +1043,7 @@
               <div style="margin-top:8px;color:var(--tx3)">外网地址必须是 <b>http(s)://域名:端口</b>，不要带路径；建议配合 HTTPS 或反代鉴权。</div>
             </div>
           </div>
+        </div>
         </div>
       </section>
 
@@ -2357,6 +2359,7 @@ $('adminCardLogout').onclick = () => {
   paintAdmin();
   $('offMsg').textContent = ''; $('srcMsg').textContent = '';
   $('wanMsg').textContent = ''; $('wanBox').style.display = 'none'; $('wanQr').removeAttribute('src');
+  $('wanOn').checked = false; $('wanFields').style.display = 'none';
   document.querySelectorAll('#amQQ,#amNE').forEach(el => el.style.display = 'none');
 };
 function openSetupLogin(){ showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = adminConfigured === false ? '首次使用：请先在上面设置管理员口令' : '请先在管理员卡片登录'; }
@@ -2381,8 +2384,11 @@ function renderWan(r){
   const lan = (LAST && LAST.publicBase) || '';
   $('wanLan').textContent = lan || '—';
   $('wanBase').value = r.base || '';
+  const on = !!(r.base && r.key);
+  $('wanOn').checked = on;
+  $('wanFields').style.display = on ? '' : 'none';
   const box = $('wanBox');
-  if (r.base && r.key) {
+  if (on) {
     box.style.display = '';
     $('wanUrl').textContent = r.base + '/';
     $('wanMobile').textContent = r.base + '/m';
@@ -2409,9 +2415,33 @@ function wanCopy(text, label){
     ta.remove();
   }
 }
+$('wanOn').onchange = async () => {
+  if (!adminReady) { $('wanOn').checked = false; openSetupLogin(); return; }
+  if ($('wanOn').checked) {
+    $('wanFields').style.display = '';
+    wanSay('填写外网地址（含端口）后点「保存并开启」', true);
+    setTimeout(() => { try { $('wanBase').focus(); } catch (e) {} }, 60);
+    return;
+  }
+  if (!wanState || !wanState.base) {
+    $('wanFields').style.display = 'none';
+    wanSay('外网访问未开启', true);
+    return;
+  }
+  if (!confirm('关闭外网访问？外网二维码与链接会立即失效。')) { $('wanOn').checked = true; return; }
+  try {
+    renderWan(await post('/api/admin/wan', { pin: adminPin, disable: true }));
+    wanSay('已关闭外网访问', true);
+  } catch (e) {
+    $('wanOn').checked = true;
+    wanSay(e.message || '关闭失败');
+  }
+};
 $('wanSave').onclick = async () => {
   if (!adminReady) { openSetupLogin(); return; }
+  if (!$('wanOn').checked) { wanSay('先打开「外网访问」开关'); return; }
   const base = $('wanBase').value.trim();
+  if (!base) { wanSay('请填写外网地址（含端口），例如 http://nas.example.com:58092'); return; }
   wanSay('保存中…', true);
   try {
     const r = await post('/api/admin/wan', { pin: adminPin, base });
