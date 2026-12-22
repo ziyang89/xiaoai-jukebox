@@ -252,6 +252,7 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 | `port` | 58092 | 网页端口 |
 | `publicBase` | 自动探测 | **音箱能访问到的**本服务地址，写内网 IP |
 | `wan.base` | 空 | 外网访问地址（DDNS/反代），只填 `http(s)://域名:端口`；**默认关闭**，留空=不启用 |
+| `wan.enabled` | 自动 | 外网开关；停用后保留 `wan.base`，下次打开自动带回上次地址 |
 | `wan.key` | 空 | 外网访问口令；在设置里保存外网地址时自动生成，可换可停用 |
 | `engine.username` / `engine.password` | — | **小米账号**（手机号 / 邮箱），直连 `account.xiaomi.com` |
 | `engine.deviceId` | 自动 | 指定音箱的 Mina deviceID；留空自动挑在线的 Sound Pro（L17A） |

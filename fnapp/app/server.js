@@ -93,7 +93,7 @@ const DEFAULT_CONFIG = {
    * 只填 `scheme://host[:port]`，不要带路径；用于生成外网二维码与页面里的外网入口。
    * 音箱拉流仍然走 publicBase（局域网），不受这里影响。
    */
-  wan: { base: '', key: '' },
+  wan: { enabled: null, base: '', key: '' },
   /** 音频落地目录（网络音频下载到这里，也扫描这里已有的本地音乐） */
   musicDir: path.join(ROOT, 'music'),
   /**
@@ -382,6 +382,11 @@ function loadConfig() {
   if (process.env.JB_QR_BASE) cfg.qrBase = process.env.JB_QR_BASE;
   if (process.env.JB_WAN_BASE) cfg.wan.base = process.env.JB_WAN_BASE;
   if (process.env.JB_WAN_KEY) cfg.wan.key = process.env.JB_WAN_KEY;
+  if (process.env.JB_WAN_ENABLED != null && process.env.JB_WAN_ENABLED !== '') {
+    cfg.wan.enabled = !/^(0|false|no|off)$/i.test(process.env.JB_WAN_ENABLED);
+  } else if (process.env.JB_WAN_BASE && process.env.JB_WAN_KEY) {
+    cfg.wan.enabled = true;
+  }
   if (process.env.JB_MUSIC_DIR) cfg.musicDir = process.env.JB_MUSIC_DIR;
   if (process.env.JB_EXTRA_MUSIC_DIRS) {
     // 冒号分隔多个路径，过滤空串
@@ -483,6 +488,23 @@ async function saveRuntimeConfig(patch) {
   // 记住写入时刻：`qm_keyst` 约 24h 失效，前端据此提示"该重新扫码了"
   if (patch && patch.qq && patch.qq.key) qqKeySavedAt = Date.now();
   if (patch && patch.netease && patch.netease.musicU) neteaseLoginAt = Date.now();
+  log('info', `运行期配置已保存：${file}`);
+  return file;
+}
+
+/**
+ * 精确写 wan 段：deepMerge 会忽略空字符串，导致「停用/清口令」写不进文件。
+ * 这里只替换 cur.wan，其它运行期配置原样保留。
+ */
+async function saveWanCfg(wan) {
+  const file = runtimeCfgFile(CONFIG);
+  let cur = {};
+  try {
+    if (fs.existsSync(file)) cur = JSON.parse(await fsp.readFile(file, 'utf8'));
+  } catch { /* 读不出来就当空的 */ }
+  cur.wan = wan;
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  await fsp.writeFile(file, JSON.stringify(cur, null, 2), 'utf8');
   log('info', `运行期配置已保存：${file}`);
   return file;
 }
@@ -5651,7 +5673,7 @@ function queueSnapshot() {
     qrBase: String(state.cfg.qrBase || '').replace(/\/+$/, ''),
     /** 外网访问地址（未启用为空）；口令不下发，管理端单独取 */
     wanBase: wanBase(),
-    wanEnabled: !!wanBase(),
+    wanEnabled: wanEnabled(),
     volume: state.cfg.volume,
     // 给用户看的提示（正在重试 / 最终失败）
     notice: state.notice,
@@ -5733,6 +5755,12 @@ function wanBase() {
   return b ? String(b).replace(/\/+$/, '') : '';
 }
 
+/** 是否真的开启：地址、口令都要有，且 enabled 不是 false（老配置没有 enabled 字段时按开启兼容） */
+function wanEnabled() {
+  const w = (state.cfg && state.cfg.wan) || {};
+  return !!(w.base && w.key && w.enabled !== false);
+}
+
 function wanKey() {
   return String((state.cfg && state.cfg.wan && state.cfg.wan.key) || '');
 }
@@ -5755,7 +5783,7 @@ function hostIsPrivate(host) {
 
 /** 请求是否来自外网：以 Host 为准（反代后面也能判断），不看 remoteAddress */
 function isWanRequest(req) {
-  if (!wanBase()) return false;
+  if (!wanEnabled()) return false;
   const raw = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
   let host = raw;
   try { host = new URL('http://' + raw).hostname; } catch { /* raw 里可能没有端口 */ }
@@ -5779,7 +5807,7 @@ function parseCookies(header) {
 /** 外网门禁：带 ?k= 的首次访问种 Cookie 并跳到干净地址；没有有效口令就拒绝 */
 function wanGate(req, res, u) {
   if (!isWanRequest(req)) return true;
-  if (!wanBase()) return true;
+  if (!wanEnabled()) return true;
   const key = wanKey();
   if (!key) return true; // 没设口令 = 不启用门禁
   if (u.pathname === '/api/health') return true; // 给反代/监控留一个探活口
@@ -7841,7 +7869,7 @@ async function handle(req, res) {
     let text = (u.searchParams.get('text') || '').trim();
     const wantWan = u.searchParams.get('wan') === '1';
     if (wantWan) {
-      if (!wanBase() || !wanKey()) return send(res, 404, { error: '外网访问未开启' });
+      if (!wanEnabled()) return send(res, 404, { error: '外网访问未开启' });
       text = `${wanBase()}/m?k=${wanKey()}`;
     }
     if (!text) return send(res, 400, { error: 'missing text' });
@@ -8364,38 +8392,42 @@ async function handle(req, res) {
   /**
    * 管理员：外网访问地址与口令。
    * body { pin, base?, rotate?, disable? }
-   *   base    —— 外网地址（只填 scheme://host[:port]，空字符串=停用）
+   *   base    —— 外网地址（只填 scheme://host[:port]，空字符串=停用但记住地址）
    *   rotate  —— 换一个访问口令（二维码会失效，需重新扫码）
-   *   disable —— 停用外网访问（清空地址与口令）
+   *   disable —— 停用外网访问（保留地址，方便下次打开）
    * 不带动作参数 = 查询当前地址与口令。
    */
   if (p === '/api/admin/wan' && req.method === 'POST') {
     const b = await readBody(req);
     if (!requireAdmin(req, res, b)) return;
     try {
+      let w = { ...((state.cfg && state.cfg.wan) || {}) };
       if (b.disable) {
-        await saveRuntimeConfig({ wan: { base: '', key: '' } });
-        state.cfg.wan = { base: '', key: '' };
-        log('info', '外网访问已停用');
+        w = { enabled: false, base: w.base || '', key: '' };
+        await saveWanCfg(w);
+        log('info', '外网访问已停用（地址保留）');
       } else if (b.rotate) {
-        const key = newWanKey();
-        await saveRuntimeConfig({ wan: { key } });
-        state.cfg.wan = { ...(state.cfg.wan || {}), key };
+        if (!wanEnabled()) return send(res, 400, { error: '先填写并开启外网访问' });
+        w = { enabled: true, base: w.base, key: newWanKey() };
+        await saveWanCfg(w);
         log('info', '外网访问口令已更换');
       } else if (typeof b.base === 'string') {
         const base = normalizeWanBase(b.base);
-        const key = base ? (wanKey() || newWanKey()) : '';
-        await saveRuntimeConfig({ wan: { base, key } });
-        state.cfg.wan = { base, key };
-        log('info', base ? `外网访问地址已设为 ${base}` : '外网访问地址已清空');
+        w = base
+          ? { enabled: true, base, key: w.key || newWanKey() }
+          : { enabled: false, base: w.base || '', key: '' };
+        await saveWanCfg(w);
+        log('info', base ? `外网访问已开启：${base}` : '外网访问已停用（地址保留）');
       }
-      const base = wanBase();
+      state.cfg.wan = w;
+      const enabled = wanEnabled();
       return send(res, 200, {
         ok: true,
-        base,
-        key: base ? wanKey() : '',
-        url: base ? `${base}/` : '',
-        mobileUrl: base ? `${base}/m` : '',
+        enabled,
+        base: w.base || '',
+        key: enabled ? w.key : '',
+        url: enabled ? `${w.base}/` : '',
+        mobileUrl: enabled ? `${w.base}/m` : '',
       });
     } catch (e) {
       return send(res, 400, { error: e.message || '外网地址不合法' });

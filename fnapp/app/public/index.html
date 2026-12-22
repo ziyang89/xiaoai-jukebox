@@ -552,7 +552,8 @@
   .settings-actions{display:flex;gap:9px;margin-top:11px}.settings-actions .btn{width:auto}
   .settings-row{display:flex;align-items:center;gap:10px;min-height:40px}.settings-row .label{font-size:12px;color:var(--tx2)}.settings-row .right{margin-left:auto;display:flex;align-items:center;gap:8px}
   .settings-row input[type=time]{width:86px;height:34px;padding:0 8px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:12px}
-  .settings-switch{width:36px;height:21px;border-radius:99px;background:rgba(94,234,212,.25);position:relative;cursor:pointer}.settings-switch input{position:absolute;opacity:0;width:100%;height:100%;cursor:pointer}.settings-switch:after{content:"";position:absolute;width:15px;height:15px;right:3px;top:3px;border-radius:50%;background:var(--tx3);pointer-events:none}.settings-switch:has(input:checked){background:rgba(94,234,212,.35)}.settings-switch:has(input:checked):after{right:3px;background:var(--acc)}
+  .settings-switch{width:36px;height:21px;border-radius:99px;background:rgba(255,255,255,.14);position:relative;cursor:pointer;transition:background .2s}.settings-switch input{position:absolute;opacity:0;width:100%;height:100%;cursor:pointer}.settings-switch:after{content:"";position:absolute;width:15px;height:15px;left:3px;top:3px;border-radius:50%;background:var(--tx3);pointer-events:none;transition:left .2s,background .2s}.settings-switch:has(input:checked){background:rgba(94,234,212,.45)}.settings-switch:has(input:checked):after{left:18px;background:var(--acc)}
+  .wan-toggle{display:inline-flex;align-items:center;gap:8px;margin-left:auto;cursor:pointer}.wan-state{font-size:12px;font-weight:700;color:var(--tx3)}.wan-toggle:has(input:checked) .wan-state{color:var(--acc)}
   .settings-card .offrow{gap:8px}.settings-card .offrow .sw{height:34px;padding:0 9px;border-radius:10px;font-size:11px}.settings-card .offrow .sw input{width:14px;height:14px}.settings-card #srcRows{display:flex;flex-wrap:wrap;align-items:center;gap:8px!important}.settings-card #srcRows .btn{height:34px}.settings-card #srcSave{height:34px;min-height:34px;padding:0 13px;margin:0 0 0 2px;align-self:center;white-space:nowrap}
   .libdirs{margin:0!important;display:grid;gap:9px}.libdir-item{display:grid;grid-template-columns:130px minmax(0,1fr) auto;align-items:center;gap:10px;padding:0!important;border:0!important;background:none!important}.dir-path{grid-column:2;grid-row:1;height:38px;display:flex;align-items:center;min-width:0;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.2);font-size:11px}.dir-label{grid-column:1;grid-row:1;font-size:11px;color:var(--tx2)}.dir-del{grid-column:3;grid-row:1;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--tx2)}
   .settings-card #libDirs>div:last-child{grid-column:2;margin:0!important}.settings-card #libDirAdd{display:flex;gap:8px;margin-top:10px}.settings-card #libDirAdd input{flex:1;min-width:0;height:38px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:12px}
@@ -1021,7 +1022,7 @@
         </div>
       </section>
       <section class="settings-card wide">
-        <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></label></h3>
+        <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="wan-toggle"><span class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></span><span class="wan-state" id="wanState">已关闭</span></label></h3>
         <p class="hint">先在路由器/防火墙把 <b>58092 端口</b>转发到本机（或用反代指到 58092 端口），再打开开关、填地址。外网打开需要访问口令，二维码已自动带上。</p>
         <div class="settings-row"><span class="label">局域网</span><div class="right"><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div></div>
         <div id="wanFields" style="display:none">
@@ -2359,7 +2360,7 @@ $('adminCardLogout').onclick = () => {
   paintAdmin();
   $('offMsg').textContent = ''; $('srcMsg').textContent = '';
   $('wanMsg').textContent = ''; $('wanBox').style.display = 'none'; $('wanQr').removeAttribute('src');
-  $('wanOn').checked = false; $('wanFields').style.display = 'none';
+  $('wanOn').checked = false; $('wanFields').style.display = 'none'; $('wanState').textContent = '已关闭';
   document.querySelectorAll('#amQQ,#amNE').forEach(el => el.style.display = 'none');
 };
 function openSetupLogin(){ showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = adminConfigured === false ? '首次使用：请先在上面设置管理员口令' : '请先在管理员卡片登录'; }
@@ -2384,8 +2385,9 @@ function renderWan(r){
   const lan = (LAST && LAST.publicBase) || '';
   $('wanLan').textContent = lan || '—';
   $('wanBase').value = r.base || '';
-  const on = !!(r.base && r.key);
+  const on = !!r.enabled;
   $('wanOn').checked = on;
+  $('wanState').textContent = on ? '已开启' : '已关闭';
   $('wanFields').style.display = on ? '' : 'none';
   const box = $('wanBox');
   if (on) {
@@ -2419,12 +2421,14 @@ $('wanOn').onchange = async () => {
   if (!adminReady) { $('wanOn').checked = false; openSetupLogin(); return; }
   if ($('wanOn').checked) {
     $('wanFields').style.display = '';
+    $('wanState').textContent = '待保存';
     wanSay('填写外网地址（含端口）后点「保存并开启」', true);
     setTimeout(() => { try { $('wanBase').focus(); } catch (e) {} }, 60);
     return;
   }
-  if (!wanState || !wanState.base) {
+  if (!wanState || !wanState.enabled) {
     $('wanFields').style.display = 'none';
+    $('wanState').textContent = '已关闭';
     wanSay('外网访问未开启', true);
     return;
   }
