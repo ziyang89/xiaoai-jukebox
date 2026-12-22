@@ -6,7 +6,7 @@
  * 在「设置 → 外网访问」里填自己的地址；应用负责：
  *   ① 只接受 http(s)://host[:port]（拒绝路径/参数，避免反代子路径）
  *   ② 用 Host 判断请求是否来自外网（反代后面也能判断）
- *   ③ 外网请求必须带访问口令（?k= 或 jb_wan Cookie）
+ *   ③ 外网进站走账号登录（不再有独立访问口令门禁），且外网禁止注册账号
  *
  * 用法：node tests/wan-access.js
  */
@@ -41,10 +41,13 @@ check('公网 IP', !hostIsPrivate('1.2.3.4'));
 
 console.log('\n[3] 源码结构断言');
 const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-check('请求入口先过外网门禁', /async function handle\(req, res\) \{[\s\S]{0,200}?if \(!wanGate\(req, res, u\)\) return;/.test(src));
-check('外网门禁用 Host 判断（不看 remoteAddress）', /req\.headers\['x-forwarded-host'\] \|\| req\.headers\.host/.test(src));
-check('首次带 k 访问会种 Cookie 并跳转干净地址', /Set-Cookie': `jb_wan=/.test(src) && /Location: u\.pathname/.test(src));
-check('外网 API 无口令返回 401', /外网访问口令不对/.test(src));
+check('请求入口先过来源门禁', /async function handle\(req, res\) \{[\s\S]{0,200}?if \(!wanSourceGate\(req, res, u\)\) return;/.test(src));
+check('外网判断用 Host（不看 remoteAddress）', /req\.headers\['x-forwarded-host'\] \|\| req\.headers\.host/.test(src));
+check('不再有外网访问口令门禁', !/function wanGate\(/.test(src) && !/外网访问口令不对/.test(src) && !/jb_wan/.test(src));
+check('外网请求直接进账号登录鉴权', /if \(!wanSourceGate\(req, res, u\)\) return;\s*\n\s*if \(!authGate\(req, res, u\)\) return;/.test(src));
+check('外网禁止注册账号', /外网不能注册账号，请先在局域网内注册/.test(src) && /isWanRequest\(req\)/.test(src));
+check('外网登录页隐藏注册入口', /function loginPage\(next, error, tab, noReg\)/.test(src));
+check('外网开启不再要求口令（base + enabled）', /return !!\(w\.base && w\.enabled !== false\);/.test(src));
 check('管理员接口 /api/admin/wan 存在', /p === '\/api\/admin\/wan'/.test(src));
 check('保存时校验地址', /normalizeWanBase\(b\.base\)/.test(src));
 check('/api/state 下发 wanBase 但不下发口令', /wanBase: wanBase\(\)/.test(src) && !/wanKey: wanKey\(\)/.test(src));

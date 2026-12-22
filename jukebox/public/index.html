@@ -1009,11 +1009,9 @@
             <div class="wan-meta">
               <div>外网首页：<code id="wanUrl">—</code></div>
               <div>手机点歌：<code id="wanMobile">—</code></div>
-              <div>访问口令：<span class="wan-key" id="wanKey">—</span></div>
               <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
                 <button class="btn ghost sm" id="wanCopyUrl" type="button">复制首页链接</button>
                 <button class="btn ghost sm" id="wanCopyMobile" type="button">复制手机页</button>
-                <button class="btn ghost sm" id="wanRotate" type="button">换口令</button>
                 <button class="btn ghost sm" id="wanOff" type="button">停用外网</button>
               </div>
               <div style="margin-top:8px;color:var(--tx3)">格式：<b>http(s)://域名:端口</b>，不要带路径。</div>
@@ -2314,8 +2312,7 @@ function renderWan(r){
     box.style.display = '';
     $('wanUrl').textContent = r.base + '/';
     $('wanMobile').textContent = r.base + '/m';
-    $('wanKey').textContent = r.key;
-    $('wanQr').src = '/api/qr.svg?text=' + encodeURIComponent(r.base + '/?k=' + r.key) + '&ec=M';
+    $('wanQr').src = '/api/qr.svg?text=' + encodeURIComponent(r.base + '/') + '&ec=M';
   } else {
     box.style.display = 'none';
     $('wanQr').removeAttribute('src');
@@ -2399,12 +2396,6 @@ $('wanSave').onclick = async () => {
     renderWan(r);
     wanSay(r.base ? '已保存。外网首页：' + r.base + '/' : '已停用外网访问', true);
   } catch (e) { wanSay(e.message || '保存失败'); }
-};
-$('wanRotate').onclick = async () => {
-  if (!adminReady) return;
-  if (!confirm('换口令后旧二维码会失效，需要重新扫码。继续？')) return;
-  try { renderWan(await post('/api/admin/wan', { pin: adminPin, rotate: true })); wanSay('口令已更换', true); }
-  catch (e) { wanSay(e.message || '换口令失败'); }
 };
 $('wanOff').onclick = async () => {
   if (!adminReady) return;

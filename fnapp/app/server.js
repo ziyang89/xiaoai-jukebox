@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.6.7';
+const VERSION = '2.6.8';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -5732,10 +5732,10 @@ function wanBase() {
   return b ? String(b).replace(/\/+$/, '') : '';
 }
 
-/** 是否真的开启：地址、口令都要有，且 enabled 不是 false（老配置没有 enabled 字段时按开启兼容） */
+/** 是否真的开启：有外网地址且 enabled 不是 false（老配置没有 enabled 字段时按开启兼容）。外网不再单独要口令，进站走账号登录 */
 function wanEnabled() {
   const w = (state.cfg && state.cfg.wan) || {};
-  return !!(w.base && w.key && w.enabled !== false);
+  return !!(w.base && w.enabled !== false);
 }
 
 function wanKey() {
@@ -5842,48 +5842,7 @@ function parseCookies(header) {
   return out;
 }
 
-/** 外网门禁：带 ?k= 的首次访问种 Cookie 并跳到干净地址；没有有效口令就拒绝 */
-function wanGate(req, res, u) {
-  if (!isWanRequest(req)) return true;
-  if (!wanEnabled()) return true;
-  const key = wanKey();
-  if (!key) return true; // 没设口令 = 不启用门禁
-  if (u.pathname === '/api/health') return true; // 给反代/监控留一个探活口
-  const q = u.searchParams.get('k') || '';
-  const cookie = parseCookies(req.headers.cookie).jb_wan || '';
-  const ok = (q && safeEqual(q, key)) || (cookie && safeEqual(cookie, key));
-  if (ok) {
-    if (q && !(cookie && safeEqual(cookie, key))) {
-      const rest = new URLSearchParams(u.searchParams);
-      rest.delete('k');
-      const qs = rest.toString();
-      res.writeHead(302, {
-        'Set-Cookie': `jb_wan=${encodeURIComponent(key)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly`,
-        Location: u.pathname + (qs ? `?${qs}` : ''),
-        'Cache-Control': 'no-store',
-      });
-      res.end();
-      return false;
-    }
-    return true;
-  }
-  if (u.pathname.startsWith('/api/')) {
-    send(res, 401, { error: '外网访问口令不对' });
-    return false;
-  }
-  res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>需要外网访问口令</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d14;color:#e6e9f5;font:15px/1.6 system-ui}
-form{width:min(360px,88vw);padding:24px;border-radius:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
-h1{margin:0 0 6px;font-size:19px}p{margin:0 0 16px;color:#9aa3bd;font-size:13px}
-input{width:100%;box-sizing:border-box;height:44px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#11141f;color:#fff;font-size:16px}
-button{margin-top:12px;width:100%;height:44px;border:0;border-radius:10px;background:#5eead4;color:#06231f;font-weight:700;font-size:15px}</style>
-<form method="get"><h1>小爱点歌台</h1><p>这是外网访问，需要输入访问口令。输入后进入点歌台首页；口令在「设置 → 外网访问」里查看。</p>
-<input name="k" autocomplete="current-password" autofocus placeholder="外网访问口令"><button type="submit">进入</button></form>`);
-  return false;
-}
-
+/** 外网访问不再设独立访问口令：外网请求直接进入账号登录页（外网不可注册）。 */
 
 // ---------------------------------------------------------------- 账号与会话
 
@@ -6076,17 +6035,19 @@ function escHtml(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function loginPage(next, error, tab) {
+function loginPage(next, error, tab, noReg) {
   const n = escHtml(safeNext(next));
-  const isReg = tab === 'reg';
+  const isReg = tab === 'reg' && !noReg;
   const action = isReg ? '/api/auth/register' : '/api/auth/login';
   const head = isReg ? '注册账号' : '登录';
   const tip = isReg
     ? '给自己起个昵称，设个密码。之后用同一昵称登录，点歌和发言都记在你名下。'
-    : '用昵称和密码登录。第一次来请先注册。';
-  const sw = isReg
-    ? `<a href="/?tab=login&next=${encodeURIComponent(safeNext(next))}">已有账号？去登录</a>`
-    : `<a href="/?tab=reg&next=${encodeURIComponent(safeNext(next))}">第一次来？注册一个</a>`;
+    : (noReg ? '用昵称和密码登录。外网不能注册新账号，请先在局域网内注册。' : '用昵称和密码登录。第一次来请先注册。');
+  const sw = noReg
+    ? ''
+    : (isReg
+      ? `<a href="/?tab=login&next=${encodeURIComponent(safeNext(next))}">已有账号？去登录</a>`
+      : `<a href="/?tab=reg&next=${encodeURIComponent(safeNext(next))}">第一次来？注册一个</a>`);
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>小爱点歌台 · ${head}</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d14;color:#e6e9f5;font:15px/1.6 system-ui}
@@ -6153,7 +6114,7 @@ function authGate(req, res, u) {
     }
     // 其它页面（比如首页）：按未登录处理，引导用账号登录
     const next = p + (u.searchParams.toString() ? `?${u.searchParams.toString()}` : '');
-    return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg' ? 'reg' : ''));
+    return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg' ? 'reg' : '', isWanRequest(req)));
   }
 
   if (p.startsWith('/api/')) {
@@ -6161,7 +6122,7 @@ function authGate(req, res, u) {
     return false;
   }
   const next = p + (u.searchParams.toString() ? `?${u.searchParams.toString()}` : '');
-  return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg' ? 'reg' : ''));
+  return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg' ? 'reg' : '', isWanRequest(req)));
 }
 
 function pickLanIp() {
@@ -7897,7 +7858,6 @@ function qrSvg(text, ec = 'M', quiet = 4) {
 async function handle(req, res) {
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (!wanSourceGate(req, res, u)) return;
-  if (!wanGate(req, res, u)) return;
   if (!authGate(req, res, u)) return;
   if (process.env.JB_SECURE_FILES === '1' && u.pathname.startsWith('/api/diag')) {
     if (!requireAdmin(req, res, null)) return;
@@ -7972,7 +7932,7 @@ async function handle(req, res) {
     const wantAccess = u.searchParams.get('access') === '1';
     if (wantWan) {
       if (!wanEnabled()) return send(res, 404, { error: '外网访问未开启' });
-      text = `${wanBase()}/m?k=${wanKey()}`;
+      text = `${wanBase()}/m`;
     } else if (wantAccess) {
       if (!accessKey()) return send(res, 404, { error: '访问口令未设置' });
       text = `${publicBase()}/m?k=${accessKey()}`;
@@ -7989,7 +7949,6 @@ async function handle(req, res) {
     }
     return send(res, 200, svg, {
       'Content-Type': 'image/svg+xml; charset=utf-8',
-      // 外网二维码里带口令，换口令后不能继续吃旧缓存
       'Cache-Control': (wantWan || wantAccess) ? 'no-store' : 'public, max-age=86400',
     });
   }
@@ -7999,8 +7958,13 @@ async function handle(req, res) {
     const b = await readBody(req);
     const wantsHtml = /text\/html/i.test(String(req.headers.accept || ''));
     const next = safeNext(b.next);
+    if (isWanRequest(req)) {
+      const msg = '外网不能注册账号，请先在局域网内注册';
+      if (wantsHtml) return htmlPage(res, loginPage(next, msg, 'login', true));
+      return send(res, 403, { error: msg, lanOnly: true });
+    }
     if (String(b.pass2 == null ? b.pass : b.pass2) !== String(b.pass || '')) {
-      if (wantsHtml) return htmlPage(res, loginPage(next, '两次输入的密码不一致', 'reg'));
+      if (wantsHtml) return htmlPage(res, loginPage(next, '两次输入的密码不一致', 'reg', isWanRequest(req)));
       return send(res, 400, { error: '两次输入的密码不一致' });
     }
     try {
@@ -8012,7 +7976,7 @@ async function handle(req, res) {
       }
       return send(res, 200, { ok: true, nick }, { 'Set-Cookie': loginCookies(req, nick) });
     } catch (e) {
-      if (wantsHtml) return htmlPage(res, loginPage(next, e.message, 'reg'));
+      if (wantsHtml) return htmlPage(res, loginPage(next, e.message, 'reg', isWanRequest(req)));
       return send(res, e.taken ? 409 : 400, { error: e.message, taken: !!e.taken });
     }
   }
@@ -8023,7 +7987,7 @@ async function handle(req, res) {
     const next = safeNext(b.next);
     const r = verifyUser(b.nick, b.pass);
     if (!r.ok) {
-      if (wantsHtml) return htmlPage(res, loginPage(next, r.error, 'login'));
+      if (wantsHtml) return htmlPage(res, loginPage(next, r.error, 'login', isWanRequest(req)));
       return send(res, 401, { error: r.error });
     }
     log('info', `账号登录：${r.nick}`);

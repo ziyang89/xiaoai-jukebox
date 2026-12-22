@@ -39,7 +39,7 @@ check('IPv6 仍受外网开关控制', /if \(want && !IPV6_SERVER\)/.test(src));
 console.log('\n[4] 公网来源门禁');
 check('有 wanSourceGate', /function wanSourceGate\(req, res, u\)/.test(src));
 check('外网关闭时公网来源 403', /外网访问未开启，请在局域网内访问/.test(src));
-check('门禁在口令门禁之前', src.indexOf('if (!wanSourceGate(req, res, u)) return;') < src.indexOf('if (!wanGate(req, res, u)) return;'));
+check('来源门禁在账号鉴权之前', src.indexOf('if (!wanSourceGate(req, res, u)) return;') < src.indexOf('if (!authGate(req, res, u)) return;'));
 check('Host 不可信时按来源兜底', /if \(ip && !isPrivateAddr\(ip\)\) return true;/.test(src));
 check('反代场景需显式开启 XFF', /JB_TRUST_PROXY === '1'/.test(src));
 check('拒绝日志有节流', /_publicDenyLogAt/.test(src));

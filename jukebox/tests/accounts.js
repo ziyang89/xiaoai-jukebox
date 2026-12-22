@@ -36,7 +36,7 @@ check('Cookie HttpOnly', /HttpOnly/.test(src));
 
 console.log('\n[3] 门禁');
 check('未登录 API 返回 needLogin', /请先登录', needLogin: true/.test(src));
-check('未登录页面给登录/注册页', /loginPage\(next, '', u\.searchParams\.get\('tab'\) === 'reg' \? 'reg' : ''\)/.test(src));
+check('未登录页面给登录/注册页', /loginPage\(next, '', u\.searchParams\.get\('tab'\) === 'reg' \? 'reg' : '', isWanRequest\(req\)\)/.test(src));
 check('注册/登录接口放行', /p\.startsWith\('\/api\/auth\/'\)\) return true;/.test(src));
 check('注册/登出接口放行（管理接口不再放行）', /if \(p\.startsWith\('\/api\/auth\/'\)\) return true;/.test(src));
 check('音箱拉流放行', /p\.startsWith\('\/audio\/'\)\) return true;/.test(src));
