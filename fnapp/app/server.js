@@ -5813,7 +5813,7 @@ form{width:min(360px,88vw);padding:24px;border-radius:16px;background:rgba(255,2
 h1{margin:0 0 6px;font-size:19px}p{margin:0 0 16px;color:#9aa3bd;font-size:13px}
 input{width:100%;box-sizing:border-box;height:44px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#11141f;color:#fff;font-size:16px}
 button{margin-top:12px;width:100%;height:44px;border:0;border-radius:10px;background:#5eead4;color:#06231f;font-weight:700;font-size:15px}</style>
-<form method="get"><h1>小爱点歌台</h1><p>这是外网访问，需要输入访问口令。口令在点歌台「设置 → 外网访问」里查看。</p>
+<form method="get"><h1>小爱点歌台</h1><p>这是外网访问，需要输入访问口令。输入后进入点歌台首页；口令在「设置 → 外网访问」里查看。</p>
 <input name="k" autocomplete="current-password" autofocus placeholder="外网访问口令"><button type="submit">进入</button></form>`);
   return false;
 }
@@ -8388,7 +8388,8 @@ async function handle(req, res) {
         ok: true,
         base,
         key: base ? wanKey() : '',
-        url: base ? `${base}/m` : '',
+        url: base ? `${base}/` : '',
+        mobileUrl: base ? `${base}/m` : '',
       });
     } catch (e) {
       return send(res, 400, { error: e.message || '外网地址不合法' });

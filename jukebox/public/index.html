@@ -1030,10 +1030,12 @@
           <div class="wan-qr">
             <img id="wanQr" alt="外网点歌二维码">
             <div class="wan-meta">
-              <div>外网入口：<code id="wanUrl">—</code></div>
+              <div>外网首页：<code id="wanUrl">—</code></div>
+              <div>手机点歌：<code id="wanMobile">—</code></div>
               <div>访问口令：<span class="wan-key" id="wanKey">—</span></div>
               <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn ghost sm" id="wanCopyUrl" type="button">复制链接</button>
+                <button class="btn ghost sm" id="wanCopyUrl" type="button">复制首页链接</button>
+                <button class="btn ghost sm" id="wanCopyMobile" type="button">复制手机页</button>
                 <button class="btn ghost sm" id="wanRotate" type="button">换口令</button>
                 <button class="btn ghost sm" id="wanOff" type="button">停用外网</button>
               </div>
@@ -2382,9 +2384,10 @@ function renderWan(r){
   const box = $('wanBox');
   if (r.base && r.key) {
     box.style.display = '';
-    $('wanUrl').textContent = r.base + '/m';
+    $('wanUrl').textContent = r.base + '/';
+    $('wanMobile').textContent = r.base + '/m';
     $('wanKey').textContent = r.key;
-    $('wanQr').src = '/api/qr.svg?text=' + encodeURIComponent(r.base + '/m?k=' + r.key) + '&ec=M';
+    $('wanQr').src = '/api/qr.svg?text=' + encodeURIComponent(r.base + '/?k=' + r.key) + '&ec=M';
   } else {
     box.style.display = 'none';
     $('wanQr').removeAttribute('src');
@@ -2413,7 +2416,7 @@ $('wanSave').onclick = async () => {
   try {
     const r = await post('/api/admin/wan', { pin: adminPin, base });
     renderWan(r);
-    wanSay(r.base ? '已保存。外网入口：' + r.base + '/m' : '已停用外网访问', true);
+    wanSay(r.base ? '已保存。外网首页：' + r.base + '/' : '已停用外网访问', true);
   } catch (e) { wanSay(e.message || '保存失败'); }
 };
 $('wanRotate').onclick = async () => {
@@ -2429,7 +2432,8 @@ $('wanOff').onclick = async () => {
   catch (e) { wanSay(e.message || '停用失败'); }
 };
 $('wanCopyLan').onclick = () => wanCopy($('wanLan').textContent === '—' ? '' : $('wanLan').textContent, '局域网地址');
-$('wanCopyUrl').onclick = () => wanCopy($('wanUrl').textContent === '—' ? '' : $('wanUrl').textContent, '外网入口');
+$('wanCopyUrl').onclick = () => wanCopy($('wanUrl').textContent === '—' ? '' : $('wanUrl').textContent, '外网首页');
+$('wanCopyMobile').onclick = () => wanCopy($('wanMobile').textContent === '—' ? '' : $('wanMobile').textContent, '手机点歌页');
 // ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------
 function fillCommute(){
   const c = (LAST && LAST.commute) || { enabled: true, start: '09:00', end: '18:00' };
