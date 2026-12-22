@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.6.4';
+const VERSION = '2.6.5';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -8508,6 +8508,9 @@ async function handle(req, res) {
     const u = nick ? db.users[nick] : null;
     if (b.action && b.action !== 'list') {
       if (!u) return send(res, 404, { error: '账号不存在' });
+      if (u.role === 'admin' && b.action === 'delete') {
+        return send(res, 403, { error: '管理员账号不可删除' });
+      }
       if (b.action === 'delete') {
         delete db.users[nick];
         saveUsers();
@@ -8531,7 +8534,8 @@ async function handle(req, res) {
       }
       return send(res, 400, { error: '不认识的操作' });
     }
-    const list = Object.entries(db.users).map(([n, it]) => ({
+    // 管理员账号不出现在账号管理列表里，也不能被删除
+    const list = Object.entries(db.users).filter(([, it]) => it.role !== 'admin').map(([n, it]) => ({
       nick: n,
       createdAt: Number(it.createdAt) || 0,
       lastLoginAt: Number(it.lastLoginAt) || 0,

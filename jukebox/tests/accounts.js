@@ -53,6 +53,8 @@ console.log('\n[5] 管理员用户管理');
 check('用户列表接口', /p === '\/api\/admin\/users'/.test(src));
 check('重置密码返回临时口令', /password: pass/.test(src));
 check('删除账号', /delete db\.users\[nick\]/.test(src));
+check('管理员账号不可删除', /管理员账号不可删除/.test(src) && /u\.role === 'admin' && b\.action === 'delete'/.test(src));
+check('账号列表不含管理员', /Object\.entries\(db\.users\)\.filter\(\(\[, it\]\) => it\.role !== 'admin'\)/.test(src));
 check('停用/启用', /u\.disabled = b\.action === 'disable'/.test(src));
 
 console.log('\n[6] 管理员角色');
