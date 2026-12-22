@@ -952,28 +952,6 @@
         <div class="device-card"><span style="font-size:21px">◉</span><div class="info"><div class="name" id="spkName">未连接</div><div class="meta" id="spkMeta">需要配置</div></div><span class="dot" id="spkDot"></span></div>
         <div class="settings-actions"><button class="btn sm" id="btnSetupWizard" type="button">重新配置</button></div><div class="msg" id="suMsg"></div>
       </section>
-      <section class="settings-card wide">
-        <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问</h3>
-        <p class="hint">先在路由器/反代把域名指到本机 <b>58092</b>，再填下面的地址。外网打开需要访问口令，二维码已自动带上。</p>
-        <div class="settings-row"><span class="label">局域网</span><div class="right"><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div></div>
-        <div class="settings-row"><span class="label">外网地址</span><div class="right" style="flex:1;justify-content:flex-end"><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px"><button class="btn sm" id="wanSave" type="button">保存</button></div></div>
-        <div class="msg" id="wanMsg"></div>
-        <div id="wanBox" style="display:none">
-          <div class="wan-qr">
-            <img id="wanQr" alt="外网点歌二维码">
-            <div class="wan-meta">
-              <div>外网入口：<code id="wanUrl">—</code></div>
-              <div>访问口令：<span class="wan-key" id="wanKey">—</span></div>
-              <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn ghost sm" id="wanCopyUrl" type="button">复制链接</button>
-                <button class="btn ghost sm" id="wanRotate" type="button">换口令</button>
-                <button class="btn ghost sm" id="wanOff" type="button">停用外网</button>
-              </div>
-              <div style="margin-top:8px;color:var(--tx3)">外网地址必须是 <b>http(s)://域名:端口</b>，不要带路径；建议配合 HTTPS 或反代鉴权。</div>
-            </div>
-          </div>
-        </div>
-      </section>
       <section class="settings-card">
         <h3 class="settings-title"><span class="settings-icon">⏰</span>下班倒计时<label class="settings-switch"><input type="checkbox" id="offOn" aria-label="启用下班倒计时"></label></h3>
         <div class="settings-row"><span class="label">时间</span><div class="right"><input type="time" id="offStart" value="09:00" aria-label="上班时间" step="60"><span class="arrow">→</span><input type="time" id="offEnd" value="18:00" aria-label="下班时间" step="60"><button class="btn sm" id="offSave" type="button">保存</button></div></div>
@@ -1040,6 +1018,28 @@
           <div class="admin-login-form" id="adminPin2Row" style="display:none"><input id="adminCardPin2" type="password" inputmode="numeric" placeholder="再输一次确认" autocomplete="new-password"></div>
           <button class="btn ghost sm" id="adminCardLogout" type="button" style="display:none">退出管理员</button>
           <div class="msg" id="adminCardMsg" role="status"></div>
+        </div>
+      </section>
+      <section class="settings-card wide">
+        <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问</h3>
+        <p class="hint">先在路由器/反代把域名指到本机 <b>58092</b>，再填下面的地址。外网打开需要访问口令，二维码已自动带上。</p>
+        <div class="settings-row"><span class="label">局域网</span><div class="right"><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div></div>
+        <div class="settings-row"><span class="label">外网地址</span><div class="right" style="flex:1;justify-content:flex-end"><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px"><button class="btn sm" id="wanSave" type="button">保存</button></div></div>
+        <div class="msg" id="wanMsg"></div>
+        <div id="wanBox" style="display:none">
+          <div class="wan-qr">
+            <img id="wanQr" alt="外网点歌二维码">
+            <div class="wan-meta">
+              <div>外网入口：<code id="wanUrl">—</code></div>
+              <div>访问口令：<span class="wan-key" id="wanKey">—</span></div>
+              <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn ghost sm" id="wanCopyUrl" type="button">复制链接</button>
+                <button class="btn ghost sm" id="wanRotate" type="button">换口令</button>
+                <button class="btn ghost sm" id="wanOff" type="button">停用外网</button>
+              </div>
+              <div style="margin-top:8px;color:var(--tx3)">外网地址必须是 <b>http(s)://域名:端口</b>，不要带路径；建议配合 HTTPS 或反代鉴权。</div>
+            </div>
+          </div>
         </div>
       </section>
 
