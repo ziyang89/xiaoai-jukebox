@@ -651,7 +651,7 @@
         '<div class="ico">⚙️</div><h3>点歌台还没配置</h3>' +
         '<p>在手机上打开<br><code>' + esc(host) + '/setup</code><br>' +
         '登录小米账号并选择音箱后，这里会自动开始。</p>');
-      setQr(d.qrBase || d.publicBase, 'access');
+      setQr(d.qrBase || d.publicBase, 'lan');
       return;
     }
 
@@ -660,7 +660,7 @@
     renderQueue(q, d && d.queueTopNeed);
     // 外网访问开启后，电视上的二维码直接换成外网入口
     var wanQr = !!(d && d.wanEnabled && d.wanBase);
-    setQr(wanQr ? d.wanBase : (d && (d.qrBase || d.publicBase)), wanQr ? 'wan' : 'access');
+    setQr(wanQr ? d.wanBase : (d && (d.qrBase || d.publicBase)), wanQr ? 'wan' : 'lan');
     renderNow(d && d.current, d && d.status);
   }
 

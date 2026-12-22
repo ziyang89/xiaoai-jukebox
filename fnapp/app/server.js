@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.3.18';
+const VERSION = '2.3.19';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -5964,6 +5964,10 @@ function authGate(req, res, u) {
   const key = accessKey();
   if (!key || !adminConfigured()) return true;
   if (u.pathname === '/api/health' || u.pathname.startsWith('/api/admin/') || u.pathname === '/api/auth/login' || u.pathname.startsWith('/audio/')) return true;
+  // 局域网（私有地址）直接放行：自己人用，不弹口令页。
+  // 公网来源仍要访问口令；外网关闭时更前面已被 wanSourceGate 挡住。
+  const ip = clientIp(req);
+  if (ip && isPrivateAddr(ip)) return true;
   const q = u.searchParams.get('k') || '';
   if (q && safeEqual(q, key)) {
     const rest = new URLSearchParams(u.searchParams);
