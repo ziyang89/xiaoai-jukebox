@@ -1022,7 +1022,7 @@
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></label></h3>
-        <p class="hint">外网访问默认关闭。先在路由器/防火墙把 <b>58092 端口</b>转发到本机（或用反代指到 58092 端口），再打开开关、填地址。外网打开需要访问口令，二维码已自动带上。</p>
+        <p class="hint">先在路由器/防火墙把 <b>58092 端口</b>转发到本机（或用反代指到 58092 端口），再打开开关、填地址。外网打开需要访问口令，二维码已自动带上。</p>
         <div class="settings-row"><span class="label">局域网</span><div class="right"><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div></div>
         <div id="wanFields" style="display:none">
         <div class="settings-row"><span class="label">外网地址（含端口）</span><div class="right" style="flex:1;justify-content:flex-end"><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px"><button class="btn sm" id="wanSave" type="button">保存并开启</button></div></div>
