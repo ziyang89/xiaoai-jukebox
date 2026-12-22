@@ -587,6 +587,7 @@
   .source-admin-panel .qrsect{margin-top:9px}.source-admin-panel .qrbox{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;text-align:center}.source-admin-panel .qrstat{padding:8px;color:var(--tx2);font-size:12px}
   .source-admin-panel .msg{margin-top:8px;font-size:12px;color:var(--tx2)}
   .settings-foot{padding:0 20px 18px;color:var(--tx3);font-size:11px}
+  .btn.locked{opacity:.38;cursor:not-allowed}
   @media(max-width:760px){.sheet{padding:0}.sheet .sbox{height:100%;max-height:100%;border-radius:0;border-left:0;border-right:0}.sheet-head{height:64px;padding:0 17px}.settings-grid{grid-template-columns:1fr;padding:12px;gap:10px}.settings-card.wide{grid-column:auto}.settings-card.admin-card{grid-column:auto;grid-row:auto}.settings-card{padding:15px}.settings-foot{padding:0 14px 16px}.libdir-item{grid-template-columns:1fr auto;gap:5px}.dir-label{grid-column:1/-1}.dir-path{grid-column:1;grid-row:2}.dir-del{grid-column:2;grid-row:2}.settings-card #libDirs>div:last-child{grid-column:1/-1}.setup-login-box{padding:22px}}
   /* ================= 弹层（定时关闭 / 风险确认） ================= */
   .modal{
@@ -777,7 +778,7 @@
         <div class="vtip" id="volTip">拖动即时生效</div>
       </div>
     </div>
-    <button class="btn ghost sm" id="btnSetup" title="连接设置 / 管理员" style="flex:0 0 auto">⚙</button>
+    <button class="btn ghost sm" id="btnSetup" title="仅管理员可进入设置" style="flex:0 0 auto">⚙</button>
   </div>
 </header>
 
@@ -2221,13 +2222,15 @@ function showSetup(on){
 }
 $('btnSetup').onclick = () => {
   if (setupOpen) { showSetup(false); return; }
+  // 设置界面只对管理员开放；普通账号点了只给提示
+  if (!adminReady) { toast('仅管理员可进入设置', 'err'); return; }
   showSetup(true);
   if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
   paintAdmin();
-  if (adminReady) { loadSetupDirs(); loadAccess(); loadUsers(); loadWan(); }
+  loadSetupDirs(); loadAccess(); loadUsers(); loadWan();
 };
 $('btnSetupClose').onclick = closeSetup;
-function openSetupLogin(){ showSetup(true); paintAdmin(); toast('只有管理员账号能修改设置', 'err'); }
+function openSetupLogin(){ toast('仅管理员可进入设置', 'err'); }
 function closeSetup(){ neQrHide(); showSetup(false); }
 async function loadSetupDirs(){
   try {
@@ -2523,6 +2526,8 @@ let adminReady = false; // true = 当前登录账号是管理员
  */
 function paintAdmin(){
   const on = !!adminReady;
+  const gear = $('btnSetup');
+  if (gear) { gear.classList.toggle('locked', !on); gear.title = on ? '设置（管理员）' : '仅管理员可进入设置'; }
   const badge = $('adminStatusBadge'); if (badge) { badge.textContent = on ? '管理员' : '普通用户'; badge.style.color = on ? 'var(--ok)' : ''; }
   const title = $('adminLoginTitle'); if (title) title.textContent = on ? '当前账号是管理员' : '当前账号是普通用户';
   const hint = $('adminLoginHint'); if (hint) hint.textContent = on
