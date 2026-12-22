@@ -931,7 +931,7 @@
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">♫</span>曲库目录</h3>
-        <p class="hint">先在「应用中心 → 设置 → 可访问文件」授权音乐文件夹，<b>刷新本页</b>后点选即可，不用重启。</p>
+        <p class="hint">在「应用中心 → 设置 → 可访问文件」授权音乐目录后，<b>刷新本页</b>即可选用。</p>
         <div class="libdirs" id="libDirs"></div>
         <div class="libdir-add" id="libDirAdd" style="display:none"><input id="libDirInput" placeholder="输入绝对路径" autocomplete="off" spellcheck="false"><button class="btn sm" id="btnLibDirSave" type="button">保存</button><button class="btn ghost sm" id="btnLibDirCancel" type="button">取消</button></div>
         <div class="libdir-auth" id="libDirAuth"></div>
@@ -988,21 +988,21 @@
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🔑</span>设备口令（电视端）</h3>
-        <p class="hint">电视、投影这类不好输账号密码的设备用这个口令打开 <code>/tv</code>：把下面的「电视端链接」在电视浏览器里打开一次即可。网页和手机请用昵称 + 密码登录。换口令后电视需要重新打开链接。</p>
+        <p class="hint">在电视上打开「电视端链接」一次即可，只读看板。换口令后需重新打开。</p>
         <div class="settings-row wan-line"><span class="label">设备口令：</span><code id="accKey" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="accCopy" type="button">复制</button><button class="btn ghost sm" id="accRotate" type="button">换一个</button></div>
         <div class="settings-row wan-line"><span class="label">电视端链接：</span><code id="accTv" style="font-size:12px;color:var(--tx2);word-break:break-all">—</code><button class="btn ghost sm" id="accCopyTv" type="button">复制</button></div>
         <div class="msg" id="accMsg"></div>
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">👥</span>账号</h3>
-        <p class="hint">访问点歌台需要昵称和密码，第一次来先注册；点歌、发言、投票都记在账号名下。忘记密码可在这里重置，临时密码只显示一次。</p>
+        <p class="hint">首次访问需注册；忘记密码可在这里重置（临时密码只显示一次）。</p>
         <div class="settings-row wan-line"><span class="label">已注册：</span><code id="usrCount" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="usrLoad" type="button">刷新</button></div>
         <div id="usrList" class="usr-list"></div>
         <div class="msg" id="usrMsg"></div>
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="wan-toggle"><span class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></span><span class="wan-state" id="wanState">已关闭</span></label></h3>
-        <p class="hint">先在路由器/防火墙把 <b>58092 端口</b>转发到本机（或用反代指到 58092 端口），再打开开关、填地址。外网打开需要访问口令，二维码已自动带上。</p>
+        <p class="hint">先把路由器 <b>58092 端口</b>转发到本机（或反代到 58092 端口），再打开开关填地址。</p>
         <div class="settings-row wan-line"><span class="label">局域网：</span><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div>
         <div id="wanFields" style="display:none">
         <div class="settings-row wan-line"><span class="label">外网地址（含端口）：</span><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false"><button class="btn sm" id="wanSave" type="button">保存并开启</button></div>
@@ -1020,7 +1020,7 @@
                 <button class="btn ghost sm" id="wanRotate" type="button">换口令</button>
                 <button class="btn ghost sm" id="wanOff" type="button">停用外网</button>
               </div>
-              <div style="margin-top:8px;color:var(--tx3)">外网地址必须是 <b>http(s)://域名:端口</b>，不要带路径；建议配合 HTTPS 或反代鉴权。</div>
+              <div style="margin-top:8px;color:var(--tx3)">格式：<b>http(s)://域名:端口</b>，不要带路径。</div>
             </div>
           </div>
         </div>
@@ -1028,14 +1028,14 @@
       </section>
 
     </main>
-    <div class="settings-foot">请先在管理员卡片登录后修改设置；登录状态会保留到主动退出。</div>
+    <div class="settings-foot">设置仅管理员可修改。</div>
   </div>
 </div>
 
 <div class="modal" id="sleepModal">
   <div class="box">
     <h3>⏱ 定时关闭</h3>
-    <p>到点自动停声。<b>队列不会清空</b> —— 明早点一首歌，或按「继续播放」，就接着放。</p>
+    <p>到点自动停声，队列保留。</p>
     <div class="qqstate" id="slNow">未设定时</div>
     <div class="slpreset">
       <button data-min="15">15 分钟</button>
@@ -1981,7 +1981,7 @@ function renderAuthorizedDirs(dirs) {
     box.innerHTML = err
       ? `<span class="auth-hint">读取已授权目录失败：${esc(err)}。可点上方「🔄 重扫曲库目录」重试；`
         + '仍不行请点「🔄 重扫曲库目录」，或重启一次本应用再试。</span>'
-      : '<span class="auth-hint">还没有已授权目录：去「应用中心 → 设置 → 可访问文件」授权后刷新本页。</span>';
+      : '<span class="auth-hint">还没有已授权目录：去应用中心授权后刷新本页。</span>';
     return;
   }
 
@@ -2529,10 +2529,8 @@ function paintAdmin(){
   const gear = $('btnSetup');
   if (gear) { gear.classList.toggle('locked', !on); gear.title = on ? '设置（管理员）' : '仅管理员可进入设置'; }
   const badge = $('adminStatusBadge'); if (badge) { badge.textContent = on ? '管理员' : '普通用户'; badge.style.color = on ? 'var(--ok)' : ''; }
-  const title = $('adminLoginTitle'); if (title) title.textContent = on ? '当前账号是管理员' : '当前账号是普通用户';
-  const hint = $('adminLoginHint'); if (hint) hint.textContent = on
-    ? '可以直接修改下面的设置（第一个注册的账号是管理员）'
-    : '只能点歌、投票、发言；要改设置请用管理员账号登录';
+  const title = $('adminLoginTitle'); if (title) title.textContent = on ? '管理员' : '普通用户';
+  const hint = $('adminLoginHint'); if (hint) hint.textContent = on ? '可修改下方设置' : '仅能点歌、投票、发言';
   document.querySelectorAll('#offOn,#offStart,#offEnd,#offSave,#srcRows input,#srcRows #srcSave,#libDirAdd input,#libDirAdd button,#libDirs button[data-edit],#libDirs button[data-di],[data-d],#btnLibRescan,#btnLibCovers').forEach(el => { el.disabled = !on; });
   document.querySelectorAll('#amQQBtn,#amNEBtn,#amQQ input,#amQQ select,#amQQ button,#amNE input,#amNE select,#amNE button,#btnSetupWizard').forEach(el => { el.disabled = !on; el.title = on ? '' : '请先登录管理员'; });
   document.querySelectorAll('#libDirs button').forEach(el => el.disabled = !on);
