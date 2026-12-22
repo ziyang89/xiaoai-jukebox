@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.6.3';
+const VERSION = '2.6.4';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -6046,6 +6046,16 @@ function deviceCookie(req, key) {
   return `jb_dev=${encodeURIComponent(key)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure ? '; Secure' : ''}`;
 }
 
+/** 登录成功后清掉设备只读令牌，避免浏览器里残留的 jb_dev 干扰后续页面 */
+function clearDeviceCookie() {
+  return 'jb_dev=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly';
+}
+
+/** 登录/注册成功要发的两条 Cookie：会话 + 清掉 jb_dev */
+function loginCookies(req, nick) {
+  return [sessionCookie(req, nick), clearDeviceCookie()];
+}
+
 function htmlPage(res, body, status) {
   res.writeHead(status || 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(body);
@@ -6106,6 +6116,9 @@ function authGate(req, res, u) {
   // 先读会话：后面的管理员接口也要知道是谁
   const nickNow = readSession(req);
   if (nickNow) req.jbUser = nickNow;
+  // 有效登录会话优先于设备口令：浏览器里同时有 jb_dev（点过电视链接/扫过码）和 jb_sess 时，
+  // 不能因为 jb_dev 只读分支把已登录账号挡回登录页（否则登录成功 → 跳 / → 又见登录页，死循环）
+  if (nickNow) return true;
 
   if (p === '/api/health') return true;
   if (p.startsWith('/api/auth/')) return true;
@@ -6142,8 +6155,6 @@ function authGate(req, res, u) {
     const next = p + (u.searchParams.toString() ? `?${u.searchParams.toString()}` : '');
     return htmlPage(res, loginPage(next, '', u.searchParams.get('tab') === 'reg' ? 'reg' : ''));
   }
-
-  if (nickNow) return true;
 
   if (p.startsWith('/api/')) {
     send(res, 401, { error: '请先登录', needLogin: true });
@@ -7996,10 +8007,10 @@ async function handle(req, res) {
       const nick = registerUser(b.nick, b.pass);
       log('info', `新账号注册：${nick}`);
       if (wantsHtml) {
-        res.writeHead(302, { 'Set-Cookie': sessionCookie(req, nick), Location: next, 'Cache-Control': 'no-store' });
+        res.writeHead(302, { 'Set-Cookie': loginCookies(req, nick), Location: next, 'Cache-Control': 'no-store' });
         return res.end();
       }
-      return send(res, 200, { ok: true, nick }, { 'Set-Cookie': sessionCookie(req, nick) });
+      return send(res, 200, { ok: true, nick }, { 'Set-Cookie': loginCookies(req, nick) });
     } catch (e) {
       if (wantsHtml) return htmlPage(res, loginPage(next, e.message, 'reg'));
       return send(res, e.taken ? 409 : 400, { error: e.message, taken: !!e.taken });
@@ -8017,10 +8028,10 @@ async function handle(req, res) {
     }
     log('info', `账号登录：${r.nick}`);
     if (wantsHtml) {
-      res.writeHead(302, { 'Set-Cookie': sessionCookie(req, r.nick), Location: next, 'Cache-Control': 'no-store' });
+      res.writeHead(302, { 'Set-Cookie': loginCookies(req, r.nick), Location: next, 'Cache-Control': 'no-store' });
       return res.end();
     }
-    return send(res, 200, { ok: true, nick: r.nick }, { 'Set-Cookie': sessionCookie(req, r.nick) });
+    return send(res, 200, { ok: true, nick: r.nick }, { 'Set-Cookie': loginCookies(req, r.nick) });
   }
 
   if (p === '/api/auth/logout' && req.method === 'POST') {
