@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.6.10';
+const VERSION = '2.6.11';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -6084,7 +6084,8 @@ function authGate(req, res, u) {
   if (p === '/api/health') return true;
   if (p.startsWith('/api/auth/')) return true;
   if (p.startsWith('/audio/')) return true;       // 音箱按 URL 拉流，没有 Cookie
-  if (/\.(?:css|js|png|jpe?g|svg|ico|webp|apk|woff2?)$/i.test(p)) return true;
+  // 静态资源后缀放行只针对页面资源；/api/ 下的接口（如 /api/qr.svg）不能靠后缀绕过登录
+  if (!p.startsWith('/api/') && /\.(?:css|js|png|jpe?g|svg|ico|webp|apk|woff2?)$/i.test(p)) return true;
 
   // 设备口令（电视端）：?k=设备口令 → 种 Cookie 后跳干净地址
   const key = accessKey();
@@ -9076,6 +9077,10 @@ async function handle(req, res) {
   }
 
   if (p === '/api/health' && req.method === 'GET') {
+    // 匿名只给探活结果；曲库规模、目录路径、引擎状态等详情仅管理员可见
+    if (!req.jbUser || !isAdminNick(req.jbUser)) {
+      return send(res, 200, { ok: true, version: VERSION });
+    }
     return send(res, 200, {
       ok: true,
       version: VERSION,
