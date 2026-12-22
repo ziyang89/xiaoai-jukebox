@@ -36,9 +36,9 @@ check('Cookie HttpOnly', /HttpOnly/.test(src));
 
 console.log('\n[3] 门禁');
 check('未登录 API 返回 needLogin', /请先登录', needLogin: true/.test(src));
-check('未登录页面给登录/注册页', /loginPage\(next, '', u\.searchParams\.get\('tab'\) === 'reg'\)/.test(src));
+check('未登录页面给登录/注册页', /loginPage\(next, '', u\.searchParams\.get\('tab'\) === 'reg' \? 'reg' : ''\)/.test(src));
 check('注册/登录接口放行', /p\.startsWith\('\/api\/auth\/'\)\) return true;/.test(src));
-check('管理员接口自行校验口令', /p\.startsWith\('\/api\/admin\/'\)\) return true;/.test(src));
+check('注册/登出接口放行（管理接口不再放行）', /if \(p\.startsWith\('\/api\/auth\/'\)\) return true;/.test(src));
 check('音箱拉流放行', /p\.startsWith\('\/audio\/'\)\) return true;/.test(src));
 check('电视设备口令 → jb_dev', /jb_dev=\$\{encodeURIComponent\(key\)\}/.test(src));
 
@@ -54,6 +54,14 @@ check('用户列表接口', /p === '\/api\/admin\/users'/.test(src));
 check('重置密码返回临时口令', /password: pass/.test(src));
 check('删除账号', /delete db\.users\[nick\]/.test(src));
 check('停用/启用', /u\.disabled = b\.action === 'disable'/.test(src));
+
+console.log('\n[6] 管理员角色');
+check('第一个注册的是管理员', /const role = \(!list\.length \|\| !list\.some\(\(u\) => u\.role === 'admin'\)\) \? 'admin' : 'user'/.test(src));
+check('管理员按账号角色校验', /function requireAdmin\(req, res, body\) \{\s*\n\s*const nick = req\.jbUser \|\| readSession\(req\);/.test(src));
+check('非管理员 403 needAdmin', /需要管理员账号（第一个注册的账号）才能操作/.test(src));
+check('管理接口不再免登录', !/p\.startsWith\('\/api\/admin\/'\)\) return true;/.test(src));
+check('老数据自动补管理员', /function migrateUsers\(\)/.test(src));
+check('旧 setup 接口已废弃', /send\(res, 410, \{ error: '管理权限由账号决定/.test(src));
 
 const bad = results.filter((r) => !r.ok);
 console.log(`\n${bad.length ? '❌' : '✅'} ${results.length - bad.length}/${results.length} 通过`);

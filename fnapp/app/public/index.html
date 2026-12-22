@@ -1022,14 +1022,8 @@
         </div>
       </section>
       <section class="settings-card admin-card">
-        <h3 class="settings-title"><span class="settings-icon">🔐</span>管理员<span class="settings-badge" id="adminStatusBadge">未登录</span></h3>
-        <div class="admin-login-card" id="adminLoginCard">
-          <div class="device-card"><span style="font-size:20px">🔒</span><div class="info"><div class="name" id="adminLoginTitle">登录后解锁设置</div><div class="meta" id="adminLoginHint">登录后可修改在线音源、倒计时及曲库目录</div></div></div>
-          <div class="admin-login-form" id="adminLoginForm"><input id="adminCardPin" type="password" inputmode="numeric" placeholder="管理员口令" autocomplete="current-password"><button class="btn sm" id="adminCardLogin" type="button">登录</button></div>
-          <div class="admin-login-form" id="adminPin2Row" style="display:none"><input id="adminCardPin2" type="password" inputmode="numeric" placeholder="再输一次确认" autocomplete="new-password"></div>
-          <button class="btn ghost sm" id="adminCardLogout" type="button" style="display:none">退出管理员</button>
-          <div class="msg" id="adminCardMsg" role="status"></div>
-        </div>
+        <h3 class="settings-title"><span class="settings-icon">🔐</span>管理员<span class="settings-badge" id="adminStatusBadge">—</span></h3>
+        <div class="device-card"><span style="font-size:20px" id="adminRoleIcon">👤</span><div class="info"><div class="name" id="adminLoginTitle">—</div><div class="meta" id="adminLoginHint">—</div></div></div>
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🔑</span>设备口令（电视端）</h3>
@@ -2369,56 +2363,10 @@ $('btnSetup').onclick = () => {
   showSetup(true);
   if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
   paintAdmin();
-  refreshAdminStatus().then(() => paintAdmin());
   if (adminReady) { loadSetupDirs(); loadAccess(); loadUsers(); loadWan(); }
 };
 $('btnSetupClose').onclick = closeSetup;
-$('adminCardLogin').onclick = async () => {
-  const pin = $('adminCardPin').value.trim();
-  const pin2 = ($('adminCardPin2') || {}).value ? $('adminCardPin2').value.trim() : '';
-  const msg = $('adminCardMsg');
-  const needSetup = adminConfigured === false;
-  if (!pin) { msg.textContent = needSetup ? '请设置管理员口令' : '请输入管理员口令'; return; }
-  if (needSetup) {
-    if (pin.length < 4) { msg.textContent = '口令至少 4 位'; return; }
-    if (pin !== pin2) { msg.textContent = '两次输入不一致'; return; }
-  }
-  const btn = $('adminCardLogin'); btn.disabled = true; msg.textContent = needSetup ? '正在设置…' : '正在验证…';
-  try {
-    if (needSetup) {
-      // 首次安装：这里才真正创建口令文件（服务端 /api/admin/setup）
-      await post('/api/admin/setup', { pin });
-      adminConfigured = true;
-    } else {
-      await post('/api/admin/verify', { pin });
-    }
-    adminPin = pin; adminReady = true; localStorage.setItem(ADMIN_KEY, pin);
-    $('adminCardPin').value = '';
-    if ($('adminCardPin2')) $('adminCardPin2').value = '';
-    msg.textContent = needSetup ? '管理员口令已设置，设置权限已解锁' : '登录成功，设置修改权限已解锁';
-    paintAdmin();
-    if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
-    await loadSetupDirs();
-    await loadAccess();
-    await loadUsers();
-    await loadWan();
-  } catch (err) { msg.textContent = err.message || (needSetup ? '设置失败' : '管理员验证失败'); }
-  finally { btn.disabled = false; }
-};
-$('adminCardPin').addEventListener('keydown', e => { if (e.key === 'Enter') $('adminCardLogin').click(); });
-$('adminCardPin2').addEventListener('keydown', e => { if (e.key === 'Enter') $('adminCardLogin').click(); });
-$('adminCardLogout').onclick = () => {
-  neQrHide();
-  adminPin = ''; adminReady = false; localStorage.removeItem(ADMIN_KEY);
-  $('adminCardMsg').textContent = '已退出管理员';
-  paintAdmin();
-  $('offMsg').textContent = ''; $('srcMsg').textContent = '';
-  $('wanMsg').textContent = ''; $('wanBox').style.display = 'none'; $('wanQr').removeAttribute('src');
-  $('wanOn').checked = false; $('wanFields').style.display = 'none'; $('wanState').textContent = '已关闭';
-  $('accKey').textContent = '—'; $('accTv').textContent = '—';
-  document.querySelectorAll('#amQQ,#amNE').forEach(el => el.style.display = 'none');
-};
-function openSetupLogin(){ showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = adminConfigured === false ? '首次使用：请先在上面设置管理员口令' : '请先在管理员卡片登录'; }
+function openSetupLogin(){ showSetup(true); paintAdmin(); toast('只有管理员账号能修改设置', 'err'); }
 function closeSetup(){ neQrHide(); showSetup(false); }
 async function loadSetupDirs(){
   try {
@@ -2680,7 +2628,7 @@ $('srcRows').addEventListener('click', async (ev) => {
 });
 
 $('btnSetupWizard').onclick = () => {
-  if (!adminReady) { showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = '请先登录管理员'; return; }
+  if (!adminReady) { openSetupLogin(); return; }
   window.open('/setup.html?reconfigure=1', '_blank');
 };
 
@@ -2695,24 +2643,15 @@ $('btnClear').onclick = async () => {
     refresh();
     toast('待播列表已清空');
   } catch (e) {
-    // 口令被改过 / 服务端换了口令 → 丢掉本地那份，让他重新解锁
-    if (/口令|管理员/.test(e.message)) {
-      adminPin = ''; adminReady = false;
-      localStorage.removeItem(ADMIN_KEY);
-      paintAdmin();
-      $('adminCardMsg').textContent = '管理员口令已失效，请重新登录';
-    }
     toast(e.message, 'err');
   }
 };
 
-// ---------- 管理员验证（音源设置） ----------
-// 「停止全场」已经开放给所有人（#btnStop 在「正在播放」卡片里，不需要口令），所以这里不再控制它。
-const ADMIN_KEY = 'jb_admin_pin';
-let adminPin = localStorage.getItem(ADMIN_KEY) || '';
-let adminReady = false;
-if (adminPin) post('/api/admin/verify', { pin: adminPin }).then(() => { adminReady = true; paintAdmin(); }).catch(() => { adminPin = ''; localStorage.removeItem(ADMIN_KEY); adminReady = false; paintAdmin(); });
-refreshAdminStatus().then(() => paintAdmin());
+// ---------- 管理员（权限跟着账号走） ----------
+// 第一个注册的账号 = 管理员，其余注册的都是普通用户；没登录时界面直接跳登录页。
+// 「停止全场」对所有人开放（#btnStop 在「正在播放」卡片里），所以这里不再控制它。
+let adminPin = '';      // 旧版管理员口令，已废弃；保留变量只为少改调用点
+let adminReady = false; // true = 当前登录账号是管理员
 
 /**
  * 管理员卡片有两种模式：还没设过口令（首次安装）时是「设置」，设过之后是「登录」。
@@ -2721,33 +2660,13 @@ refreshAdminStatus().then(() => paintAdmin());
  * /api/admin/setup 的调用一起删掉了，只剩「登录」——新装没有口令，登录永远 403，
  * 于是永远进不了管理员，整台点歌台都改不了设置。这里把设置模式补回来。
  */
-let adminConfigured = null;
-async function refreshAdminStatus(){
-  try { const r = await api('/api/admin/status'); adminConfigured = !!r.configured; }
-  catch { adminConfigured = null; }
-  return adminConfigured;
-}
-function applyAdminMode(){
-  const needSetup = adminConfigured === false && !adminReady;
-  const row = $('adminPin2Row'); if (row) row.style.display = needSetup ? 'flex' : 'none';
-  const btn = $('adminCardLogin'); if (btn) btn.textContent = needSetup ? '设置并登录' : '登录';
-  const pin = $('adminCardPin');
-  if (pin) pin.placeholder = needSetup ? '设置管理员口令（至少 4 位）' : '管理员口令';
-}
-
 function paintAdmin(){
-  const on = !!adminPin && adminReady;
-  // 「清空待播」只有解锁后才显示（服务端同样要求口令）
-  const badge = $('adminStatusBadge'); if (badge) { badge.textContent = on ? '已登录' : '未登录'; badge.style.color = on ? 'var(--ok)' : ''; }
-  const title = $('adminLoginTitle'); if (title) title.textContent = on ? '管理员已登录' : '登录后解锁设置';
-  const hint = $('adminLoginHint'); if (hint) hint.textContent = on ? '修改权限已解锁，可在此主动退出' : '登录后可修改在线音源、倒计时及曲库目录';
-  if (adminConfigured === false && !on) {
-    if (title) title.textContent = '首次使用：设置管理员口令';
-    if (hint) hint.textContent = '这台点歌台还没有管理员口令，设一个（至少 4 位）就能解锁全部设置';
-  }
-  applyAdminMode();
-  const form = $('adminLoginForm'); if (form) form.style.display = on ? 'none' : 'flex';
-  const logout = $('adminCardLogout'); if (logout) logout.style.display = on ? '' : 'inline-flex';
+  const on = !!adminReady;
+  const badge = $('adminStatusBadge'); if (badge) { badge.textContent = on ? '管理员' : '普通用户'; badge.style.color = on ? 'var(--ok)' : ''; }
+  const title = $('adminLoginTitle'); if (title) title.textContent = on ? '当前账号是管理员' : '当前账号是普通用户';
+  const hint = $('adminLoginHint'); if (hint) hint.textContent = on
+    ? '可以直接修改下面的设置（第一个注册的账号是管理员）'
+    : '只能点歌、投票、发言；要改设置请用管理员账号登录';
   document.querySelectorAll('#offOn,#offStart,#offEnd,#offSave,#srcRows input,#srcRows #srcSave,#libDirAdd input,#libDirAdd button,#libDirs button[data-edit],#libDirs button[data-di],[data-d],#btnLibRescan,#btnLibCovers').forEach(el => { el.disabled = !on; });
   document.querySelectorAll('#amQQBtn,#amNEBtn,#amQQ input,#amQQ select,#amQQ button,#amNE input,#amNE select,#amNE button,#btnSetupWizard').forEach(el => { el.disabled = !on; el.title = on ? '' : '请先登录管理员'; });
   document.querySelectorAll('#libDirs button').forEach(el => el.disabled = !on);
@@ -3417,7 +3336,9 @@ paintMe();
       myNick = r.nick;
       localStorage.setItem(NICK_KEY, r.nick);
       nickOk = true;
+      adminReady = !!r.isAdmin;   // 管理员 = 第一个注册的账号
       paintMe();
+      paintAdmin();
     }
   } catch (e) { /* 没登录就走服务端登录页，不会到这一步 */ }
   refresh();

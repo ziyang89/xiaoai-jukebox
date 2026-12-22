@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.4.1';
+const VERSION = '2.5.0';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -5962,16 +5962,43 @@ function registerUser(nickRaw, passRaw) {
     throw e;
   }
   const salt = crypto.randomBytes(12).toString('hex');
-  usersDb().users[nick] = {
+  const db = usersDb();
+  const list = Object.values(db.users);
+  // 第一个注册的账号 = 管理员；之后注册的都是普通用户（没有管理员时兜底补一个）
+  const role = (!list.length || !list.some((u) => u.role === 'admin')) ? 'admin' : 'user';
+  db.users[nick] = {
     salt,
     hash: hashPin(pass, salt),
     algo: 'sha256(salt::pass)',
+    role,
     createdAt: Date.now(),
     lastLoginAt: 0,
     disabled: false,
   };
   saveUsers();
   return nick;
+}
+
+function userRole(nickRaw) {
+  const u = userOf(nickRaw);
+  return (u && u.role) || 'user';
+}
+
+function isAdminNick(nickRaw) {
+  return userRole(nickRaw) === 'admin';
+}
+
+/** 老数据/异常：有账号但没有管理员时，把最早注册的那个提为管理员 */
+function migrateUsers() {
+  const db = usersDb();
+  const list = Object.entries(db.users);
+  if (!list.length) return 0;
+  if (list.some(([, u]) => u.role === 'admin')) return 0;
+  list.sort((a, b) => (Number(a[1].createdAt) || 0) - (Number(b[1].createdAt) || 0));
+  list[0][1].role = 'admin';
+  saveUsers();
+  log('info', `已把最早的账号「${list[0][0]}」设为管理员`);
+  return 1;
 }
 
 function verifyUser(nickRaw, passRaw) {
@@ -6118,8 +6145,11 @@ ${error ? `<div class="err">${escHtml(error)}</div>` : ''}
  */
 function authGate(req, res, u) {
   const p = u.pathname;
+  // 先读会话：后面的管理员接口也要知道是谁
+  const nickNow = readSession(req);
+  if (nickNow) req.jbUser = nickNow;
+
   if (p === '/api/health') return true;
-  if (p.startsWith('/api/admin/')) return true;   // 管理员口令在各接口里校验
   if (p.startsWith('/api/auth/')) return true;
   if (p.startsWith('/audio/')) return true;       // 音箱按 URL 拉流，没有 Cookie
   if (/\.(?:css|js|png|jpe?g|svg|ico|webp|apk|woff2?)$/i.test(p)) return true;
@@ -6142,11 +6172,7 @@ function authGate(req, res, u) {
   const cookies = parseCookies(req.headers.cookie);
   if (key && cookies.jb_dev && safeEqual(cookies.jb_dev, key)) return true;
 
-  const nick = readSession(req);
-  if (nick) {
-    req.jbUser = nick;
-    return true;
-  }
+  if (nickNow) return true;
 
   if (p.startsWith('/api/')) {
     send(res, 401, { error: '请先登录', needLogin: true });
@@ -6850,15 +6876,16 @@ function setAdminPin(pin) {
   return rec;
 }
 
-/** 管理员动作的准入检查：不过就自己回 403 并返回 false */
+/** 管理员动作的准入检查：看登录账号的角色（首个注册的账号是管理员） */
 function requireAdmin(req, res, body) {
-  if (!adminConfigured()) {
-    send(res, 403, { error: '这台点歌台还没设管理员口令，请先在页面上设置', needSetup: true });
+  const nick = req.jbUser || readSession(req);
+  if (!nick) {
+    send(res, 401, { error: '请先登录', needLogin: true });
     return false;
   }
-  const pin = (body && body.pin) || req.headers['x-admin-pin'] || '';
-  if (!verifyAdminPin(pin)) {
-    send(res, 403, { error: '管理员口令不对' });
+  req.jbUser = nick;
+  if (!isAdminNick(nick)) {
+    send(res, 403, { error: '需要管理员账号（第一个注册的账号）才能操作', needAdmin: true });
     return false;
   }
   return true;
@@ -8264,8 +8291,8 @@ async function handle(req, res) {
   }
 
   if (p === '/api/me' && req.method === 'GET') {
-    const nick = readSession(req);
-    return send(res, 200, { ok: true, loggedIn: !!nick, nick });
+    const nick = req.jbUser || readSession(req);
+    return send(res, 200, { ok: true, loggedIn: !!nick, nick, isAdmin: !!nick && isAdminNick(nick) });
   }
 
   if (p === '/api/state' && req.method === 'GET') {
@@ -8738,21 +8765,13 @@ async function handle(req, res) {
   }
 
   if (p === '/api/admin/status' && req.method === 'GET') {
-    return send(res, 200, { configured: adminConfigured(), source: adminSource() });
+    const nick = req.jbUser || '';
+    return send(res, 200, { authMode: 'account', configured: true, isAdmin: !!nick && isAdminNick(nick), nick });
   }
 
+  // 旧版「设置管理员口令」已废弃：管理权限随账号（首个注册的账号为管理员）
   if (p === '/api/admin/setup' && req.method === 'POST') {
-    const b = await readBody(req);
-    const pin = String(b.pin || '').trim();
-    if (pin.length < 4) return send(res, 400, { error: '口令至少 4 位' });
-    if (CONFIG.adminPin) return send(res, 400, { error: '管理员口令由环境变量 JB_ADMIN_PIN 指定，页面上不能改' });
-    if (adminConfigured() && !verifyAdminPin(b.oldPin)) {
-      return send(res, 403, { error: '原管理员口令不对' });
-    }
-    const existed = adminConfigured();
-    setAdminPin(pin);
-    log('info', `管理员口令已${existed ? '更新' : '设置'}`);
-    return send(res, 200, { ok: true }, { 'Set-Cookie': authCookieHeader(req, accessKey()) });
+    return send(res, 410, { error: '管理权限由账号决定：第一个注册的账号是管理员，无需再设管理员口令' });
   }
 
   if (p === '/api/admin/stop' && req.method === 'POST') {
@@ -8762,11 +8781,11 @@ async function handle(req, res) {
     return send(res, 200, { ok: true, ...r });
   }
 
-  // 只校验口令，不做动作（前端"解锁"用）
+  // 旧前端「解锁管理员」用的校验接口：现在直接看账号角色
   if (p === '/api/admin/verify' && req.method === 'POST') {
     const b = await readBody(req);
     if (!requireAdmin(req, res, b)) return;
-    return send(res, 200, { ok: true }, { 'Set-Cookie': authCookieHeader(req, accessKey()) });
+    return send(res, 200, { ok: true, isAdmin: true, nick: req.jbUser });
   }
 
   /**
@@ -9829,6 +9848,7 @@ async function main() {
   CONFIG.extraMusicDirs = (Array.isArray(CONFIG.extraMusicDirs) ? CONFIG.extraMusicDirs : [])
     .map(resolveDir).filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
   state.cfg = CONFIG;
+  migrateUsers();
   await ensureAccessKey();
 
   // 目录可能还不存在，先尽量建出来；但建不出来（外接盘没挂上 / 只读 / 无权限）绝不能挡住启动。
