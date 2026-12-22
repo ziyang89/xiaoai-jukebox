@@ -1076,13 +1076,13 @@
 <div class="modal" id="wanRisk">
   <div class="box">
     <h3>⚠️ 开启外网访问有风险</h3>
-    <p>开启后整个点歌台会暴露到公网，只有一道访问口令：</p>
+    <p>开启后整个点歌台会暴露到公网，任何知道外网地址的人都能打开登录页：</p>
     <ul class="wan-risk-list">
-      <li>拿到口令的人可点歌、切歌、停止、看聊天室；</li>
-      <li>HTTP 明文传输，口令可能被窃听；</li>
-      <li>弱口令容易被公网扫描撞开。</li>
+      <li>必须用账号密码登录才能使用，外网不能注册新账号；</li>
+      <li>拿到账号密码的人可以点歌、切歌、停止、看聊天室；拿到管理员账号还能改设置；</li>
+      <li>HTTP 明文传输，账号密码可能被窃听；弱密码可能被公网扫描试出来。</li>
     </ul>
-    <p>建议只给自己或信任的人用，尽量配合 HTTPS / 反代鉴权 / VPN，不用时及时关闭。</p>
+    <p>建议使用强密码，尽量配合 HTTPS 反向代理或 VPN，不用时及时关闭。</p>
     <label class="slchk"><input type="checkbox" id="wanRiskOk">我已了解风险，仍要开启</label>
     <div class="row">
       <button class="ghost" id="wanRiskCancel" type="button">取消</button>
