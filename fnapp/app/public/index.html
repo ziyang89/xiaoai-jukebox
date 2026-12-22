@@ -557,6 +557,7 @@
   .settings-card .offrow{gap:8px}.settings-card .offrow .sw{height:34px;padding:0 9px;border-radius:10px;font-size:11px}.settings-card .offrow .sw input{width:14px;height:14px}.settings-card #srcRows{display:flex;flex-wrap:wrap;align-items:center;gap:8px!important}.settings-card #srcRows .btn{height:34px}.settings-card #srcSave{height:34px;min-height:34px;padding:0 13px;margin:0 0 0 2px;align-self:center;white-space:nowrap}
   .libdirs{margin:0!important;display:grid;gap:9px}.libdir-item{display:grid;grid-template-columns:130px minmax(0,1fr) auto;align-items:center;gap:10px;padding:0!important;border:0!important;background:none!important}.dir-path{grid-column:2;grid-row:1;height:38px;display:flex;align-items:center;min-width:0;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.2);font-size:11px}.dir-label{grid-column:1;grid-row:1;font-size:11px;color:var(--tx2)}.dir-del{grid-column:3;grid-row:1;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--tx2)}
   .settings-card #libDirs>div:last-child{grid-column:2;margin:0!important}.settings-card #libDirAdd{display:flex;gap:8px;margin-top:10px}.settings-card #libDirAdd input{flex:1;min-width:0;height:38px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:12px}
+  .wan-line{gap:10px}.wan-line .label{flex:0 0 auto;white-space:nowrap}.wan-line input{flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px}
   .wan-qr{display:flex;align-items:center;gap:14px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.02)}
   .wan-qr img{width:132px;height:132px;border-radius:8px;background:#fff;flex:0 0 auto}
   .wan-qr .wan-meta{min-width:0;font-size:12px;color:var(--tx2);line-height:1.7}
@@ -1024,9 +1025,9 @@
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="wan-toggle"><span class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></span><span class="wan-state" id="wanState">已关闭</span></label></h3>
         <p class="hint">先在路由器/防火墙把 <b>58092 端口</b>转发到本机（或用反代指到 58092 端口），再打开开关、填地址。外网打开需要访问口令，二维码已自动带上。</p>
-        <div class="settings-row"><span class="label">局域网</span><div class="right"><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div></div>
+        <div class="settings-row wan-line"><span class="label">局域网：</span><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div>
         <div id="wanFields" style="display:none">
-        <div class="settings-row"><span class="label">外网地址（含端口）</span><div class="right" style="flex:1;justify-content:flex-end"><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px"><button class="btn sm" id="wanSave" type="button">保存并开启</button></div></div>
+        <div class="settings-row wan-line"><span class="label">外网地址（含端口）：</span><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false"><button class="btn sm" id="wanSave" type="button">保存并开启</button></div>
         <div class="msg" id="wanMsg"></div>
         <div id="wanBox" style="display:none">
           <div class="wan-qr">
