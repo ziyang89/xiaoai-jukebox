@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.3.16';
+const VERSION = '2.3.17';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -94,6 +94,8 @@ const DEFAULT_CONFIG = {
    * 音箱拉流仍然走 publicBase（局域网），不受这里影响。
    */
   wan: { enabled: null, base: '', key: '', riskAck: false },
+  /** 访客访问口令：扫码/浏览器首次访问用；管理员口令仍用于改设置 */
+  access: { key: '' },
   /** 音频落地目录（网络音频下载到这里，也扫描这里已有的本地音乐） */
   musicDir: path.join(ROOT, 'music'),
   /**
@@ -382,6 +384,7 @@ function loadConfig() {
   if (process.env.JB_QR_BASE) cfg.qrBase = process.env.JB_QR_BASE;
   if (process.env.JB_WAN_BASE) cfg.wan.base = process.env.JB_WAN_BASE;
   if (process.env.JB_WAN_KEY) cfg.wan.key = process.env.JB_WAN_KEY;
+  if (process.env.JB_ACCESS_KEY) cfg.access.key = process.env.JB_ACCESS_KEY;
   if (process.env.JB_WAN_ENABLED != null && process.env.JB_WAN_ENABLED !== '') {
     cfg.wan.enabled = !/^(0|false|no|off)$/i.test(process.env.JB_WAN_ENABLED);
   } else if (process.env.JB_WAN_BASE && process.env.JB_WAN_KEY) {
@@ -5846,6 +5849,86 @@ button{margin-top:12px;width:100%;height:44px;border:0;border-radius:10px;backgr
   return false;
 }
 
+
+// ---------------------------------------------------------------- 访问鉴权
+
+function accessKey() {
+  return String((state.cfg && state.cfg.access && state.cfg.access.key) || '');
+}
+
+function authCookieHeader(req, key) {
+  const secure = /^https$/i.test(String(req.headers['x-forwarded-proto'] || ''));
+  return `jb_auth=${encodeURIComponent(key)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly${secure ? '; Secure' : ''}`;
+}
+
+/** Cookie 有效：本站访问口令，或外网口令（外网二维码登录后也算） */
+function authCookieOk(req) {
+  const c = parseCookies(req.headers.cookie);
+  const key = accessKey();
+  if (key && c.jb_auth && safeEqual(c.jb_auth, key)) return true;
+  if (wanEnabled() && c.jb_wan && safeEqual(c.jb_wan, wanKey())) return true;
+  const hp = req.headers['x-admin-pin'];
+  if (hp && verifyAdminPin(hp)) return true;
+  return false;
+}
+
+function escHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function loginPage(next, error) {
+  const n = escHtml(next || '/');
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小爱点歌台 · 访问口令</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d14;color:#e6e9f5;font:15px/1.6 system-ui}
+form{width:min(360px,88vw);padding:26px 24px;border-radius:18px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+h1{margin:0 0 6px;font-size:20px}p{margin:0 0 16px;color:#9aa3bd;font-size:13px}
+label{display:block;margin:12px 0 6px;font-size:12px;color:#9aa3bd}
+input{width:100%;box-sizing:border-box;height:44px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#11141f;color:#fff;font-size:16px}
+button{margin-top:18px;width:100%;height:44px;border:0;border-radius:10px;background:#5eead4;color:#06231f;font-weight:700;font-size:15px}
+.err{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:rgba(248,113,113,.12);color:#fca5a5;font-size:12px}</style>
+<form method="get" action="/api/auth/login"><input type="hidden" name="next" value="${n}">
+<h1>小爱点歌台</h1><p>需要访问口令。扫码进来的链接会自动带上；管理员可用管理员口令进入后查看访问口令。</p>
+<label>访问口令</label><input name="k" autofocus autocomplete="current-password" placeholder="访问口令">
+<label>管理员口令（可选）</label><input name="pin" type="password" autocomplete="current-password" placeholder="管理员口令">
+${error ? `<div class="err">${escHtml(error)}</div>` : ''}
+<button type="submit">进入</button></form>`;
+}
+
+/**
+ * 业务接口鉴权：独立端口必须自带鉴权（飞牛上架要求）。
+ * 首次安装（还没设管理员口令）放行，否则设置向导会被锁死。
+ */
+function authGate(req, res, u) {
+  const key = accessKey();
+  if (!key || !adminConfigured()) return true;
+  if (u.pathname === '/api/health' || u.pathname.startsWith('/api/admin/') || u.pathname === '/api/auth/login' || u.pathname.startsWith('/audio/')) return true;
+  const q = u.searchParams.get('k') || '';
+  if (q && safeEqual(q, key)) {
+    const rest = new URLSearchParams(u.searchParams);
+    rest.delete('k');
+    const qs = rest.toString();
+    res.writeHead(302, {
+      'Set-Cookie': authCookieHeader(req, key),
+      Location: u.pathname + (qs ? `?${qs}` : ''),
+      'Cache-Control': 'no-store',
+    });
+    res.end();
+    return false;
+  }
+  if (authCookieOk(req)) return true;
+  if (u.pathname.startsWith('/api/')) {
+    send(res, 401, { error: '需要访问口令', needAuth: true });
+    return false;
+  }
+  // 静态资源放行，登录页不需要额外依赖
+  if (/\.(?:css|js|png|jpe?g|svg|ico|json|webp|apk|woff2?)$/i.test(u.pathname)) return true;
+  const next = u.pathname + (u.searchParams.toString() ? `?${u.searchParams.toString()}` : '');
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(loginPage(next));
+  return false;
+}
+
 function pickLanIp() {
   const ifaces = os.networkInterfaces();
   const cands = [];
@@ -7798,6 +7881,7 @@ function qrSvg(text, ec = 'M', quiet = 4) {
 async function handle(req, res) {
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (!wanGate(req, res, u)) return;
+  if (!authGate(req, res, u)) return;
   if (process.env.JB_SECURE_FILES === '1' && u.pathname.startsWith('/api/diag')) {
     if (!requireAdmin(req, res, null)) return;
   }
@@ -7868,9 +7952,13 @@ async function handle(req, res) {
   if (p === '/api/qr.svg' && req.method === 'GET') {
     let text = (u.searchParams.get('text') || '').trim();
     const wantWan = u.searchParams.get('wan') === '1';
+    const wantAccess = u.searchParams.get('access') === '1';
     if (wantWan) {
       if (!wanEnabled()) return send(res, 404, { error: '外网访问未开启' });
       text = `${wanBase()}/m?k=${wanKey()}`;
+    } else if (wantAccess) {
+      if (!accessKey()) return send(res, 404, { error: '访问口令未设置' });
+      text = `${publicBase()}/m?k=${accessKey()}`;
     }
     if (!text) return send(res, 400, { error: 'missing text' });
     if (text.length > 512) text = text.slice(0, 512);
@@ -7885,8 +7973,24 @@ async function handle(req, res) {
     return send(res, 200, svg, {
       'Content-Type': 'image/svg+xml; charset=utf-8',
       // 外网二维码里带口令，换口令后不能继续吃旧缓存
-      'Cache-Control': wantWan ? 'no-store' : 'public, max-age=86400',
+      'Cache-Control': (wantWan || wantAccess) ? 'no-store' : 'public, max-age=86400',
     });
+  }
+
+  // ---- 访问口令登录（扫码 ?k= 由 authGate 处理；这里是登录页表单）
+  if (p === '/api/auth/login' && req.method === 'GET') {
+    let next = u.searchParams.get('next') || '/';
+    if (!/^\/(?!\/)/.test(next)) next = '/';
+    const k = u.searchParams.get('k') || '';
+    const pin = u.searchParams.get('pin') || '';
+    const key = accessKey();
+    const ok = (k && key && safeEqual(k, key)) || (wanEnabled() && k && safeEqual(k, wanKey())) || (pin && verifyAdminPin(pin));
+    if (ok) {
+      res.writeHead(302, { 'Set-Cookie': authCookieHeader(req, key), Location: next, 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(loginPage(next, '口令不对，请重试'));
   }
 
   if (p === '/api/state' && req.method === 'GET') {
@@ -8372,7 +8476,7 @@ async function handle(req, res) {
     const existed = adminConfigured();
     setAdminPin(pin);
     log('info', `管理员口令已${existed ? '更新' : '设置'}`);
-    return send(res, 200, { ok: true });
+    return send(res, 200, { ok: true }, { 'Set-Cookie': authCookieHeader(req, accessKey()) });
   }
 
   if (p === '/api/admin/stop' && req.method === 'POST') {
@@ -8386,7 +8490,23 @@ async function handle(req, res) {
   if (p === '/api/admin/verify' && req.method === 'POST') {
     const b = await readBody(req);
     if (!requireAdmin(req, res, b)) return;
-    return send(res, 200, { ok: true });
+    return send(res, 200, { ok: true }, { 'Set-Cookie': authCookieHeader(req, accessKey()) });
+  }
+
+  /**
+   * 管理员：访客访问口令。
+   * body { pin, rotate? } —— rotate 换一个（旧二维码/登录态失效）
+   */
+  if (p === '/api/admin/access' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+    if (b.rotate) {
+      const key = newWanKey();
+      await saveRuntimeConfig({ access: { key } });
+      state.cfg.access = { key };
+      log('info', '访客访问口令已更换');
+    }
+    return send(res, 200, { ok: true, key: accessKey() }, { 'Set-Cookie': authCookieHeader(req, accessKey()) });
   }
 
   /**
@@ -8423,6 +8543,7 @@ async function handle(req, res) {
         log('info', base ? `外网访问已开启：${base}` : '外网访问已停用（地址保留）');
       }
       state.cfg.wan = w;
+      syncIpv6Listener();
       const enabled = wanEnabled();
       return send(res, 200, {
         ok: true,
@@ -9295,6 +9416,38 @@ function audioUrl(name) {
 let qqKeySavedAt = 0;
 let neteaseLoginAt = 0;
 
+let requestHandler = null;
+let IPV6_SERVER = null;
+
+/** 外网访问开启时才监听 IPv6；关闭时立即关掉，避免公网 IPv6 直连 58092 */
+function syncIpv6Listener() {
+  if (!requestHandler || !CONFIG) return;
+  const want = wanEnabled();
+  if (want && !IPV6_SERVER) {
+    const s6 = http.createServer(requestHandler);
+    s6.on('error', (e) => log('warn', `IPv6 监听失败（外网访问可能不可用）：${e.message}`));
+    try {
+      s6.listen({ port: CONFIG.port, host: '::', ipv6Only: true }, () => {
+        log('info', `IPv6 已监听 [::]:${CONFIG.port}（外网访问开启）`);
+      });
+    } catch (e) {
+      log('warn', `IPv6 监听失败（外网访问可能不可用）：${e.message}`);
+    }
+    IPV6_SERVER = s6;
+  } else if (!want && IPV6_SERVER) {
+    try { IPV6_SERVER.close(); } catch { /* 尽力而为 */ }
+    IPV6_SERVER = null;
+    log('info', 'IPv6 监听已关闭（外网访问未开启）');
+  }
+}
+
+async function ensureAccessKey() {
+  if (CONFIG.access && CONFIG.access.key) return;
+  CONFIG.access = { key: crypto.randomBytes(6).toString('hex') };
+  await saveRuntimeConfig({ access: { key: CONFIG.access.key } });
+  log('info', '已生成访客访问口令（设置 → 🔑 访问口令 查看）');
+}
+
 async function main() {
   CONFIG = loadConfig();
   CONFIG.musicDir = resolveDir(CONFIG.musicDir);
@@ -9303,6 +9456,7 @@ async function main() {
   CONFIG.extraMusicDirs = (Array.isArray(CONFIG.extraMusicDirs) ? CONFIG.extraMusicDirs : [])
     .map(resolveDir).filter((d, i, a) => d && a.indexOf(d) === i && d !== CONFIG.musicDir);
   state.cfg = CONFIG;
+  await ensureAccessKey();
 
   // 目录可能还不存在，先尽量建出来；但建不出来（外接盘没挂上 / 只读 / 无权限）绝不能挡住启动。
   // 这两步失败绝不能挡住启动（外接盘没挂上 / 只读 / 无权限时 mkdir 会抛错）。
@@ -9401,21 +9555,24 @@ async function main() {
   await restoreChat();
   restoreSleepSchedule(); // 「每天 23:30 关」这类设定：容器重建后自动接回来
 
-  const server = http.createServer((req, res) => {
+  requestHandler = (req, res) => {
     handle(req, res).catch((e) => {
       log('error', '请求处理失败：', e.message);
       if (!res.headersSent) send(res, 500, { error: e.message });
     });
-  });
+  };
+  const server = http.createServer(requestHandler);
 
-  // 不指定 host：Node 会在支持 IPv6 时绑 `::`（双栈，IPv4 也能连）。
-  // 以前写死 0.0.0.0，域名只有 AAAA 记录时外网 IPv6 会直接 connection refused。
-  server.listen(CONFIG.port, () => {
+  // IPv4 始终监听（局域网/音箱拉流）。
+  // IPv6 只在「外网访问开启」时才监听：很多 NAS 有公网 IPv6，
+  // 默认双栈会让 58092 直接被互联网访问，即使外网开关是关的。
+  server.listen(CONFIG.port, '0.0.0.0', () => {
     log('info', `小爱点歌台 v${VERSION} 已启动`);
     log('info', `  本机访问：http://127.0.0.1:${CONFIG.port}`);
     log('info', `  音箱拉流：${publicBase()}/audio/<文件名>`);
     log('info', `  曲库目录：${CONFIG.musicDir}`);
     log('info', `  播放引擎：小米直连（Mina）账号 ${CONFIG.engine.username || '(未配置)'}`);
+    syncIpv6Listener();
   });
 
   initEngine().then(() => {
@@ -9440,6 +9597,7 @@ async function main() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  if (IPV6_SERVER) { try { IPV6_SERVER.close(); } catch { /* ignore */ } }
 }
 
 if (require.main === module) {

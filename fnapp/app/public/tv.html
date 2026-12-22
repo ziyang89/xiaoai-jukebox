@@ -380,7 +380,7 @@
     // 优先用服务端算好的 publicBase（手机真正能访问的地址）；
     // 没配或配成了本机回环时，退回本页面自己的 origin —— 电视上打开的就是 NAS 的局域网 IP。
     // 外网访问开启后（mode='wan'），二维码换成外网入口（服务端会带上访问口令）。
-    mode = mode === 'wan' ? 'wan' : 'lan';
+    mode = mode === 'wan' ? 'wan' : (mode === 'access' ? 'access' : 'lan');
     var b = String(baseUrl || '').replace(/\/+$/, '');
     if (!b || /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(b)) {
       b = location.protocol + '//' + location.host;
@@ -391,7 +391,7 @@
     qrText = sig;
     $('qr').src = mode === 'wan'
       ? '/api/qr.svg?wan=1&ec=M'
-      : '/api/qr.svg?text=' + encodeURIComponent(url) + '&ec=M';
+      : (mode === 'access' ? '/api/qr.svg?access=1&ec=M' : '/api/qr.svg?text=' + encodeURIComponent(url) + '&ec=M');
     $('qrUrl').textContent = url.replace(/^https?:\/\//, '');
   }
 
@@ -651,7 +651,7 @@
         '<div class="ico">⚙️</div><h3>点歌台还没配置</h3>' +
         '<p>在手机上打开<br><code>' + esc(host) + '/setup</code><br>' +
         '登录小米账号并选择音箱后，这里会自动开始。</p>');
-      setQr(d.qrBase || d.publicBase);
+      setQr(d.qrBase || d.publicBase, 'access');
       return;
     }
 
@@ -660,7 +660,7 @@
     renderQueue(q, d && d.queueTopNeed);
     // 外网访问开启后，电视上的二维码直接换成外网入口
     var wanQr = !!(d && d.wanEnabled && d.wanBase);
-    setQr(wanQr ? d.wanBase : (d && (d.qrBase || d.publicBase)), wanQr ? 'wan' : 'lan');
+    setQr(wanQr ? d.wanBase : (d && (d.qrBase || d.publicBase)), wanQr ? 'wan' : 'access');
     renderNow(d && d.current, d && d.status);
   }
 

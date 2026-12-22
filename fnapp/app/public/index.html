@@ -1026,6 +1026,13 @@
         </div>
       </section>
       <section class="settings-card wide">
+        <h3 class="settings-title"><span class="settings-icon">🔑</span>访问口令</h3>
+        <p class="hint">手机扫码 / 浏览器首次访问需要此口令；管理员口令仍用于修改设置。换口令后旧二维码和已登录的访客都会失效。</p>
+        <div class="settings-row wan-line"><span class="label">访问口令：</span><code id="accKey" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="accCopy" type="button">复制</button><button class="btn ghost sm" id="accRotate" type="button">换一个</button></div>
+        <div class="settings-row wan-line"><span class="label">电视端链接：</span><code id="accTv" style="font-size:12px;color:var(--tx2);word-break:break-all">—</code><button class="btn ghost sm" id="accCopyTv" type="button">复制</button></div>
+        <div class="msg" id="accMsg"></div>
+      </section>
+      <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="wan-toggle"><span class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></span><span class="wan-state" id="wanState">已关闭</span></label></h3>
         <p class="hint">先在路由器/防火墙把 <b>58092 端口</b>转发到本机（或用反代指到 58092 端口），再打开开关、填地址。外网打开需要访问口令，二维码已自动带上。</p>
         <div class="settings-row wan-line"><span class="label">局域网：</span><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div>
@@ -2340,7 +2347,7 @@ $('btnSetup').onclick = () => {
   if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
   paintAdmin();
   refreshAdminStatus().then(() => paintAdmin());
-  if (adminReady) { loadSetupDirs(); loadWan(); }
+  if (adminReady) { loadSetupDirs(); loadAccess(); loadWan(); }
 };
 $('btnSetupClose').onclick = closeSetup;
 $('adminCardLogin').onclick = async () => {
@@ -2369,6 +2376,7 @@ $('adminCardLogin').onclick = async () => {
     paintAdmin();
     if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
     await loadSetupDirs();
+    await loadAccess();
     await loadWan();
   } catch (err) { msg.textContent = err.message || (needSetup ? '设置失败' : '管理员验证失败'); }
   finally { btn.disabled = false; }
@@ -2383,6 +2391,7 @@ $('adminCardLogout').onclick = () => {
   $('offMsg').textContent = ''; $('srcMsg').textContent = '';
   $('wanMsg').textContent = ''; $('wanBox').style.display = 'none'; $('wanQr').removeAttribute('src');
   $('wanOn').checked = false; $('wanFields').style.display = 'none'; $('wanState').textContent = '已关闭';
+  $('accKey').textContent = '—'; $('accTv').textContent = '—';
   document.querySelectorAll('#amQQ,#amNE').forEach(el => el.style.display = 'none');
 };
 function openSetupLogin(){ showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = adminConfigured === false ? '首次使用：请先在上面设置管理员口令' : '请先在管理员卡片登录'; }
@@ -2394,6 +2403,28 @@ async function loadSetupDirs(){
     renderAuthorizedDirs(dirs);
   } catch (e) { toast('读取曲库目录失败：' + e.message, 'err'); }
 }
+// ---------- 设置：访问口令 ----------
+let accessState = null;
+async function loadAccess(){
+  if (!adminReady) return;
+  try { renderAccess(await post('/api/admin/access', { pin: adminPin })); }
+  catch (e) { $('accMsg').textContent = '读取访问口令失败：' + e.message; }
+}
+function renderAccess(r){
+  accessState = r;
+  $('accKey').textContent = (r && r.key) || '—';
+  const lan = (LAST && LAST.publicBase) || '';
+  $('accTv').textContent = lan && r && r.key ? lan + '/tv?k=' + r.key : '—';
+}
+$('accCopy').onclick = () => wanCopy($('accKey').textContent === '—' ? '' : $('accKey').textContent, '访问口令');
+$('accCopyTv').onclick = () => wanCopy($('accTv').textContent === '—' ? '' : $('accTv').textContent, '电视端链接');
+$('accRotate').onclick = async () => {
+  if (!adminReady) return;
+  if (!confirm('换访问口令后，旧二维码和已登录的访客都会失效，需要重新扫码。继续？')) return;
+  try { renderAccess(await post('/api/admin/access', { pin: adminPin, rotate: true })); $('accMsg').textContent = '访问口令已更换'; }
+  catch (e) { $('accMsg').textContent = e.message || '换口令失败'; }
+};
+
 // ---------- 设置：外网访问 ----------
 let wanState = null;
 let wanRiskAck = false;

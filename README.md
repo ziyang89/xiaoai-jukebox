@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/license-CC%20BY--SA%204.0-lightgrey)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.3.16-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.3.17-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -34,6 +34,7 @@
 | 聊天室 / 昵称 | 系统播报 + 自由聊天；首次设唯一昵称，闲置 7 天释放 |
 | 多端入口 | 手机点歌页、电视大屏 `/tv`、Android TV APK |
 | 外网访问（可选） | 设置里填自己的 DDNS/反代地址，生成带访问口令的外网二维码；手机在外网也能点歌 |
+| 访问鉴权 | 独立端口自带访问口令：扫码自动带口令，电脑首次打开需输入；管理员口令仍用于改设置 |
 | 格式自适应 | 音箱支持的格式直通（保无损），放不了的自动转码 |
 
 **投票和点赞都按「不同的人」计数**，防止一个人开多个标签页刷票或连切十首。
@@ -106,7 +107,7 @@
 
 不想用商店，也可以本地安装 `.fpk`：
 
-1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.3.16.fpk`
+1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.3.17.fpk`
 2. 飞牛 Web 界面 → **应用中心** → **左下角「本地安装」** → 选这个 `.fpk`
 3. 向导里确认依赖（`Node.js v22`）→ 选存储卷（一般 `vol1`）→ 装完
 4. **先别急着打开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
@@ -175,9 +176,13 @@ JB_CONFIG=./config.json node server.js
 
 ### 第 3 步：设管理员口令
 
-顶栏 **⚙** → **🔒 解锁管理员** → 设置口令。管理操作包括直接切歌、昵称占用管理、曲库管理和随机电台开关。普通点歌、投票、点赞、按停止，**都不需要口令**。
+顶栏 **⚙** → **🔒 解锁管理员** → 设置口令。管理操作包括直接切歌、昵称占用管理、曲库管理和随机电台开关。普通点歌、投票、点赞、按停止，**都不需要管理员口令**；但首次访问需要访客访问口令（扫码自动带）。
 
 口令只存 `sha256(salt::pin)` 哈希、不下发；忘了就删掉 `<数据目录>/admin.json` 重新设。
+
+### 第 4 步：记下访问口令
+
+应用会自动生成一个**访客访问口令**（设置 → **🔑 访问口令**）。手机扫码会自动带上；电脑首次打开需要输入一次，之后浏览器记住。管理员口令只用于改设置，两者相互独立。
 
 ### 📺 电视大屏 APK
 
@@ -206,6 +211,7 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 | `wan.base` | 空 | 外网访问地址（DDNS/反代），只填 `http(s)://域名:端口`；**默认关闭**，留空=不启用 |
 | `wan.enabled` | 自动 | 外网开关；停用后保留 `wan.base`，下次打开自动带回上次地址 |
 | `wan.key` | 空 | 外网访问口令；在设置里保存外网地址时自动生成，可换可停用 |
+| `access.key` | 自动生成 | 访客访问口令；扫码/浏览器首次访问用，设置里可查看和更换 |
 | `engine.username` / `engine.password` | — | **小米账号**（手机号 / 邮箱），直连 `account.xiaomi.com` |
 | `engine.deviceId` | 自动 | 指定音箱的 Mina deviceID；留空自动挑在线的 Sound Pro（L17A） |
 | `volume` | 15 | 音量（0–100），`forceVolume` 开启时每首歌都拉回这个值 |
@@ -221,7 +227,7 @@ curl http://192.168.1.100:58092/api/state      # engineOk 应为 true
 - **配置不写进代码、不进镜像**：运行配置、管理员口令记录存在自己的数据目录中；
 - **管理员口令只存哈希**：`sha256(salt::pin)`，服务端不下发、日志不打印；
 - **无统计埋点**：本项目不提供云端使用统计；连接音箱所需的账号认证由对应服务处理；
-- **默认只在内网**：没有任何账号体系，谁连上谁就能点。外网访问是可选功能，开启后必须带访问口令（设置里生成），但口令只是最低门槛——**请务必配合 HTTPS、反向代理鉴权或 VPN**，不要裸奔在公网；
+- **业务接口需要访问口令**：独立端口自带鉴权，未登录只能看到登录页；手机扫码的链接会自动带上口令，电脑首次输入一次。外网访问是可选功能，开启后仍需口令——**请务必配合 HTTPS、反向代理鉴权或 VPN**，不要裸奔在公网；
 - 办公室里请把它放在**可信内网**（员工网）而不是访客 WiFi；
 - **所有接受路径的接口都在后端校验**（`lib/file-policy.js`），不把请求参数直接交给文件操作：
   只接受未编码的绝对路径（含 `%`、控制字符一律拒绝）、拦截 `..` 穿越、`realpath` 后按完整目录边界判断归属，并逐段拒绝符号链接。飞牛模式的授权目录须位于 `/vol1/` 等真实存储卷下；Docker 和裸跑按各自挂载、配置的允许目录校验。删除单曲只允许删索引内且通过目录校验的文件，并需管理员口令。
@@ -304,7 +310,7 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.3.16（2026-12-22）**：开启外网访问前增加一次安全风险确认；外网访问（DDNS/反代地址 + 口令二维码）、IPv4+IPv6 双栈等见 2.3.15。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.3.17（2026-12-22）**：独立端口增加访问口令鉴权（扫码自动登录）；IPv6 仅在外网访问开启时监听；安装向导增加 IPv6 风险提示。
 
 ## 许可
 
