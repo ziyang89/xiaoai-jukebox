@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.6.8';
+const VERSION = '2.6.9';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -7996,6 +7996,26 @@ async function handle(req, res) {
       return res.end();
     }
     return send(res, 200, { ok: true, nick: r.nick }, { 'Set-Cookie': loginCookies(req, r.nick) });
+  }
+
+  // 自助修改当前登录账号的密码（设置 → 账号里管理员可改自己的密码）
+  if (p === '/api/auth/pass' && req.method === 'POST') {
+    const nick = req.jbUser || readSession(req);
+    if (!nick) return send(res, 401, { error: '请先登录', needLogin: true });
+    const b = await readBody(req);
+    const rec = userOf(nick);
+    if (!rec) return send(res, 404, { error: '账号不存在' });
+    const oldPass = String(b.old == null ? '' : b.old);
+    const newPass = String(b.new == null ? '' : b.new);
+    if (!oldPass || !safeEqual(hashPin(oldPass, rec.salt), rec.hash)) return send(res, 400, { error: '原密码不对' });
+    if (newPass.length < 6) return send(res, 400, { error: '新密码至少 6 位' });
+    if (newPass.length > 64) return send(res, 400, { error: '新密码最多 64 位' });
+    if (newPass === oldPass) return send(res, 400, { error: '新密码不能和原密码一样' });
+    rec.salt = crypto.randomBytes(12).toString('hex');
+    rec.hash = hashPin(newPass, rec.salt);
+    saveUsers();
+    log('info', `账号修改密码：${nick}`);
+    return send(res, 200, { ok: true });
   }
 
   if (p === '/api/auth/logout' && req.method === 'POST') {

@@ -25,6 +25,7 @@ check('users.json 路径', /function usersFile\(\)/.test(src) && /users\.json/.t
 check('密码只存哈希', /hash: hashPin\(pass, salt\)/.test(src));
 check('昵称唯一', /这个昵称已经被注册了/.test(src));
 check('密码至少 6 位', /密码至少 6 位/.test(src));
+check('自助改密校验原密码', /p === '\/api\/auth\/pass'/.test(src) && /原密码不对/.test(src));
 check('停用账号拒绝登录', /这个账号已被管理员停用/.test(src));
 
 console.log('\n[2] 会话');

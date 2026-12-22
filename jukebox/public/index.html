@@ -995,6 +995,13 @@
         <div class="settings-row wan-line"><span class="label">普通账号：</span><code id="usrCount" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="usrLoad" type="button">刷新</button></div>
         <div id="usrList" class="usr-list"></div>
         <div class="msg" id="usrMsg"></div>
+        <div class="settings-row wan-line" style="margin-top:12px;flex-wrap:wrap;row-gap:6px">
+          <span class="label">修改我的密码：</span>
+          <input id="pwOld" type="password" placeholder="原密码" autocomplete="current-password" style="max-width:150px">
+          <input id="pwNew" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" style="max-width:170px">
+          <button class="btn sm" id="pwSave" type="button">保存</button>
+        </div>
+        <div class="msg" id="pwMsg"></div>
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="wan-toggle"><span class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></span><span class="wan-state" id="wanState">已关闭</span></label></h3>
@@ -2266,6 +2273,18 @@ async function userAct(act, nick){
   } catch (e) { $('usrMsg').textContent = e.message || '操作失败'; }
 }
 $('usrLoad').onclick = loadUsers;
+$('pwSave').onclick = async () => {
+  if (!adminReady) return;
+  const oldPass = $('pwOld').value, newPass = $('pwNew').value;
+  const msg = $('pwMsg');
+  if (!oldPass || !newPass) { msg.textContent = '请填写原密码和新密码'; msg.style.color = 'var(--err)'; return; }
+  try {
+    await post('/api/auth/pass', { old: oldPass, new: newPass });
+    $('pwOld').value = ''; $('pwNew').value = '';
+    msg.textContent = '密码已修改，下次登录请用新密码';
+    msg.style.color = 'var(--ok)';
+  } catch (e) { msg.textContent = e.message || '修改失败'; msg.style.color = 'var(--err)'; }
+};
 
 // ---------- 设置：访问口令 ----------
 let accessState = null;
