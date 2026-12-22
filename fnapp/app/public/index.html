@@ -556,6 +556,11 @@
   .settings-card .offrow{gap:8px}.settings-card .offrow .sw{height:34px;padding:0 9px;border-radius:10px;font-size:11px}.settings-card .offrow .sw input{width:14px;height:14px}.settings-card #srcRows{display:flex;flex-wrap:wrap;align-items:center;gap:8px!important}.settings-card #srcRows .btn{height:34px}.settings-card #srcSave{height:34px;min-height:34px;padding:0 13px;margin:0 0 0 2px;align-self:center;white-space:nowrap}
   .libdirs{margin:0!important;display:grid;gap:9px}.libdir-item{display:grid;grid-template-columns:130px minmax(0,1fr) auto;align-items:center;gap:10px;padding:0!important;border:0!important;background:none!important}.dir-path{grid-column:2;grid-row:1;height:38px;display:flex;align-items:center;min-width:0;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(0,0,0,.2);font-size:11px}.dir-label{grid-column:1;grid-row:1;font-size:11px;color:var(--tx2)}.dir-del{grid-column:3;grid-row:1;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--tx2)}
   .settings-card #libDirs>div:last-child{grid-column:2;margin:0!important}.settings-card #libDirAdd{display:flex;gap:8px;margin-top:10px}.settings-card #libDirAdd input{flex:1;min-width:0;height:38px;padding:0 11px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);font-size:12px}
+  .wan-qr{display:flex;align-items:center;gap:14px;margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.02)}
+  .wan-qr img{width:132px;height:132px;border-radius:8px;background:#fff;flex:0 0 auto}
+  .wan-qr .wan-meta{min-width:0;font-size:12px;color:var(--tx2);line-height:1.7}
+  .wan-qr .wan-meta code{display:block;word-break:break-all;color:var(--tx);font-size:12px}
+  .wan-qr .wan-key{font-family:ui-monospace,Consolas,monospace;letter-spacing:.08em;color:var(--acc);font-size:15px;font-weight:700}
   .source-admin-panel{margin-top:8px;padding:14px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.025)}
   .source-admin-tools .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.source-admin-tools .row button{flex:1;min-width:90px;height:36px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.05);color:var(--tx2);font-size:12px}.source-admin-tools .row .pri{background:var(--pri);color:#fff}.source-admin-tools .qqstate{padding:10px 12px;border:1px solid var(--line);border-radius:10px;color:var(--tx2);font-size:12px;line-height:1.6}.source-admin-tools .qrsect{margin-top:10px}.source-admin-tools .qrbox{margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:12px;text-align:center}.source-admin-tools .qrstat{padding:8px;color:var(--tx2);font-size:12px}
 
@@ -946,6 +951,28 @@
         <h3 class="settings-title"><span class="settings-icon">🔊</span>小爱音箱<span class="settings-badge" id="spkBadge" style="display:none">已连接</span></h3>
         <div class="device-card"><span style="font-size:21px">◉</span><div class="info"><div class="name" id="spkName">未连接</div><div class="meta" id="spkMeta">需要配置</div></div><span class="dot" id="spkDot"></span></div>
         <div class="settings-actions"><button class="btn sm" id="btnSetupWizard" type="button">重新配置</button></div><div class="msg" id="suMsg"></div>
+      </section>
+      <section class="settings-card wide">
+        <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问</h3>
+        <p class="hint">先在路由器/反代把域名指到本机 <b>58092</b>，再填下面的地址。外网打开需要访问口令，二维码已自动带上。</p>
+        <div class="settings-row"><span class="label">局域网</span><div class="right"><code id="wanLan" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="wanCopyLan" type="button">复制</button></div></div>
+        <div class="settings-row"><span class="label">外网地址</span><div class="right" style="flex:1;justify-content:flex-end"><input id="wanBase" placeholder="http://nas.example.com:58092" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;max-width:340px;height:36px;padding:0 11px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font-size:12px"><button class="btn sm" id="wanSave" type="button">保存</button></div></div>
+        <div class="msg" id="wanMsg"></div>
+        <div id="wanBox" style="display:none">
+          <div class="wan-qr">
+            <img id="wanQr" alt="外网点歌二维码">
+            <div class="wan-meta">
+              <div>外网入口：<code id="wanUrl">—</code></div>
+              <div>访问口令：<span class="wan-key" id="wanKey">—</span></div>
+              <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn ghost sm" id="wanCopyUrl" type="button">复制链接</button>
+                <button class="btn ghost sm" id="wanRotate" type="button">换口令</button>
+                <button class="btn ghost sm" id="wanOff" type="button">停用外网</button>
+              </div>
+              <div style="margin-top:8px;color:var(--tx3)">外网地址必须是 <b>http(s)://域名:端口</b>，不要带路径；建议配合 HTTPS 或反代鉴权。</div>
+            </div>
+          </div>
+        </div>
       </section>
       <section class="settings-card">
         <h3 class="settings-title"><span class="settings-icon">⏰</span>下班倒计时<label class="settings-switch"><input type="checkbox" id="offOn" aria-label="启用下班倒计时"></label></h3>
@@ -2286,7 +2313,7 @@ $('btnSetup').onclick = () => {
   if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
   paintAdmin();
   refreshAdminStatus().then(() => paintAdmin());
-  if (adminReady) loadSetupDirs();
+  if (adminReady) { loadSetupDirs(); loadWan(); }
 };
 $('btnSetupClose').onclick = closeSetup;
 $('adminCardLogin').onclick = async () => {
@@ -2315,6 +2342,7 @@ $('adminCardLogin').onclick = async () => {
     paintAdmin();
     if (LAST) { fillSetup(LAST); fillCommute(); fillSources(); }
     await loadSetupDirs();
+    await loadWan();
   } catch (err) { msg.textContent = err.message || (needSetup ? '设置失败' : '管理员验证失败'); }
   finally { btn.disabled = false; }
 };
@@ -2326,6 +2354,7 @@ $('adminCardLogout').onclick = () => {
   $('adminCardMsg').textContent = '已退出管理员';
   paintAdmin();
   $('offMsg').textContent = ''; $('srcMsg').textContent = '';
+  $('wanMsg').textContent = ''; $('wanBox').style.display = 'none'; $('wanQr').removeAttribute('src');
   document.querySelectorAll('#amQQ,#amNE').forEach(el => el.style.display = 'none');
 };
 function openSetupLogin(){ showSetup(true); $('adminCardPin').focus(); $('adminCardMsg').textContent = adminConfigured === false ? '首次使用：请先在上面设置管理员口令' : '请先在管理员卡片登录'; }
@@ -2337,6 +2366,70 @@ async function loadSetupDirs(){
     renderAuthorizedDirs(dirs);
   } catch (e) { toast('读取曲库目录失败：' + e.message, 'err'); }
 }
+// ---------- 设置：外网访问 ----------
+let wanState = null;
+function wanSay(text, ok){
+  const el = $('wanMsg'); if (!el) return;
+  el.textContent = text || '';
+  el.style.color = ok ? 'var(--ok)' : 'var(--err)';
+}
+function renderWan(r){
+  if (!r) return;
+  wanState = r;
+  const lan = (LAST && LAST.publicBase) || '';
+  $('wanLan').textContent = lan || '—';
+  $('wanBase').value = r.base || '';
+  const box = $('wanBox');
+  if (r.base && r.key) {
+    box.style.display = '';
+    $('wanUrl').textContent = r.base + '/m';
+    $('wanKey').textContent = r.key;
+    $('wanQr').src = '/api/qr.svg?text=' + encodeURIComponent(r.base + '/m?k=' + r.key) + '&ec=M';
+  } else {
+    box.style.display = 'none';
+    $('wanQr').removeAttribute('src');
+  }
+}
+async function loadWan(){
+  if (!adminReady) { wanSay('登录管理员后可配置外网访问'); return; }
+  try { renderWan(await post('/api/admin/wan', { pin: adminPin })); }
+  catch (e) { wanSay('读取外网设置失败：' + e.message); }
+}
+function wanCopy(text, label){
+  const done = () => toast(label + '已复制', 'ok');
+  const fail = () => toast('复制失败，请手动选中复制', 'err');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, fail);
+  } else {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta);
+    ta.select(); try { document.execCommand('copy'); done(); } catch { fail(); }
+    ta.remove();
+  }
+}
+$('wanSave').onclick = async () => {
+  if (!adminReady) { openSetupLogin(); return; }
+  const base = $('wanBase').value.trim();
+  wanSay('保存中…', true);
+  try {
+    const r = await post('/api/admin/wan', { pin: adminPin, base });
+    renderWan(r);
+    wanSay(r.base ? '已保存。外网入口：' + r.base + '/m' : '已停用外网访问', true);
+  } catch (e) { wanSay(e.message || '保存失败'); }
+};
+$('wanRotate').onclick = async () => {
+  if (!adminReady) return;
+  if (!confirm('换口令后旧二维码会失效，需要重新扫码。继续？')) return;
+  try { renderWan(await post('/api/admin/wan', { pin: adminPin, rotate: true })); wanSay('口令已更换', true); }
+  catch (e) { wanSay(e.message || '换口令失败'); }
+};
+$('wanOff').onclick = async () => {
+  if (!adminReady) return;
+  if (!confirm('停用外网访问？外网二维码与链接会立即失效。')) return;
+  try { renderWan(await post('/api/admin/wan', { pin: adminPin, disable: true })); wanSay('已停用外网访问', true); }
+  catch (e) { wanSay(e.message || '停用失败'); }
+};
+$('wanCopyLan').onclick = () => wanCopy($('wanLan').textContent === '—' ? '' : $('wanLan').textContent, '局域网地址');
+$('wanCopyUrl').onclick = () => wanCopy($('wanUrl').textContent === '—' ? '' : $('wanUrl').textContent, '外网入口');
 // ---------- 设置：下班倒计时（时间可改、可整个关掉；落服务端，换台电脑也一样） ----------
 function fillCommute(){
   const c = (LAST && LAST.commute) || { enabled: true, start: '09:00', end: '18:00' };

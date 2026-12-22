@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.3.14';
+const VERSION = '2.3.15';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -88,6 +88,12 @@ const DEFAULT_CONFIG = {
    * 所以手机能访问的外网域名不会连带影响播放。
    */
   qrBase: '',
+  /**
+   * 外网访问地址（可选）：用户自己的 DDNS 域名或反向代理地址。
+   * 只填 `scheme://host[:port]`，不要带路径；用于生成外网二维码与页面里的外网入口。
+   * 音箱拉流仍然走 publicBase（局域网），不受这里影响。
+   */
+  wan: { base: '', key: '' },
   /** 音频落地目录（网络音频下载到这里，也扫描这里已有的本地音乐） */
   musicDir: path.join(ROOT, 'music'),
   /**
@@ -374,6 +380,8 @@ function loadConfig() {
   if (process.env.JB_STATUS_LEAD_SEC) cfg.statusLeadSec = Number(process.env.JB_STATUS_LEAD_SEC);
   if (process.env.JB_PUBLIC_BASE) cfg.publicBase = process.env.JB_PUBLIC_BASE;
   if (process.env.JB_QR_BASE) cfg.qrBase = process.env.JB_QR_BASE;
+  if (process.env.JB_WAN_BASE) cfg.wan.base = process.env.JB_WAN_BASE;
+  if (process.env.JB_WAN_KEY) cfg.wan.key = process.env.JB_WAN_KEY;
   if (process.env.JB_MUSIC_DIR) cfg.musicDir = process.env.JB_MUSIC_DIR;
   if (process.env.JB_EXTRA_MUSIC_DIRS) {
     // 冒号分隔多个路径，过滤空串
@@ -5641,6 +5649,9 @@ function queueSnapshot() {
     publicBase: publicBase(),
     /** 二维码专用地址（电视端点歌码），为空表示跟随 publicBase */
     qrBase: String(state.cfg.qrBase || '').replace(/\/+$/, ''),
+    /** 外网访问地址（未启用为空）；口令不下发，管理端单独取 */
+    wanBase: wanBase(),
+    wanEnabled: !!wanBase(),
     volume: state.cfg.volume,
     // 给用户看的提示（正在重试 / 最终失败）
     notice: state.notice,
@@ -5702,6 +5713,109 @@ function publicBase() {
   if (state.cfg.publicBase) return String(state.cfg.publicBase).replace(/\/+$/, '');
   const ip = pickLanIp();
   return `http://${ip}:${state.cfg.port}`;
+}
+
+// ---------------------------------------------------------------- 外网访问
+
+/** 规范化外网地址：只接受 scheme://host[:port]，不允许路径/参数，避免把反代子路径带进来 */
+function normalizeWanBase(input) {
+  const raw = String(input || '').trim();
+  if (!raw) return '';
+  const u = new URL(raw);
+  if (!/^https?:$/.test(u.protocol)) throw new Error('外网地址必须以 http:// 或 https:// 开头');
+  if (u.username || u.password) throw new Error('外网地址里不要带账号密码');
+  if ((u.pathname && u.pathname !== '/') || u.search || u.hash) throw new Error('只填到域名/端口，不要带路径或参数');
+  return u.origin;
+}
+
+function wanBase() {
+  const b = state.cfg && state.cfg.wan && state.cfg.wan.base;
+  return b ? String(b).replace(/\/+$/, '') : '';
+}
+
+function wanKey() {
+  return String((state.cfg && state.cfg.wan && state.cfg.wan.key) || '');
+}
+
+function newWanKey() {
+  return crypto.randomBytes(6).toString('hex');
+}
+
+/** 私有/局域网主机名：localhost、*.local、私有 IPv4、IPv6 ULA/链路本地 */
+function hostIsPrivate(host) {
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!h) return true;
+  if (h === 'localhost' || h === 'nas' || h === '::1' || h.endsWith('.local') || h.endsWith('.lan')) return true;
+  if (/^(10|127)\./.test(h)) return true;
+  if (/^192\.168\./.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (h.includes(':')) return /^(fe80:|fc|fd)/i.test(h);
+  return false;
+}
+
+/** 请求是否来自外网：以 Host 为准（反代后面也能判断），不看 remoteAddress */
+function isWanRequest(req) {
+  if (!wanBase()) return false;
+  const raw = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  let host = raw;
+  try { host = new URL('http://' + raw).hostname; } catch { /* raw 里可能没有端口 */ }
+  const wanHost = (() => { try { return new URL(wanBase()).hostname; } catch { return ''; } })();
+  if (wanHost && host.toLowerCase() === wanHost.toLowerCase()) return true;
+  const lanHost = (() => { try { return new URL(publicBase()).hostname; } catch { return ''; } })();
+  if (lanHost && host.toLowerCase() === lanHost.toLowerCase()) return false;
+  return !hostIsPrivate(host);
+}
+
+function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+/** 外网门禁：带 ?k= 的首次访问种 Cookie 并跳到干净地址；没有有效口令就拒绝 */
+function wanGate(req, res, u) {
+  if (!isWanRequest(req)) return true;
+  if (!wanBase()) return true;
+  const key = wanKey();
+  if (!key) return true; // 没设口令 = 不启用门禁
+  if (u.pathname === '/api/health') return true; // 给反代/监控留一个探活口
+  const q = u.searchParams.get('k') || '';
+  const cookie = parseCookies(req.headers.cookie).jb_wan || '';
+  const ok = (q && safeEqual(q, key)) || (cookie && safeEqual(cookie, key));
+  if (ok) {
+    if (q && !(cookie && safeEqual(cookie, key))) {
+      const rest = new URLSearchParams(u.searchParams);
+      rest.delete('k');
+      const qs = rest.toString();
+      res.writeHead(302, {
+        'Set-Cookie': `jb_wan=${encodeURIComponent(key)}; Path=/; Max-Age=31536000; SameSite=Lax; HttpOnly`,
+        Location: u.pathname + (qs ? `?${qs}` : ''),
+        'Cache-Control': 'no-store',
+      });
+      res.end();
+      return false;
+    }
+    return true;
+  }
+  if (u.pathname.startsWith('/api/')) {
+    send(res, 401, { error: '外网访问口令不对' });
+    return false;
+  }
+  res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>需要外网访问口令</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d14;color:#e6e9f5;font:15px/1.6 system-ui}
+form{width:min(360px,88vw);padding:24px;border-radius:16px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12)}
+h1{margin:0 0 6px;font-size:19px}p{margin:0 0 16px;color:#9aa3bd;font-size:13px}
+input{width:100%;box-sizing:border-box;height:44px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#11141f;color:#fff;font-size:16px}
+button{margin-top:12px;width:100%;height:44px;border:0;border-radius:10px;background:#5eead4;color:#06231f;font-weight:700;font-size:15px}</style>
+<form method="get"><h1>小爱点歌台</h1><p>这是外网访问，需要输入访问口令。口令在点歌台「设置 → 外网访问」里查看。</p>
+<input name="k" autocomplete="current-password" autofocus placeholder="外网访问口令"><button type="submit">进入</button></form>`);
+  return false;
 }
 
 function pickLanIp() {
@@ -7655,6 +7769,7 @@ function qrSvg(text, ec = 'M', quiet = 4) {
 
 async function handle(req, res) {
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  if (!wanGate(req, res, u)) return;
   if (process.env.JB_SECURE_FILES === '1' && u.pathname.startsWith('/api/diag')) {
     if (!requireAdmin(req, res, null)) return;
   }
@@ -8238,6 +8353,46 @@ async function handle(req, res) {
     const b = await readBody(req);
     if (!requireAdmin(req, res, b)) return;
     return send(res, 200, { ok: true });
+  }
+
+  /**
+   * 管理员：外网访问地址与口令。
+   * body { pin, base?, rotate?, disable? }
+   *   base    —— 外网地址（只填 scheme://host[:port]，空字符串=停用）
+   *   rotate  —— 换一个访问口令（二维码会失效，需重新扫码）
+   *   disable —— 停用外网访问（清空地址与口令）
+   * 不带动作参数 = 查询当前地址与口令。
+   */
+  if (p === '/api/admin/wan' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!requireAdmin(req, res, b)) return;
+    try {
+      if (b.disable) {
+        await saveRuntimeConfig({ wan: { base: '', key: '' } });
+        state.cfg.wan = { base: '', key: '' };
+        log('info', '外网访问已停用');
+      } else if (b.rotate) {
+        const key = newWanKey();
+        await saveRuntimeConfig({ wan: { key } });
+        state.cfg.wan = { ...(state.cfg.wan || {}), key };
+        log('info', '外网访问口令已更换');
+      } else if (typeof b.base === 'string') {
+        const base = normalizeWanBase(b.base);
+        const key = base ? (wanKey() || newWanKey()) : '';
+        await saveRuntimeConfig({ wan: { base, key } });
+        state.cfg.wan = { base, key };
+        log('info', base ? `外网访问地址已设为 ${base}` : '外网访问地址已清空');
+      }
+      const base = wanBase();
+      return send(res, 200, {
+        ok: true,
+        base,
+        key: base ? wanKey() : '',
+        url: base ? `${base}/m` : '',
+      });
+    } catch (e) {
+      return send(res, 400, { error: e.message || '外网地址不合法' });
+    }
   }
 
   /**
@@ -9252,6 +9407,9 @@ if (require.main === module) {
 // 供单元测试引用（避免测试时必须起一个真服务）
 module.exports = {
   decideEnd,
+  // 外网访问：地址规范化与内外网判定（纯函数，单测用）
+  normalizeWanBase,
+  hostIsPrivate,
   // 直连小米引擎（协议实现 + 型号判定，单测用）
   // 推流比例：区分「状态读不到」与「确实没推出去」
   pullDeliveredRatio,
