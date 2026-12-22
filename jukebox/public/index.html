@@ -94,7 +94,7 @@
   }
   .online b{color:var(--tx);font-variant-numeric:tabular-nums}
   .me{display:flex;align-items:center;gap:6px;padding:5px 5px 5px 12px;border-radius:13px;background:var(--panel);border:1px solid var(--line)}
-  .me .nick{font-size:13px;font-weight:600;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .me .nick{font-size:13px;font-weight:600;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
   .me button{
     width:27px;height:27px;border-radius:9px;border:0;background:rgba(255,255,255,.07);font-size:12px;
     display:grid;place-items:center;transition:background .15s,transform .12s;
@@ -764,7 +764,7 @@
     <button class="btn ghost sm slbtn" id="btnSleep" title="定时关闭：到点自动停声">⏱<span id="slTop"></span></button>
     <div class="online" id="onlineBox" title="聊天室在线人数">💬 <b id="onlineN">0</b><span class="lbl"> 人在线</span></div>
     <div class="me">
-      <span class="nick" id="meNick">—</span>
+      <span class="nick" id="meNick" title="点击修改密码" role="button" tabindex="0">—</span>
       <button id="btnRename" title="退出登录">⏏️</button>
     </div>
     <div class="volwrap">
@@ -995,13 +995,6 @@
         <div class="settings-row wan-line"><span class="label">普通账号：</span><code id="usrCount" style="font-size:12px;color:var(--tx2)">—</code><button class="btn ghost sm" id="usrLoad" type="button">刷新</button></div>
         <div id="usrList" class="usr-list"></div>
         <div class="msg" id="usrMsg"></div>
-        <div class="settings-row wan-line" style="margin-top:12px;flex-wrap:wrap;row-gap:6px">
-          <span class="label">修改我的密码：</span>
-          <input id="pwOld" type="password" placeholder="原密码" autocomplete="current-password" style="max-width:150px">
-          <input id="pwNew" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" style="max-width:170px">
-          <button class="btn sm" id="pwSave" type="button">保存</button>
-        </div>
-        <div class="msg" id="pwMsg"></div>
       </section>
       <section class="settings-card wide">
         <h3 class="settings-title"><span class="settings-icon">🌐</span>外网访问<label class="wan-toggle"><span class="settings-switch"><input type="checkbox" id="wanOn" aria-label="开启外网访问"></span><span class="wan-state" id="wanState">已关闭</span></label></h3>
@@ -1061,6 +1054,21 @@
       <button class="ghost" id="slResume">继续播放</button>
       <button class="ghost" id="slCancel">取消定时</button>
       <button class="ghost" id="slClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="passModal">
+  <div class="box">
+    <h3>🔑 修改密码</h3>
+    <p>当前账号：<b id="passWho">—</b></p>
+    <input id="pmOld" type="password" placeholder="原密码" autocomplete="current-password">
+    <input id="pmNew" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password">
+    <input id="pmNew2" type="password" placeholder="确认新密码" autocomplete="new-password">
+    <div class="msg" id="pmMsg"></div>
+    <div class="row">
+      <button class="ghost" id="pmCancel" type="button">取消</button>
+      <button class="pri" id="pmSave" type="button">保存新密码</button>
     </div>
   </div>
 </div>
@@ -2273,17 +2281,32 @@ async function userAct(act, nick){
   } catch (e) { $('usrMsg').textContent = e.message || '操作失败'; }
 }
 $('usrLoad').onclick = loadUsers;
-$('pwSave').onclick = async () => {
-  if (!adminReady) return;
-  const oldPass = $('pwOld').value, newPass = $('pwNew').value;
-  const msg = $('pwMsg');
-  if (!oldPass || !newPass) { msg.textContent = '请填写原密码和新密码'; msg.style.color = 'var(--err)'; return; }
+
+// ---------- 顶栏账号：修改密码（管理员和普通用户都可以改自己的密码） ----------
+function openPassModal(){
+  $('passWho').textContent = myNick || '—';
+  $('pmOld').value = ''; $('pmNew').value = ''; $('pmNew2').value = '';
+  $('pmMsg').textContent = '';
+  $('passModal').classList.add('show');
+  setTimeout(() => { try { $('pmOld').focus(); } catch (e) {} }, 50);
+}
+function closePassModal(){ $('passModal').classList.remove('show'); }
+$('meNick').onclick = openPassModal;
+$('meNick').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPassModal(); } };
+$('pmCancel').onclick = closePassModal;
+$('passModal').onclick = (e) => { if (e.target === $('passModal')) closePassModal(); };
+$('pmSave').onclick = async () => {
+  const o = $('pmOld').value, n = $('pmNew').value, n2 = $('pmNew2').value, msg = $('pmMsg');
+  const say = (t, ok) => { msg.textContent = t; msg.style.color = ok ? 'var(--ok)' : 'var(--err)'; };
+  if (!o || !n) { say('请填写原密码和新密码'); return; }
+  if (n.length < 6) { say('新密码至少 6 位'); return; }
+  if (n !== n2) { say('两次输入的新密码不一致'); return; }
   try {
-    await post('/api/auth/pass', { old: oldPass, new: newPass });
-    $('pwOld').value = ''; $('pwNew').value = '';
-    msg.textContent = '密码已修改，下次登录请用新密码';
-    msg.style.color = 'var(--ok)';
-  } catch (e) { msg.textContent = e.message || '修改失败'; msg.style.color = 'var(--err)'; }
+    await post('/api/auth/pass', { old: o, new: n });
+    $('pmOld').value = ''; $('pmNew').value = ''; $('pmNew2').value = '';
+    say('密码已修改，下次登录请用新密码', true);
+    setTimeout(closePassModal, 900);
+  } catch (e) { say(e.message || '修改失败'); }
 };
 
 // ---------- 设置：访问口令 ----------
