@@ -353,9 +353,11 @@ function renderDevices({ loading = false, err = '' }) {
     <button class="btn btn-primary" id="btnConfirm" ${!chosenId ? 'disabled' : ''}>
       <span>确认选择，完成初始化</span>
     </button>
+    <div class="foot-link"><a onclick="reloginQr()">切换小米账号（重新扫码登录）</a></div>
   `;
   document.getElementById('btnConfirm').onclick = confirmDevice;
 }
+window.reloginQr = function(){ setStep(0); startQrLogin(); };
 
 window.selectDevice = function(id) {
   chosenId = id;
