@@ -14,4 +14,4 @@ ctl_stop=true
 desktop_uidir=ui
 desktop_applaunchname=XiaoaiJukebox.Main
 disable_authorization_path=false
-changelog                  = 新增账号密码登录与权限分级：首个注册账号为管理员，设置仅管理员可改；外网需登录且不可注册，默认只监听局域网、IPv6 默认关闭，开启外网每次需确认风险。小米账号登录改为米家 App 扫码，无需验证码。曲库支持子目录递归与飞牛授权目录同步，按格式自动直通或转码（无损转 FLAC）；修复语音「停止播放」后自动复播、外接盘目录导致无法启动、歌名歌手识别错位、外网/设备令牌登录异常等问题，新增电视端只读看板。
+changelog                  = 小米账号登录改为米家 App 扫码：设置向导直接显示登录二维码，用米家 App 扫一扫并在手机上确认即可，无需账号密码、图形验证码或短信验证码；登录凭据保存后自动续期。
