@@ -2,6 +2,15 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；版本号遵循语义化版本。
 
+## [2.6.13] - 2026-12-23
+
+### 变更
+
+- 小米账号登录改为**米家 App 扫码**（照着 trackferry 的协议实现）：设置向导第 1 步直接展示登录二维码，用米家 App 扫一扫并在手机上确认即可，不再输入账号密码、不用图形验证码或短信验证码。
+- 扫码登录拿到 `passToken` 保存到 `mina-session.json`，`serviceToken` 到期时自动用 `passToken` 续期；失效后提示重新扫码（不再依赖密码回退）。
+- 新增接口 `POST /api/mi/qr`（生成二维码 data URL）与 `GET /api/mi/qr/status`（长轮询扫码状态）；`/api/mi/device` 保存扫码登录配置 `engine.qrLogin=true`、`username=userId`、`password` 清空。
+- 保留旧的账号密码登录接口 `/api/mi/login` 等以兼容老配置，安装向导不再使用。
+
 ## [2.6.12] - 2026-12-22
 
 ### 变更

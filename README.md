@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-22-339933)](https://nodejs.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]()
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/license-CC%20BY--SA%204.0-lightgrey)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.6.12-orange)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.6.13-orange)](CHANGELOG.md)
 
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
@@ -89,7 +89,7 @@
 
 ## 安装
 
-一次性的事：装应用 → 登录小米账号 → 在局域网注册第一个账号（自动成为管理员），约 10 分钟。
+一次性的事：装应用 → 用米家 App 扫码登录小米账号 → 在局域网注册第一个账号（自动成为管理员），约 10 分钟。
 
 ### 准备清单
 
@@ -109,11 +109,11 @@
 
 不想用商店，也可以本地安装 `.fpk`：
 
-1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.6.12.fpk`
+1. 从 [Releases](https://github.com/ziyang89/xiaoai-jukebox/releases/latest) 下载 `XiaoaiJukebox-2.6.13.fpk`
 2. 飞牛 Web 界面 → **应用中心** → **左下角「本地安装」** → 选这个 `.fpk`
 3. 向导里确认依赖（`Node.js v22`）→ 选存储卷（一般 `vol1`）→ 装完
 4. **先别急着打开**：应用中心 → 小爱点歌台 → 设置 → **授权目录**，选你放歌的文件夹（例如 `/vol1/docker/xiaoai-dj/Music`）
-5. 打开应用，和第 2、3 步一样走向导：登录小米账号 → 选音箱 → 在局域网打开首页注册第一个账号（自动为管理员）
+5. 打开应用，和第 2、3 步一样走向导：用米家 App 扫码登录小米账号 → 选音箱 → 在局域网打开首页注册第一个账号（自动为管理员）
 
 数据在 `@appdata/XiaoaiJukebox`（运行时）与 `@appconf/XiaoaiJukebox/config.json`（配置），升级不覆盖；备份这两个目录即可。与 Docker 版并存时记得改端口（默认都是 58092），且不要同时控制同一台音箱。
 
@@ -140,7 +140,7 @@ docker compose up -d          # 首次会构建镜像，一两分钟
 docker compose logs -f        # 出现 listening on 58092 即启动完成
 ```
 
-3. 打开 `http://<内网IP>:58092`，按第 2、3 步登录小米账号，并在局域网注册第一个账号（自动为管理员）。
+3. 打开 `http://<内网IP>:58092`，按第 2、3 步用米家 App 扫码登录小米账号，并在局域网注册第一个账号（自动为管理员）。
 
 常用操作：
 
@@ -330,7 +330,7 @@ node tests/ui-check.js          # 前端结构断言
 
 ## 更新日志
 
-完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.6.12（2026-12-22）**：账号登录与权限收紧、外网访问改走账号登录并每次开启确认风险、飞牛签名包更新；2.3.14 以来的合并说明见 `release-notes-2.6.12.md`。
+完整记录见 [CHANGELOG.md](CHANGELOG.md)。最近一版 **2.6.13（2026-12-22）**：账号登录与权限收紧、外网访问改走账号登录并每次开启确认风险、飞牛签名包更新；2.3.14 以来的合并说明见 `release-notes-2.6.13.md`。
 
 ## 许可
 

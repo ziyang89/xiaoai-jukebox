@@ -30,7 +30,7 @@ const audioTranscode = require('./lib/audio-transcode.js');
 
 const ROOT = __dirname;
 const CFG_FILE = process.env.JB_CONFIG || path.join(ROOT, 'config.json');
-const VERSION = '2.6.12';
+const VERSION = '2.6.13';
 
 /** 在线音源由 online 配置管理，包括 QQ、酷狗、酷我、咪咕和网易云。 */
 
@@ -121,9 +121,12 @@ const DEFAULT_CONFIG = {
   dataDir: path.join(ROOT, 'data'),
 
   engine: {
-    /** 小米账号（手机号/邮箱），直连 account.xiaomi.com 登录，不需要任何第三方服务 */
+    /** 小米账号（手机号/邮箱，或扫码登录后的 userId），直连 account.xiaomi.com 登录，不需要任何第三方服务 */
     username: '',
+    /** 账号密码登录用；扫码登录时为空，长期凭据 passToken 存在 mina-session.json */
     password: '',
+    /** 是否通过扫码登录（true 时不再依赖密码，token 过期用 passToken 续期，失效需重新扫码） */
+    qrLogin: false,
     /** 指定音箱的 Mina deviceID；留空则自动挑：优先 L17A（Sound Pro）且在线 */
     deviceId: '',
   },
@@ -340,6 +343,11 @@ function deepMerge(base, over) {
   return out;
 }
 
+/** 小米账号是否已配置：密码登录（username+password）或扫码登录（username+qrLogin） */
+function miConfigured(e) {
+  return !!(e && e.username && (e.password || e.qrLogin));
+}
+
 function loadConfig() {
   let user = {};
   if (fs.existsSync(CFG_FILE)) {
@@ -491,6 +499,20 @@ async function saveWanCfg(wan) {
     if (fs.existsSync(file)) cur = JSON.parse(await fsp.readFile(file, 'utf8'));
   } catch { /* 读不出来就当空的 */ }
   cur.wan = wan;
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  await fsp.writeFile(file, JSON.stringify(cur, null, 2), 'utf8');
+  log('info', `运行期配置已保存：${file}`);
+  return file;
+}
+
+/** 精确覆盖 engine 段：扫码登录时要把旧的 password 清空（deepMerge 会忽略空字符串） */
+async function saveEngineCfg(engine) {
+  const file = runtimeCfgFile(CONFIG);
+  let cur = {};
+  try {
+    if (fs.existsSync(file)) cur = JSON.parse(await fsp.readFile(file, 'utf8'));
+  } catch { /* 读不出来就当空的 */ }
+  cur.engine = engine;
   await fsp.mkdir(path.dirname(file), { recursive: true });
   await fsp.writeFile(file, JSON.stringify(cur, null, 2), 'utf8');
   log('info', `运行期配置已保存：${file}`);
@@ -4500,6 +4522,8 @@ const MINA = {
   apiBase: process.env.MINA_API_BASE || 'https://api2.mina.mi.com',
   /** Mina（小爱音箱）服务的 SID */
   sid: 'micoapi',
+  /** 扫码登录用的 SID（米家 App 扫码；和 trackferry 一致） */
+  qrSid: 'mijia',
   sdkVersion: '3.8.6',
   /** 模拟米家 App 的 UA；deviceId 每实例随机生成，登录后固定复用 */
   uaTemplate: (deviceId) =>
@@ -4573,10 +4597,12 @@ class MinaEngine {
     this._tokenRefreshing = null;
     this._pendingCaptcha = null;
     this._pendingVerify = null;
+    /** 进行中的扫码登录：{ imageUrl, loginUrl, pollUrl, expiresAt } */
+    this._pendingQr = null;
   }
 
   get configured() {
-    return !!(this.cfg.engine.username && this.cfg.engine.password);
+    return miConfigured(this.cfg.engine);
   }
 
   // ---- 会话持久化（serviceToken 12h 一换，passToken 长期有效；重启不必重登） ----
@@ -4673,7 +4699,167 @@ class MinaEngine {
     return res;
   }
 
-  // ---- 认证 ----
+  // ---- 认证：扫码登录（推荐）/ 账号密码登录（兼容老配置） ----
+
+  /**
+   * 启动扫码登录：向 account.xiaomi.com 拿登录二维码（米家 App 扫）。
+   * 协议与 trackferry / songloft-plugin-miot 一致：
+   *   ① GET /pass/serviceLogin?sid=mijia&_json=true → { _sign, qs, callback }
+   *   ② GET /longPolling/loginUrl?_qrsize=240&qs&sid&_sign&callback&_json&_dc → { code:0, qr, loginUrl, lp, timeout }
+   *   ③ 返回二维码图片（data URL），lp 留给 pollQrLogin 长轮询
+   */
+  async startQrLogin() {
+    const deviceID = this._sessionId();
+    const ua = MINA.uaTemplate(deviceID);
+    const cookie = `sdkVersion=${MINA.sdkVersion}; deviceId=${deviceID}`;
+    const rawGet = async (url, extraHeaders = {}) => {
+      const r = await this._rawFetch(url, {
+        headers: { 'User-Agent': ua, ...extraHeaders },
+        signal: AbortSignal.timeout(15000),
+      });
+      const body = await r.text();
+      let j = {};
+      try { j = JSON.parse(stripXiaomiPrefix(body) || '{}'); } catch { /* 下面按缺字段报错 */ }
+      return { r, j, body };
+    };
+
+    const a = await rawGet(`${MINA.accountBase}/pass/serviceLogin?sid=${MINA.qrSid}&_json=true`, { Cookie: cookie });
+    const sign = String(a.j._sign || ''), qs = String(a.j.qs || ''), callback = String(a.j.callback || '');
+    if (!sign || !qs || !callback) throw new Error(`获取登录参数失败（可能被限流，稍后重试）：code=${a.j.code || a.r.status}`);
+
+    const q = new URLSearchParams({
+      _qrsize: '240', qs, sid: MINA.qrSid, _sign: sign, callback,
+      _json: 'true', _dc: String(Date.now()),
+    });
+    const b = await rawGet(`${MINA.accountBase}/longPolling/loginUrl?${q.toString()}`, { Cookie: cookie });
+    if (Number(b.j.code || 0) !== 0) {
+      throw new Error(`获取登录二维码失败：code=${b.j.code}${b.j.desc ? '，' + b.j.desc : ''}`);
+    }
+    const imageUrl = String(b.j.qr || '');
+    const loginUrl = String(b.j.loginUrl || '');
+    const pollUrl = String(b.j.lp || '');
+    if (!pollUrl || (!imageUrl && !loginUrl)) throw new Error('获取登录二维码失败：响应缺少必要字段');
+
+    let ttl = Number(b.j.timeout) || 120;
+    if (!(ttl > 0 && ttl <= 600)) ttl = 120;
+    this._pendingQr = { imageUrl, loginUrl, pollUrl, expiresAt: Date.now() + ttl * 1000 };
+
+    // 拉官方二维码图（失败时用内置 qrcode 库把 loginUrl 画成 SVG 兜底）
+    let qrImage = '';
+    if (imageUrl) {
+      try {
+        const ir = await this._rawFetch(imageUrl, {
+          headers: { 'User-Agent': ua },
+          signal: AbortSignal.timeout(15000),
+        });
+        const ct = String(ir.headers.get('content-type') || '').split(';')[0].trim();
+        const buf = Buffer.from(await ir.arrayBuffer());
+        if (ir.status === 200 && /^image\/(png|jpe?g|gif|webp)$/i.test(ct) && buf.length > 100 && buf.length < 1024 * 1024) {
+          qrImage = `data:${ct};base64,${buf.toString('base64')}`;
+        }
+      } catch (e) {
+        log('warn', `小米登录二维码图片拉取失败：${e.message}`);
+      }
+    }
+    if (!qrImage && loginUrl) {
+      try {
+        const svg = qrSvg(loginUrl, 'M');
+        qrImage = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+      } catch (e) {
+        log('warn', `内置二维码生成失败：${e.message}`);
+      }
+    }
+    if (!qrImage) throw new Error('获取登录二维码图片失败，请重试');
+    return { qrImage, expiresInSec: Math.round((this._pendingQr.expiresAt - Date.now()) / 1000) };
+  }
+
+  /**
+   * 轮询扫码状态（长轮询，一次请求可能等 30 多秒）。
+   * 返回 { state: 'waiting' | 'expired' | 'done' | 'failed', error? }。
+   * 手机确认后拿到 passToken，立即换成 Mina serviceToken 并落盘会话。
+   */
+  async pollQrLogin() {
+    const qr = this._pendingQr;
+    if (!qr) return { state: 'expired', error: '没有进行中的扫码登录，请刷新二维码' };
+    if (Date.now() > qr.expiresAt) {
+      this._pendingQr = null;
+      return { state: 'expired', error: '二维码已过期，请刷新' };
+    }
+    let r;
+    try {
+      r = await this._rawFetch(qr.pollUrl, {
+        headers: { 'User-Agent': this._ua() },
+        signal: AbortSignal.timeout(35000),
+      });
+    } catch (e) {
+      if (e.name === 'TimeoutError' || e.name === 'AbortError' || /timeout|aborted/i.test(String(e.message))) {
+        return { state: 'waiting' }; // 服务端把连接挂住：仍在等扫码
+      }
+      return { state: 'waiting' }; // 瞬时网络错误也当作等待，前端下一轮继续
+    }
+    if (r.status === 403) {
+      this._pendingQr = null;
+      return { state: 'expired', error: '二维码已过期，请刷新' };
+    }
+    if (r.status >= 400) {
+      return { state: 'failed', error: `查询扫码状态失败：HTTP ${r.status}` };
+    }
+    const raw = await r.text();
+    let m = {};
+    try { m = JSON.parse(stripXiaomiPrefix(raw) || '{}'); } catch { return { state: 'waiting' }; }
+    if (Number(m.code || 0) !== 0) {
+      return { state: 'failed', error: `查询扫码状态失败：code=${m.code}${m.desc ? '，' + m.desc : ''}` };
+    }
+    const passToken = String(m.passToken || '');
+    const userId = String(m.userId || '');
+    if (!passToken || !userId) return { state: 'waiting' };
+
+    const cUserId = String(m.cUserId || '');
+    this._pendingQr = null;
+    await this._exchangeQrSession({ userId, cUserId, passToken });
+    return { state: 'done' };
+  }
+
+  /** 扫码确认拿到 passToken 后，换成 Mina serviceToken 并保存会话 */
+  async _exchangeQrSession({ userId, cUserId, passToken }) {
+    const jar = new Map();
+    jar.set('passToken', passToken);
+    jar.set('userId', userId);
+    if (cUserId) jar.set('cUserId', cUserId);
+    jar.set('deviceId', this._sessionId());
+    jar.set('sdkVersion', MINA.sdkVersion);
+
+    const r1 = await this._rawFetch(`${MINA.accountBase}/pass/serviceLogin?sid=${MINA.sid}&_json=true`, {
+      headers: { 'User-Agent': this._ua(), Cookie: this._cookieHeader(jar) },
+      signal: AbortSignal.timeout(15000),
+    });
+    this._collectCookies(r1, jar);
+    const raw1 = await r1.text();
+    let j1 = {};
+    try { j1 = JSON.parse(stripXiaomiPrefix(raw1) || '{}'); } catch { /* 下面报错 */ }
+    if (Number(j1.code || 0) !== 0 || !j1.location) {
+      throw new Error(`扫码成功但换取小米令牌失败：code=${j1.code}${j1.desc ? '，' + j1.desc : ''}`);
+    }
+    const nonce = extractBigNonce(raw1) || String(j1.nonce || '');
+    if (!nonce || !j1.ssecurity) throw new Error('扫码后换取小米令牌缺少 nonce/ssecurity');
+    const clientSign = crypto.createHash('sha1').update(`nonce=${nonce}&${j1.ssecurity}`).digest('base64');
+    const sep = String(j1.location).includes('?') ? '&' : '?';
+    const finalUrl = `${j1.location}${sep}_userIdNeedEncrypt=true&clientSign=${encodeURIComponent(clientSign)}`;
+    await this._followRedirects(finalUrl, jar);
+    const serviceToken = jar.get('serviceToken');
+    if (!serviceToken) throw new Error('扫码后小米未返回 serviceToken');
+
+    this._saveSession({
+      userId: String(j1.userId || userId || jar.get('userId') || ''),
+      cUserId: String(j1.cUserId || cUserId || jar.get('cUserId') || ''),
+      passToken: jar.get('passToken') || passToken,
+      serviceToken,
+      ssecurity: j1.ssecurity,
+      obtainedAt: Date.now(),
+      deviceSeed: this._sessionId(),
+    });
+    log('info', '小米账号扫码登录成功（Mina serviceToken 已获取）');
+  }
 
   /** 三步登录；成功后 _saveSession */
   /**
@@ -4952,6 +5138,7 @@ class MinaEngine {
     const jar = new Map();
     if (sess.passToken) jar.set('passToken', sess.passToken);
     if (sess.userId) jar.set('userId', sess.userId);
+    if (sess.cUserId) jar.set('cUserId', sess.cUserId);
     jar.set('deviceId', this._sessionId());
     jar.set('sdkVersion', MINA.sdkVersion);
 
@@ -4999,6 +5186,10 @@ class MinaEngine {
     this._tokenRefreshing = (async () => {
       try {
         if (await this._refreshWithPassToken()) return this.session.serviceToken;
+        // 扫码登录没有保存密码，passToken 失效后只能重新扫码
+        if (this.cfg.engine && this.cfg.engine.qrLogin) {
+          throw new Error('小米账号登录已过期，请重新扫码登录');
+        }
         await this._loginWithPassword();
         return this.session.serviceToken;
       } finally {
@@ -5698,7 +5889,7 @@ function queueSnapshot() {
     netease: { configured: neteaseConfigured(), quality: neteaseQuality() },
 
     // 首次配置引导（只暴露"是否已配"，绝不回传密码）
-    needSetup: !(state.cfg.engine.username && state.cfg.engine.password),
+    needSetup: !miConfigured(state.cfg.engine),
     engineUser: state.cfg.engine.username || '',
     engineDeviceId: state.cfg.engine.deviceId || '',
     hasPassword: !!state.cfg.engine.password,
@@ -7494,7 +7685,7 @@ async function initEngine() {
 
   if (!ENGINE.configured) {
     state.engineOk = false;
-    state.engineErr = '未配置小米账号（config.json → engine.username / engine.password）';
+    state.engineErr = '未配置小米账号，请打开设置向导扫码登录';
     log('warn', state.engineErr);
     return false;
   }
@@ -8959,6 +9150,31 @@ async function handle(req, res) {
     return send(res, 400, { error: e.message });
   };
 
+  // ---- 扫码登录（setup.html 默认流程）----
+  //   POST /api/mi/qr        启动 → { ok, qrImage(data URL), expiresInSec }
+  //   GET  /api/mi/qr/status 长轮询一次 → { state: waiting|done|expired|failed, error? }
+  if (p === '/api/mi/qr' && req.method === 'POST') {
+    SETUP_ENG = new MinaEngine({ ...CONFIG, engine: { ...CONFIG.engine, username: '', password: '', qrLogin: true } });
+    try {
+      const r = await SETUP_ENG.startQrLogin();
+      return send(res, 200, { ok: true, qrImage: r.qrImage, expiresInSec: r.expiresInSec });
+    } catch (e) {
+      return send(res, 400, { error: e.message });
+    }
+  }
+
+  if (p === '/api/mi/qr/status' && req.method === 'GET') {
+    if (!SETUP_ENG || !SETUP_ENG._pendingQr) {
+      return send(res, 200, { ok: false, state: 'expired', error: '二维码已过期，请刷新' });
+    }
+    try {
+      const r = await SETUP_ENG.pollQrLogin();
+      return send(res, 200, { ok: r.state !== 'failed', state: r.state, error: r.error });
+    } catch (e) {
+      return send(res, 200, { ok: false, state: 'failed', error: e.message });
+    }
+  }
+
   if (p === '/api/mi/login' && req.method === 'POST') {
     const b = await readBody(req);
     const username = String(b.username || '').trim();
@@ -9042,9 +9258,15 @@ async function handle(req, res) {
       const dev = list.find((d) => d.deviceID === deviceId);
       if (!dev) return send(res, 400, { error: '所选音箱不在设备列表里，请刷新重选' });
 
-      const { username, password } = sourceEngine.cfg.engine;
-      await saveRuntimeConfig({ engine: { username, password, deviceId } });
-      Object.assign(CONFIG.engine, { username, password, deviceId });
+      const srcEng = sourceEngine.cfg.engine || {};
+      const isQr = !!srcEng.qrLogin || !srcEng.password;
+      const sess = sourceEngine.session || {};
+      const username = isQr ? String(sess.userId || srcEng.username || '') : String(srcEng.username || '');
+      const password = isQr ? '' : String(srcEng.password || '');
+      if (!username) return send(res, 400, { error: '没有拿到小米账号信息，请重新扫码登录' });
+      const nextEng = { username, password, qrLogin: isQr, deviceId };
+      await saveEngineCfg(nextEng);
+      Object.assign(CONFIG.engine, nextEng);
       ENGINE = null;
       SETUP_ENG = null;
       const ok = await initEngine();

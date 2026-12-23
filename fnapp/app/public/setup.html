@@ -127,6 +127,10 @@ html, body { height: 100%; background: var(--bg); color: var(--tx); font: 15px/1
 .done-sayitem strong { color: var(--tx); }
 
 /* spinner */
+.qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 8px 0 20px; }
+.qr-box { width: 216px; height: 216px; padding: 10px; border-radius: 18px; background: #fff; display: grid; place-items: center; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+.qr-box img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.qr-status { font-size: 13px; color: var(--tx2); text-align: center; min-height: 20px; }
 .spin { display: inline-block; width: 16px; height: 16px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: spin .6s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -215,134 +219,80 @@ async function api(method, path, body) {
   return data;
 }
 
-// ---------------------------------------------------------------- 步骤 0：登录
-function renderLogin(opts = {}) {
-  const { captchaImage = null, verifyUrl = '', verifyAccount = '', err = '', mode = 'password' } = opts;
+// ---------------------------------------------------------------- 步骤 0：扫码登录
+// 和 trackferry 一样：用米家 App 扫登录二维码；不保存账号密码。
+let qrSeq = 0;
+let qrTimer = null;
+
+function renderQrLogin(opts = {}) {
+  const { loading = false, qrImage = '', expiresInSec = 0, err = '', expired = false, status = '' } = opts;
   const panel = document.getElementById('panel');
-
-  if (verifyUrl) {
-    // 子状态：手机/邮箱验证码
+  if (loading) {
     panel.innerHTML = `
-      <div class="card-title">二次验证</div>
-      <div class="card-lead">小米要求验证 <strong>${esc(verifyAccount)}</strong> 绑定的手机或邮箱。</div>
-      ${err ? notice('err','⚠️',err) : ''}
-      <ol class="step-tips">
-        <li>点下面按钮，在新窗口打开小米验证页面</li>
-        <li>在那个页面点「获取验证码」</li>
-        <li>把验证码填到这里，<strong>不要</strong>在小米页面提交</li>
-      </ol>
-      <a class="btn btn-ghost" href="${esc(verifyUrl)}" target="_blank" style="margin-bottom:16px;text-decoration:none">打开小米验证页面 ↗</a>
-      <div class="field"><label>验证码</label><input id="verCode" inputmode="numeric" autocomplete="one-time-code" placeholder="输入短信/邮箱验证码"></div>
-      <button class="btn btn-primary" id="btnVerify"><span>完成验证</span></button>
-      <div class="foot-link"><a id="restartLink">重新输入账号密码</a></div>
+      <div class="card-title">扫码登录小米账号</div>
+      <div class="card-lead">正在向小米申请登录二维码…</div>
+      <div style="text-align:center;padding:36px 0"><span class="spin" style="width:28px;height:28px;border-width:3px"></span></div>
     `;
-    document.getElementById('btnVerify').onclick = submitVerify;
-    document.getElementById('restartLink').onclick = () => renderLogin();
-    document.getElementById('verCode').addEventListener('keydown', e => { if (e.key==='Enter') submitVerify(); });
     return;
   }
-
-  if (captchaImage) {
-    // 子状态：图形验证码
+  if (!qrImage) {
     panel.innerHTML = `
-      <div class="card-title">图形验证码</div>
-      <div class="card-lead">小米要求输入图形验证码（新设备首次登录常见）。</div>
-      ${err ? notice('err','⚠️',err) : ''}
-      <div class="captcha-row">
-        <img class="captcha-img" id="captchaImg" src="data:image/png;base64,${captchaImage}" alt="验证码" title="点击换一张" onclick="refreshCaptcha()">
-        <button class="btn btn-ghost btn-sm" onclick="refreshCaptcha()">看不清换一张</button>
-      </div>
-      <div class="field"><label>图中的字符</label><input id="captCode" autocomplete="off" autocapitalize="off" autofocus placeholder="输入验证码"></div>
-      <button class="btn btn-primary" id="btnCaptcha"><span>继续登录</span></button>
-      <div class="foot-link"><a id="restartLink">换个账号</a></div>
+      <div class="card-title">扫码登录小米账号</div>
+      <div class="card-lead">用来读取绑定的小爱音箱。登录状态会保存在这台 NAS 上，到期自动续期。</div>
+      ${err ? notice('err', '⚠️', err) : ''}
+      <button class="btn btn-primary" id="btnQrStart"><span>生成登录二维码</span></button>
     `;
-    document.getElementById('btnCaptcha').onclick = submitCaptcha;
-    document.getElementById('restartLink').onclick = () => renderLogin();
-    document.getElementById('captCode').addEventListener('keydown', e => { if (e.key==='Enter') submitCaptcha(); });
+    document.getElementById('btnQrStart').onclick = startQrLogin;
     return;
   }
-
-  // 默认：账号密码
   panel.innerHTML = `
-    <div class="card-title">登录小米账号</div>
-    <div class="card-lead">用来读取绑定的小爱音箱，密码只在这台 NAS 上保存，用于自动续期登录状态。</div>
-    ${err ? notice('err','⚠️',err) : ''}
-    <div class="field"><label>小米账号</label><input id="miUser" type="text" placeholder="手机号 / 邮箱" autocomplete="off" autocapitalize="off"></div>
-    <div class="field"><label>密码</label><input id="miPass" type="password" placeholder="小米账号密码" autocomplete="off"></div>
-    <button class="btn btn-primary" id="btnLogin"><span>登录</span></button>
-    <div class="foot-link" style="margin-top:16px;color:var(--tx3);font-size:12px">密码仅发给本 NAS 服务端，不转发到任何第三方</div>
+    <div class="card-title">扫码登录小米账号</div>
+    <div class="card-lead">打开手机上的 <strong>米家 App</strong>，点右上角「＋」→「扫一扫」，扫描下面的二维码并确认登录。<br>确认后自动进入下一步。</div>
+    ${err ? notice('err', '⚠️', err) : ''}
+    <div class="qr-wrap">
+      <div class="qr-box"><img src="${qrImage}" alt="小米账号登录二维码"></div>
+      <div class="qr-status" id="qrStatus">${expired ? '二维码已过期' : (status || '等待扫码…')}${expiresInSec && !expired ? `（约 ${Math.max(1, Math.round(expiresInSec / 60))} 分钟内有效）` : ''}</div>
+    </div>
+    <button class="btn btn-primary" id="btnQrRefresh"><span>${expired ? '刷新二维码' : '换一张二维码'}</span></button>
+    <div class="foot-link" style="margin-top:16px;color:var(--tx3);font-size:12px">扫码在小米官方页面完成，本机不保存你的账号密码</div>
   `;
-  document.getElementById('btnLogin').onclick = submitLogin;
-  ['miUser','miPass'].forEach(id => {
-    document.getElementById(id).addEventListener('keydown', e => { if (e.key==='Enter') submitLogin(); });
-  });
+  document.getElementById('btnQrRefresh').onclick = startQrLogin;
 }
 
-async function submitLogin() {
-  const btn = document.getElementById('btnLogin');
-  const username = document.getElementById('miUser').value.trim();
-  const password = document.getElementById('miPass').value;
-  if (!username || !password) {
-    renderLogin({ err: '账号和密码都要填' });
-    return;
-  }
-  loginAccount = username;
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spin"></span> 登录中…';
+async function startQrLogin() {
+  const seq = ++qrSeq;
+  if (qrTimer) { clearTimeout(qrTimer); qrTimer = null; }
+  renderQrLogin({ loading: true });
   try {
-    const r = await api('POST', '/api/mi/login', { username, password });
-    if (r.needCaptcha) { renderLogin({ captchaImage: r.captchaImage, err: r.error }); return; }
-    if (r.needVerify)  { renderLogin({ verifyUrl: r.notificationUrl, verifyAccount: r.account || loginAccount, err: r.error }); return; }
-    if (r.ok) goToDevices();
-    else renderLogin({ err: r.error || '登录失败' });
+    const r = await api('POST', '/api/mi/qr', {});
+    if (seq !== qrSeq) return;
+    renderQrLogin({ qrImage: r.qrImage, expiresInSec: r.expiresInSec || 0 });
+    pollQrStatus(seq);
   } catch (e) {
-    renderLogin({ err: e.message });
+    if (seq !== qrSeq) return;
+    renderQrLogin({ err: e.message || '获取登录二维码失败' });
   }
 }
 
-async function submitCaptcha() {
-  const btn = document.getElementById('btnCaptcha');
-  const captCode = document.getElementById('captCode').value.trim();
-  if (!captCode) return;
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spin"></span> 验证中…';
-  try {
-    const r = await api('POST', '/api/mi/captcha', { captCode });
-    if (r.needCaptcha) { renderLogin({ captchaImage: r.captchaImage, err: r.error }); return; }
-    if (r.needVerify)  { renderLogin({ verifyUrl: r.notificationUrl, verifyAccount: loginAccount, err: r.error }); return; }
-    if (r.ok) goToDevices();
-    else renderLogin({ captchaImage: null, err: r.error || '验证失败' });
-  } catch (e) {
-    renderLogin({ err: e.message });
-  }
-}
-
-async function refreshCaptcha() {
-  const img = document.getElementById('captchaImg');
-  if (!img) return;
-  img.style.opacity = '.4';
-  try {
-    const r = await api('POST', '/api/mi/captcha/refresh', {});
-    if (r.captchaImage) img.src = 'data:image/png;base64,' + r.captchaImage;
-    const inp = document.getElementById('captCode');
-    if (inp) { inp.value = ''; inp.focus(); }
-  } catch {}
-  img.style.opacity = '1';
-}
-window.refreshCaptcha = refreshCaptcha;
-
-async function submitVerify() {
-  const btn = document.getElementById('btnVerify');
-  const code = document.getElementById('verCode').value.trim();
-  if (!code) return;
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spin"></span> 验证中…';
-  try {
-    const r = await api('POST', '/api/mi/verify', { code });
-    if (r.ok) goToDevices();
-    else renderLogin({ verifyUrl: '', err: r.error || '验证失败，请重试' });
-  } catch (e) {
-    renderLogin({ err: e.message });
+async function pollQrStatus(seq) {
+  while (seq === qrSeq) {
+    let r;
+    try {
+      r = await api('GET', '/api/mi/qr/status');
+    } catch (e) {
+      if (seq !== qrSeq) return;
+      const st = document.getElementById('qrStatus');
+      if (st) st.textContent = '网络抖动，重试中…';
+      qrTimer = setTimeout(() => pollQrStatus(seq), 1500);
+      return;
+    }
+    if (seq !== qrSeq) return;
+    if (r.state === 'done') { goToDevices(); return; }
+    if (r.state === 'expired') { renderQrLogin({ expired: true, err: r.error || '二维码已过期，请刷新' }); return; }
+    if (r.state === 'failed') { renderQrLogin({ err: r.error || '扫码登录失败，请刷新重试' }); return; }
+    const st = document.getElementById('qrStatus');
+    if (st) st.textContent = '等待扫码…';
+    await new Promise(res => setTimeout(res, 800));
   }
 }
 
@@ -489,7 +439,7 @@ function finishSetup() {
     }
   } catch {}
   setStep(0);
-  renderLogin();
+  startQrLogin();
 })();
 </script>
 </body>
