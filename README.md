@@ -327,6 +327,7 @@ node tests/ui-check.js          # 前端结构断言
 
 - [TrackFerry](https://github.com/madrays/trackferry)：音箱与家庭播放管理项目。
 - [Songloft](https://github.com/songloft-org/songloft)：音乐服务器项目。
+- [青柠音乐生态版](https://github.com/ziyang89/QingningMusicEcosystem)：自建音乐库的多端播放器生态（Rust 服务端 + Windows / 手机 / 平板 / TV / 车机客户端），支持小爱音箱流转。
 
 以上为独立项目，具体功能和支持范围以各自文档为准。
 
