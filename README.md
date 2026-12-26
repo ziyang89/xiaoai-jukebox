@@ -8,6 +8,8 @@
 [![License: CC BY-SA 4.0](https://img.shields.io/badge/license-CC%20BY--SA%204.0-lightgrey)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.6.13-orange)](CHANGELOG.md)
 
+> 🍋 **相关推荐：[青柠音乐生态版](https://github.com/ziyang89/QingningMusicEcosystem)** —— 同样支持小爱音箱流转的自建音乐库全家桶：Rust 服务端（内置 Web 端）+ Windows / 手机 / 平板 / TV / 车机客户端，无损直放、扫码登录、歌单与飞牛 fnOS 应用包。产品介绍：<https://ziyang89.github.io/QingningMusicEcosystem/>
+
 <p align="center">
   <img src="docs/screenshots/overview.png" alt="小爱点歌台主界面：左侧舞台正在播放（转动的黑胶与专辑封面），中间待播队列与点歌打榜，右侧下班倒计时与聊天室">
 </p>
